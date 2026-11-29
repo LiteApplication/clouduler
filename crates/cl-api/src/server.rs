@@ -18,7 +18,6 @@ use cl_raft::ClusterNode;
 use cl_secret::ClusterKey;
 use tokio::sync::RwLock;
 use tower_http::compression::CompressionLayer;
-use tower_http::cors::CorsLayer;
 use tower_http::trace::TraceLayer;
 use tracing::{info, warn};
 
@@ -391,9 +390,41 @@ pub fn build_router(state: AppState) -> Router {
         .merge(api)
         .fallback(get(serve_ui))
         .layer(CompressionLayer::new())
-        .layer(CorsLayer::permissive())
+        .layer(middleware::from_fn(public_cors))
         .layer(TraceLayer::new_for_http())
         .with_state(state)
+}
+
+/// Routes a browser-based OAuth/MCP client calls cross-origin. They authenticate with bearer
+/// tokens only, never cookies, so a wildcard origin without credentials is safe. Every other
+/// route is same-origin only and gets no CORS headers.
+fn is_public_cors_path(path: &str) -> bool {
+    path.starts_with("/.well-known/")
+        || path == "/oauth/register"
+        || path == "/oauth/token"
+        || path == "/mcp"
+        || path.starts_with("/mcp/")
+}
+
+async fn public_cors(request: Request, next: Next) -> Response {
+    if !is_public_cors_path(request.uri().path()) {
+        return next.run(request).await;
+    }
+    let preflight = request.method() == axum::http::Method::OPTIONS;
+    let mut response = if preflight {
+        StatusCode::NO_CONTENT.into_response()
+    } else {
+        next.run(request).await
+    };
+    let h = response.headers_mut();
+    h.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, header::HeaderValue::from_static("*"));
+    h.insert(
+        header::ACCESS_CONTROL_ALLOW_METHODS,
+        header::HeaderValue::from_static("GET, POST, DELETE, OPTIONS"),
+    );
+    h.insert(header::ACCESS_CONTROL_ALLOW_HEADERS, header::HeaderValue::from_static("*"));
+    h.insert(header::ACCESS_CONTROL_EXPOSE_HEADERS, header::HeaderValue::from_static("*"));
+    response
 }
 
 /// Only the leader serves the dashboard: follower state can lag, and bouncing

@@ -35,7 +35,7 @@ curl -s -H "Authorization: Bearer $KEY" https://cloud.example.com/auth/me
 # {"subject":"...","username":"...","role":"admin","mcp_enabled":true}
 ```
 
-CORS is permissive, so keep keys and cookies secret; do not rely on the browser's same-origin policy for this API.
+The API sends no CORS headers except on the public OAuth and MCP routes (`/.well-known/*`, `/oauth/register`, `/oauth/token`, `/mcp`), which allow any origin without credentials. A state-changing request (any method except GET, HEAD, OPTIONS) authenticated by the session cookie is refused with `403` unless `Sec-Fetch-Site` is `same-origin` or `none`, or, when that header is absent, its `Origin` host equals `Host`. Bearer API keys are not subject to this check. The dashboard is served with `Content-Security-Policy: frame-ancestors 'none'`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff` and `Referrer-Policy: same-origin`.
 
 ## Which node answers
 

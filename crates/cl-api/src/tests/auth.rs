@@ -359,3 +359,62 @@ async fn remembered_ips_are_admin_only_and_hidden_from_the_state() {
     assert!(!after.proxy_sessions.contains_key("saved"));
     assert!(after.proxy_sessions.contains_key("cookie"));
 }
+
+async fn admin_cookie(state: &AppState) -> String {
+    let id = state
+        .sessions
+        .create(
+            Identity {
+                subject: "admin@example.com".into(),
+                username: "admin@example.com".into(),
+                role: Role::Admin,
+            },
+            Duration::from_secs(60),
+        )
+        .await
+        .expect("storing the admin session");
+    format!("cl_session={id}")
+}
+
+#[tokio::test]
+async fn a_cross_site_cookie_post_is_refused() {
+    let h = harness().await;
+    let cookie = admin_cookie(&h.state).await;
+    let resp = h
+        .router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/rebalance")
+                .header("cookie", cookie)
+                .header("sec-fetch-site", "same-site")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn cors_headers_only_appear_on_the_public_oauth_routes() {
+    let h = harness().await;
+    let get = |uri: &str| {
+        Request::builder()
+            .uri(uri.to_string())
+            .header("authorization", format!("Bearer {}", h.admin_key))
+            .body(Body::empty())
+            .unwrap()
+    };
+    let api = h.router.clone().oneshot(get("/api/status")).await.unwrap();
+    assert!(api.headers().get("access-control-allow-origin").is_none());
+    let wk = h
+        .router
+        .clone()
+        .oneshot(get("/.well-known/oauth-authorization-server"))
+        .await
+        .unwrap();
+    assert_eq!(wk.headers()["access-control-allow-origin"], "*");
+    assert!(wk.headers().get("access-control-allow-credentials").is_none());
+}

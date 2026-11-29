@@ -34,6 +34,21 @@ pub async fn serve(data_dir: &Path, request: Request) -> Response {
 /// known file type is a real 404 so a stale chunk URL does not get HTML. Instance names
 /// like `Authentik.postgresql.0` contain dots, so "has an extension" is not enough.
 pub(crate) fn serve_from(dir: Option<&Path>, request_path: &str) -> Response {
+    let mut response = serve_inner(dir, request_path);
+    let h = response.headers_mut();
+    // The index page has an inline theme script, so no script-src: only the directives
+    // that stop framing and plugin or base-tag tricks.
+    h.insert(
+        header::CONTENT_SECURITY_POLICY,
+        header::HeaderValue::from_static("frame-ancestors 'none'; base-uri 'self'; object-src 'none'"),
+    );
+    h.insert(header::X_FRAME_OPTIONS, header::HeaderValue::from_static("DENY"));
+    h.insert(header::X_CONTENT_TYPE_OPTIONS, header::HeaderValue::from_static("nosniff"));
+    h.insert(header::REFERRER_POLICY, header::HeaderValue::from_static("same-origin"));
+    response
+}
+
+fn serve_inner(dir: Option<&Path>, request_path: &str) -> Response {
     let Some(dir) = dir else {
         return waiting();
     };
@@ -112,6 +127,22 @@ mod tests {
 
     fn header_of(r: &Response, name: header::HeaderName) -> String {
         r.headers()[name].to_str().unwrap().to_string()
+    }
+
+    #[test]
+    fn ui_responses_carry_security_headers() {
+        let d = staged();
+        for r in [
+            serve_from(Some(d.path()), "/"),
+            serve_from(Some(d.path()), "/assets/x.js"),
+            serve_from(Some(d.path()), "/assets/gone.js"),
+            serve_from(None, "/"),
+        ] {
+            assert!(header_of(&r, header::CONTENT_SECURITY_POLICY).contains("frame-ancestors 'none'"));
+            assert_eq!(header_of(&r, header::X_FRAME_OPTIONS), "DENY");
+            assert_eq!(header_of(&r, header::X_CONTENT_TYPE_OPTIONS), "nosniff");
+            assert_eq!(header_of(&r, header::REFERRER_POLICY), "same-origin");
+        }
     }
 
     #[test]
