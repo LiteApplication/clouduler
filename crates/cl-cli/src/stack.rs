@@ -338,6 +338,27 @@ pub async fn skip_migration_verify(
     Ok(())
 }
 
+/// Ask raft to cancel `instance`'s move. Refused from the switch on.
+pub async fn cancel_migration(
+    cfg: &ClusterConfig,
+    instance: &str,
+    via: Option<&str>,
+) -> Result<()> {
+    let instance: cl_raft::InstanceId = instance.parse().map_err(|e: String| anyhow!(e))?;
+    debug!(%instance, "submitting CancelMigration");
+    let response = client_for(cfg, via)?
+        .submit(Request::CancelMigration {
+            instance: instance.clone(),
+        })
+        .await
+        .map_err(|e| anyhow!("{e}"))?;
+    if let Some(error) = response.error {
+        bail!("cluster rejected the cancel: {error}");
+    }
+    println!("move of {instance} cancelled; it stays on its source node");
+    Ok(())
+}
+
 pub async fn stop(cfg: &ClusterConfig, name: &str, via: Option<&str>) -> Result<()> {
     set_all_desired(cfg, name, via, DesiredState::Stopped).await
 }

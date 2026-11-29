@@ -200,6 +200,29 @@ pub(super) async fn skip_migration_verify(
     Ok(StatusCode::OK)
 }
 
+/// Cancels a move that has not reached `Switching`: the record is cleared, the instance
+/// stays on (and restarts on) its source, and the driving node abandons the work in flight.
+/// Later phases and finished moves are refused with 409.
+pub(super) async fn cancel_migration(
+    _admin: RequireAdmin,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    let instance = parse_id(&id)?;
+    let response = state
+        .cluster
+        .submit(ClusterRequest::CancelMigration {
+            instance: instance.clone(),
+        })
+        .await
+        .map_err(ApiError::not_leader)?;
+    if let Some(msg) = response.error {
+        return Err(ApiError::Conflict(msg));
+    }
+    tracing::warn!(%instance, "operator cancelled a migration via the api");
+    Ok(StatusCode::OK)
+}
+
 pub(super) fn failed_move_target(
     state: &cl_raft::ClusterState,
     instance: &InstanceId,

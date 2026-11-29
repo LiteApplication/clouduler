@@ -37,6 +37,8 @@ struct RecordingControl {
     events: Mutex<Vec<String>>,
     fail_stop: AtomicUsize,
     fail_remove: AtomicUsize,
+    /// Makes `stop_instance` never return, so a test can cancel mid-step.
+    hang_stop: AtomicUsize,
 }
 
 impl RecordingControl {
@@ -56,6 +58,9 @@ impl InstanceControl for RecordingControl {
                 .lock()
                 .unwrap()
                 .push(format!("stop:{instance}@{node}"));
+            if self.hang_stop.load(Ordering::SeqCst) > 0 {
+                std::future::pending::<()>().await;
+            }
             if self.fail_stop.load(Ordering::SeqCst) > 0 {
                 return Err(cl_drive::DriveError::Transfer {
                     message: "forced stop failure".into(),
@@ -628,4 +633,52 @@ async fn a_second_migration_stops_and_transfers_while_the_first_is_still_finishi
     let state = harness.node.state().await;
     assert_eq!(state.assignments[&instance()].node, "target");
     assert_eq!(state.assignments[&instance2()].node, "target");
+}
+
+#[tokio::test]
+async fn a_cancelled_move_stops_promptly_and_leaves_the_source_authoritative() {
+    let harness = Harness::start().await;
+    begin_migration(&harness.node).await;
+
+    let control = RecordingControl::default();
+    control.hang_stop.store(1, Ordering::SeqCst);
+    let engine = DeltaEngine::new(test_keys());
+    let registry = harness.source_registry();
+    let job = MigrationJob {
+        keys: test_keys(),
+        instance: instance(),
+        source_node: "source".into(),
+        target_node: "target".into(),
+        target_addr: harness.target_addr,
+        volumes: vec![volume()],
+        registry: Some(&registry),
+        engine: &engine,
+        control: &control,
+        sync_progress: None,
+        transfer_gate: Arc::new(tokio::sync::Semaphore::new(1)),
+        parallelism: None,
+    };
+
+    let cancel = async {
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        let response = harness
+            .node
+            .submit(Request::CancelMigration { instance: instance() })
+            .await
+            .unwrap();
+        assert!(response.error.is_none(), "{:?}", response.error);
+    };
+    let (result, ()) = tokio::time::timeout(
+        std::time::Duration::from_secs(20),
+        async { tokio::join!(run(&harness.node, &job), cancel) },
+    )
+    .await
+    .expect("a cancelled run returns promptly");
+    result.expect("a cancel is not a failure");
+
+    assert_eq!(control.events(), vec!["stop:gitlab.web.0@source".to_string()]);
+    let state = harness.node.state().await;
+    let assignment = &state.assignments[&instance()];
+    assert_eq!(assignment.node, "source");
+    assert!(assignment.migration.is_none(), "no Failed record is left");
 }

@@ -32,6 +32,7 @@ import { useClusterState } from '../../state/store';
 import { logStreamOptions, toLogViewLine, type StreamLine } from './logLines';
 import { usePlacementContext } from './specTools';
 import { MigrationProblem } from './MigrationProblem';
+import { CancelMoveButton } from './CancelMoveButton';
 import { SkipVerifyButton } from './SkipVerifyButton';
 import './workloads.css';
 
@@ -218,6 +219,7 @@ export function ContainerDetail() {
           <p className="sub wl-inline">
             {`Moving to ${migration!.to}: ${phase}`}
             <SkipVerifyButton instanceId={id} phase={phase} isAdmin={isAdmin} />
+            <CancelMoveButton instanceId={id} phase={phase} isAdmin={isAdmin} />
           </p>
         )}
         <KV

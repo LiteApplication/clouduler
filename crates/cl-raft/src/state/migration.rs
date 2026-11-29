@@ -85,6 +85,30 @@ impl ClusterState {
                 }
             }
 
+            Request::CancelMigration { instance } => {
+                let assignment = self.assignment_mut(instance)?;
+                let migration = assignment
+                    .migration
+                    .as_ref()
+                    .ok_or_else(|| format!("{instance} is not migrating"))?;
+                match migration.phase {
+                    // The record vanishes, no `Failed` problem is left behind. The assignment
+                    // still names the source and says running, so its reconcile restarts it.
+                    MigrationPhase::Stopping | MigrationPhase::Syncing | MigrationPhase::Verifying => {
+                        assignment.migration = None;
+                        Ok(())
+                    }
+                    MigrationPhase::Failed { .. } | MigrationPhase::Done => Err(format!(
+                        "{instance}'s move is already over (phase {:?}); there is nothing to cancel",
+                        migration.phase
+                    )),
+                    _ => Err(format!(
+                        "{instance}'s move has passed the point of no return (phase {:?}) and cannot be cancelled",
+                        migration.phase
+                    )),
+                }
+            }
+
             Request::ClearMigration { instance } => {
                 let assignment = self.assignment_mut(instance)?;
                 match &assignment.migration {

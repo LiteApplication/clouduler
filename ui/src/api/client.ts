@@ -301,6 +301,7 @@ export const api = {
   moveInstance: (id: string, node: string) => post<void>(`/api/instances/${encodeURIComponent(id)}/move`, { node }),
   retryMigration: (id: string) => post<void>(`/api/instances/${encodeURIComponent(id)}/migration/retry`),
   skipMigrationVerify: (id: string) => post<void>(`/api/instances/${encodeURIComponent(id)}/migration/skip-verify`),
+  cancelMigration: (id: string) => post<void>(`/api/instances/${encodeURIComponent(id)}/migration/cancel`),
   dismissMigration: (id: string) => post<void>(`/api/instances/${encodeURIComponent(id)}/migration/dismiss`),
   setDesired: (id: string, desired: 'running' | 'stopped') =>
     patch<void>(`/api/instances/${encodeURIComponent(id)}`, { desired }),

@@ -28,6 +28,8 @@ Moving a served volume between nodes on purpose (a manual move or a rebalance) g
 
 A move stuck in verifying can be pushed on by an admin with **Skip verification** on the instance (shown only while it is verifying, after a confirmation), `clouduler stack migration skip-verify INSTANCE` or `POST /api/instances/{id}/migration/skip-verify`. The request is stored in the cluster, so it survives a restart and works from any node. It is refused while the move is still stopping or syncing. The target copy is then not compared with the source, and the skip is logged as a warning on the node driving the move.
 
+A move that has not switched yet (stopping, syncing or verifying) can be cancelled by an admin with **Cancel move** on the instance (after a confirmation), `clouduler stack migration cancel INSTANCE` or `POST /api/instances/{id}/migration/cancel`. The move's record is cleared, so no failed move is shown, and the node driving it abandons the work in flight, including a sync that is half done. The instance stays on its source node, which starts it again because it is still meant to run. Files already copied to the target are kept, so the next sync of those volumes only transfers what changed. Nothing blocks a new move of the same instance right away. Cancelling is refused once the move has switched, and for a move that finished or failed (dismiss a failed move instead).
+
 ## When the original server comes back
 
 A standby that took over is written to while it serves, so its copy is newer than the one on the server that went away. Handing the drive straight back to the first node in `served_by` would serve, and then sync out, the old data. It does not work that way: the node holding the data stays the active server until a handover moves it.

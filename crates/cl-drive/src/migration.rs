@@ -100,7 +100,22 @@ impl MigrationJob<'_> {
 /// raft has recorded. A failure leaves the source assignment and volume primary
 /// untouched, since `Switching` is only reached after every earlier step
 /// succeeded.
+///
+/// An operator cancel (`Request::CancelMigration`) clears the record: the run polls for that
+/// while stopping, syncing and verifying, drops the work in flight and returns `Ok` without
+/// recording anything further. Data already copied to the target stays.
 pub async fn run(node: &ClusterNode, job: &MigrationJob<'_>) -> Result<()> {
+    match drive(node, job).await {
+        // An advance or resume that finds no record raced a cancel (or a cleared move).
+        Err(e) if record_gone(&e) => {
+            cancelled(job);
+            Ok(())
+        }
+        other => other,
+    }
+}
+
+async fn drive(node: &ClusterNode, job: &MigrationJob<'_>) -> Result<()> {
     // Read once. `node.state()` lags an acknowledged write on non-leaders, so
     // re-reading per iteration returns the phase just left and reruns the step:
     // noisy for a stop, wrong for `Switching` (bumps every volume's generation).
@@ -130,18 +145,28 @@ pub async fn run(node: &ClusterNode, job: &MigrationJob<'_>) -> Result<()> {
     loop {
         match phase {
             MigrationPhase::Stopping => {
-                if let Err(e) = job
-                    .control
-                    .stop_instance(&job.instance, &job.source_node)
-                    .await
-                {
+                let stopped = tokio::select! {
+                    result = job.control.stop_instance(&job.instance, &job.source_node) => result,
+                    () = cancel_requested(node, &job.instance) => {
+                        cancelled(job);
+                        return Ok(());
+                    }
+                };
+                if let Err(e) = stopped {
                     return Err(fail(node, &job.instance, e).await);
                 }
                 phase = advance(node, &job.instance, MigrationPhase::Syncing).await?;
             }
 
             MigrationPhase::Syncing => {
-                match sync_all(node, job).await {
+                let synced = tokio::select! {
+                    result = sync_all(node, job) => result,
+                    () = cancel_requested(node, &job.instance) => {
+                        cancelled(job);
+                        return Ok(());
+                    }
+                };
+                match synced {
                     Ok(written) => touched = written,
                     Err(e) => return Err(fail(node, &job.instance, e).await),
                 }
@@ -168,6 +193,10 @@ pub async fn run(node: &ClusterNode, job: &MigrationJob<'_>) -> Result<()> {
                         false
                     }
                     () = skip_requested(node, &job.instance) => true,
+                    () = cancel_requested(node, &job.instance) => {
+                        cancelled(job);
+                        return Ok(());
+                    }
                 };
                 if skipped {
                     warn!(
@@ -375,6 +404,48 @@ async fn skip_requested(node: &ClusterNode, instance: &InstanceId) {
         }
         tokio::time::sleep(SKIP_POLL).await;
     }
+}
+
+/// How often a running step checks raft for an operator's cancel.
+const CANCEL_POLL: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Resolves once `instance` has no migration record any more: an operator cancelled the move
+/// (the only thing that clears an unfinished one besides this driver's own `Done`).
+async fn cancel_requested(node: &ClusterNode, instance: &InstanceId) {
+    loop {
+        let gone = node
+            .snapshot()
+            .await
+            .assignments
+            .get(instance)
+            .is_none_or(|a| a.migration.is_none());
+        if gone {
+            return;
+        }
+        tokio::time::sleep(CANCEL_POLL).await;
+    }
+}
+
+/// Whether `err` is raft saying the move has no record: the move was cancelled under us.
+fn record_gone(err: &DriveError) -> bool {
+    match err {
+        DriveError::Transfer { message } | DriveError::Config(message) => {
+            message.contains(" is not migrating")
+        }
+        _ => false,
+    }
+}
+
+/// Bookkeeping for a cancelled run: the sync's progress entry must not outlive it.
+fn cancelled(job: &MigrationJob<'_>) {
+    if let Some(tracker) = &job.sync_progress {
+        tracker.write().remove(&job.instance);
+    }
+    tracing::info!(
+        instance = %job.instance,
+        to = %job.target_node,
+        "migration cancelled by an operator; the instance stays on its source",
+    );
 }
 
 /// Verify every volume, up to the drive's parallel limit at a time. Stops at

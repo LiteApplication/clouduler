@@ -94,6 +94,12 @@ pub enum Request {
     SkipMigrationVerify {
         instance: InstanceId,
     },
+    /// Operator cancel of an active move: clears the record so the instance stays on (and
+    /// restarts on) its source. Accepted only in `Stopping`, `Syncing` and `Verifying`;
+    /// from `Switching` on the target owns the instance. Data already copied stays.
+    CancelMigration {
+        instance: InstanceId,
+    },
     UpsertVolume {
         id: VolumeId,
         primary: String,
@@ -410,6 +416,7 @@ pub(super) const KNOWN_REQUEST_VARIANTS: &[&str] = &[
     "AdvanceMigration",
     "ClearMigration",
     "SkipMigrationVerify",
+    "CancelMigration",
     "UpsertVolume",
     "SetVolumeReplica",
     "TouchVolume",
@@ -562,6 +569,9 @@ mod request_mirror {
             instance: InstanceId,
         },
         SkipMigrationVerify {
+            instance: InstanceId,
+        },
+        CancelMigration {
             instance: InstanceId,
         },
         UpsertVolume {

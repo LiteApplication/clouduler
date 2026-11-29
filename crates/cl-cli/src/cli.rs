@@ -557,6 +557,17 @@ pub enum StackMigrationCommand {
         #[arg(long, add = ArgValueCompleter::new(completion::node_names))]
         via: Option<String>,
     },
+    /// Cancel a move that is still stopping, syncing or verifying. The instance
+    /// stays on (and restarts on) its source node; data already copied to the
+    /// target is kept. Refused once the move has switched, and for a finished
+    /// or failed move.
+    Cancel {
+        /// Instance id, as stack.service.index.
+        instance: String,
+        /// Node to submit through. Defaults to any manager in the config.
+        #[arg(long, add = ArgValueCompleter::new(completion::node_names))]
+        via: Option<String>,
+    },
 }
 
 #[derive(Debug, Subcommand)]

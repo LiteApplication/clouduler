@@ -120,6 +120,9 @@ async fn main() -> Result<()> {
                 StackMigrationCommand::SkipVerify { instance, via } => {
                     cl_cli::stack::skip_migration_verify(&cfg, &instance, via.as_deref()).await
                 }
+                StackMigrationCommand::Cancel { instance, via } => {
+                    cl_cli::stack::cancel_migration(&cfg, &instance, via.as_deref()).await
+                }
             },
             StackCommand::Restart { name, via } => {
                 cl_cli::stack::restart(&cfg, &name, via.as_deref()).await

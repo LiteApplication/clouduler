@@ -60,6 +60,10 @@ pub fn router() -> Router<AppState> {
             "/api/instances/{id}/migration/skip-verify",
             post(skip_migration_verify),
         )
+        .route(
+            "/api/instances/{id}/migration/cancel",
+            post(cancel_migration),
+        )
         .route("/api/rebalance", post(rebalance))
         .route("/api/rebalance/last", get(last_rebalance))
         .route("/api/instances/{id}/update", post(update))

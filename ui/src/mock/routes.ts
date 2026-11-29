@@ -739,6 +739,7 @@ export function buildHttpRoutes(): HttpRoute[] {
         }),
       );
       later(db, 900 * 4, () => {
+        if (!a.migration) return; // cancelled meanwhile
         a.node = to;
         a.migration = null;
       });
@@ -754,6 +755,16 @@ export function buildHttpRoutes(): HttpRoute[] {
       const a = need(db.state.assignments[params.id], `instance ${params.id}`);
       if (!a.migration || a.migration.phase !== 'verifying') throw new Error(`${params.id} is not verifying`);
       a.migration = { ...a.migration, skip_verify: true };
+      commit(db);
+    }),
+    route('POST', '/api/instances/:id/migration/cancel', ({ db, params }) => {
+      const a = need(db.state.assignments[params.id], `instance ${params.id}`);
+      const phase = a.migration?.phase;
+      if (!a.migration) throw new Error(`${params.id} is not migrating`);
+      if (phase !== 'stopping' && phase !== 'syncing' && phase !== 'verifying') {
+        throw new Error(`${params.id} cannot be cancelled in its current phase`);
+      }
+      a.migration = null;
       commit(db);
     }),
     route('POST', '/api/instances/:id/migration/dismiss', ({ db, params }) => {

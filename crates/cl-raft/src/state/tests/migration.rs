@@ -280,3 +280,98 @@ fn a_migration_record_without_skip_verify_still_parses() {
     let m: Migration = serde_json::from_str(old).unwrap();
     assert!(!m.skip_verify);
 }
+
+#[test]
+fn cancel_clears_the_record_before_the_switch_and_refuses_after() {
+    let mut state = cluster();
+    let instance = InstanceId::new("gitlab", "web", 0);
+    assign(&mut state, "n1", &["fast"]);
+    let cancel = Request::CancelMigration {
+        instance: instance.clone(),
+    };
+
+    assert!(state.apply(&cancel).error.unwrap().contains("not migrating"));
+
+    for path in [
+        vec![],
+        vec![MigrationPhase::Syncing],
+        vec![MigrationPhase::Syncing, MigrationPhase::Verifying],
+    ] {
+        state.apply(&Request::BeginMigration {
+            instance: instance.clone(),
+            to: "n2".into(),
+            drives: drives(&["fast"]),
+        });
+        for phase in path {
+            state.apply(&Request::AdvanceMigration {
+                instance: instance.clone(),
+                phase,
+            });
+        }
+        assert!(state.apply(&cancel).is_ok());
+        let a = &state.assignments[&instance];
+        assert!(a.migration.is_none());
+        assert_eq!(a.node, "n1");
+    }
+}
+
+#[test]
+fn cancel_is_refused_from_the_switch_on_and_for_a_failed_move() {
+    let mut state = cluster();
+    let instance = InstanceId::new("gitlab", "web", 0);
+    assign(&mut state, "n1", &["fast"]);
+    let cancel = Request::CancelMigration {
+        instance: instance.clone(),
+    };
+    state.apply(&Request::BeginMigration {
+        instance: instance.clone(),
+        to: "n2".into(),
+        drives: drives(&["fast"]),
+    });
+    for phase in [
+        MigrationPhase::Syncing,
+        MigrationPhase::Verifying,
+        MigrationPhase::Switching,
+    ] {
+        state.apply(&Request::AdvanceMigration {
+            instance: instance.clone(),
+            phase,
+        });
+    }
+    assert!(state
+        .apply(&cancel)
+        .error
+        .unwrap()
+        .contains("point of no return"));
+    assert_eq!(state.assignments[&instance].node, "n2");
+    assert!(state.assignments[&instance].migration.is_some());
+
+    state.apply(&Request::AdvanceMigration {
+        instance: instance.clone(),
+        phase: MigrationPhase::Starting,
+    });
+    assert!(state
+        .apply(&cancel)
+        .error
+        .unwrap()
+        .contains("point of no return"));
+
+    // A failed move is dismissed, not cancelled.
+    let mut state = cluster();
+    assign(&mut state, "n1", &["fast"]);
+    state.apply(&Request::BeginMigration {
+        instance: instance.clone(),
+        to: "n2".into(),
+        drives: drives(&["fast"]),
+    });
+    state.apply(&Request::AdvanceMigration {
+        instance: instance.clone(),
+        phase: MigrationPhase::Failed { reason: "x".into() },
+    });
+    assert!(state
+        .apply(&cancel)
+        .error
+        .unwrap()
+        .contains("already over"));
+    assert!(state.assignments[&instance].migration.is_some());
+}
