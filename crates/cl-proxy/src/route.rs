@@ -296,6 +296,18 @@ impl RouteTable {
         routes
     }
 
+    /// Whether any route is published for `host` (exact or wildcard), at any
+    /// path. Used to decide if a TLS name deserves its own certificate.
+    pub fn has_host(&self, host: &str) -> bool {
+        let snap = self.snapshot.load();
+        let host = host.split(':').next().unwrap_or(host);
+        snap.exact.contains_key(host)
+            || snap
+                .wildcard
+                .keys()
+                .any(|base| wildcard_matches(base, host))
+    }
+
     pub fn lookup(&self, host: &str, path: &str) -> Option<Arc<Route>> {
         let snap = self.snapshot.load();
         let host = host.split(':').next().unwrap_or(host);
@@ -399,6 +411,18 @@ mod tests {
         assert!(table.lookup("foo.example.com", "/").is_some());
         assert!(table.lookup("example.com", "/").is_none());
         assert!(table.lookup("a.b.example.com", "/").is_none());
+    }
+
+    #[test]
+    fn has_host_ignores_path_and_matches_wildcards() {
+        let table = RouteTable::new(vec![
+            route("app.example.com", Some("/api"), vec![addr(1)]),
+            route("*.wild.example.com", None, vec![addr(2)]),
+        ]);
+        assert!(table.has_host("app.example.com"));
+        assert!(table.has_host("x.wild.example.com"));
+        assert!(!table.has_host("other.example.com"));
+        assert!(!table.has_host("wild.example.com"));
     }
 
     #[test]

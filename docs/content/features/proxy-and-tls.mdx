@@ -22,7 +22,7 @@ graph LR
 
 - **Every node listens.** Each node runs the HTTP (80) and HTTPS (443) listeners. The routing table is built from the cluster's replicated state, so any node can answer for any hostname and forwards to the node that runs the container. That is why you can point DNS at any of your nodes.
 - **Routes come from stacks.** A service declares `x-clouduler.proxy` routes. The table is rebuilt every 5 seconds.
-- **Certificates are issued by the leader only.** The current raft leader asks Let's Encrypt for certificates, stores them in raft, and every node serves them. A leader change moves issuance. A certificate is renewed when it has 30 days left. Until one arrives, a node serves a self-signed fallback certificate and the browser shows a warning. The issuance pass runs about every 5 minutes, so a brand new hostname can wait up to that long.
+- **Certificates are issued by the leader only.** The current raft leader asks Let's Encrypt for certificates, stores them in raft, and every node serves them. A leader change moves issuance. A certificate is renewed when it has 30 days left. Until one arrives, a node serves a self-signed fallback certificate and the browser shows a warning. A TLS name that matches no route (or the auth portal host) gets one shared self-signed certificate instead, and a client that does not finish the TLS handshake within 10 seconds is dropped. The issuance pass runs about every 5 minutes, so a brand new hostname can wait up to that long.
 - **Network gating.** A route is published on one of your networks. If that network is a subnetted one (internal or private), the proxy answers `403` unless the connecting machine is inside that subnet or inside the subnet of a network that reaches it (its `access` list, see [Network access](/docs/features/networking#network-access)). A route on a public network is open to everyone.
 - **Matching.** An exact hostname match is tried first, then a one-label wildcard such as `*.example.com`. The longest path prefix wins. With several backends the proxy rotates between them (round-robin). Sticky sessions use the `cl_sticky` cookie.
 
@@ -199,7 +199,7 @@ A stack can limit what its containers may reach with `allowed:`. A hostname entr
 
 ## Headers and websockets
 
-The proxy adds `X-Forwarded-For`, `X-Forwarded-Proto` and `X-Forwarded-Host` to the request and removes hop-by-hop headers. It adds no header naming the logged-in user, even with the `authenticated` middleware (see [Access and login](/docs/features/access-and-login)). Use the route's `headers` middleware to add your own.
+The proxy adds `X-Forwarded-For` (appended to any value the client sent), `X-Forwarded-Proto`, `X-Forwarded-Host` and `X-Real-IP` (always the real TCP peer, overwriting any client value) to the request and removes hop-by-hop headers. It adds no header naming the logged-in user, even with the `authenticated` middleware (see [Access and login](/docs/features/access-and-login)). Use the route's `headers` middleware to add your own.
 
 Websockets are allowed by default.
 

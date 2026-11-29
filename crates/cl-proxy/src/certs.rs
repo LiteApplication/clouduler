@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use arc_swap::ArcSwap;
+use arc_swap::{ArcSwap, ArcSwapOption};
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
 use rustls::server::{ClientHello, ResolvesServerCert};
@@ -59,6 +59,14 @@ fn self_signed(name: &str) -> Result<CertifiedKey> {
     parse_certified_key(&cert.pem(), &signing_key.serialize_pem())
 }
 
+/// Most per-name self-signed fallbacks kept at once. Only names with a
+/// configured route are ever generated, so this is a backstop; past it an
+/// arbitrary entry is evicted to make room.
+const MAX_FALLBACKS: usize = 256;
+
+/// Name the shared default fallback certificate is issued for.
+const DEFAULT_FALLBACK_NAME: &str = "clouduler.invalid";
+
 struct Entry {
     certified: Arc<CertifiedKey>,
 }
@@ -70,6 +78,9 @@ pub struct CertStore {
     /// Self-signed certs generated on demand for names with nothing issued
     /// yet, cached so repeated handshakes don't regenerate keys.
     fallbacks: AsyncMutex<HashMap<String, Arc<CertifiedKey>>>,
+    /// One self-signed cert served for every TLS name that has no route, so
+    /// arbitrary SNI from the internet costs no key generation.
+    default_fallback: ArcSwapOption<CertifiedKey>,
 }
 
 impl CertStore {
@@ -77,6 +88,7 @@ impl CertStore {
         Self {
             entries: ArcSwap::from_pointee(HashMap::new()),
             fallbacks: AsyncMutex::new(HashMap::new()),
+            default_fallback: ArcSwapOption::empty(),
         }
     }
 
@@ -126,9 +138,37 @@ impl CertStore {
         }
         warn!(host = %name, "no issued certificate yet, serving a self-signed fallback");
         let certified = Arc::new(self_signed(name)?);
+        if fallbacks.len() >= MAX_FALLBACKS {
+            if let Some(victim) = fallbacks.keys().next().cloned() {
+                fallbacks.remove(&victim);
+            }
+        }
         fallbacks.insert(name.to_string(), certified.clone());
         info!(host = %name, "generated self-signed fallback certificate");
         Ok(certified)
+    }
+}
+
+impl CertStore {
+    /// The one shared self-signed certificate for names that match no route,
+    /// generated on first use. Never keyed by the client-supplied name.
+    pub async fn resolve_default(&self) -> Result<Arc<CertifiedKey>> {
+        if let Some(c) = self.default_fallback.load_full() {
+            return Ok(c);
+        }
+        let _guard = self.fallbacks.lock().await;
+        if let Some(c) = self.default_fallback.load_full() {
+            return Ok(c);
+        }
+        let certified = Arc::new(self_signed(DEFAULT_FALLBACK_NAME)?);
+        self.default_fallback.store(Some(certified.clone()));
+        info!("generated the shared self-signed default certificate for unrouted names");
+        Ok(certified)
+    }
+
+    #[cfg(test)]
+    async fn fallback_count(&self) -> usize {
+        self.fallbacks.lock().await.len()
     }
 }
 
@@ -173,7 +213,17 @@ impl ResolvesServerCert for CertResolver {
         // if one already exists. If not, the handshake fails and the caller
         // retries after `CertStore::resolve` has warmed the cache (see
         // `server.rs`'s accept loop).
-        self.store.fallbacks.try_lock().ok()?.get(name).cloned()
+        if let Some(c) = self
+            .store
+            .fallbacks
+            .try_lock()
+            .ok()
+            .and_then(|f| f.get(name).cloned())
+        {
+            return Some(c);
+        }
+        // A name with no route: the one shared default certificate.
+        self.store.default_fallback.load_full()
     }
 }
 
@@ -224,6 +274,26 @@ mod tests {
         // Same instance served on a second call, from the fallback cache.
         let cert2 = store.resolve("nowhere.example.com").await.unwrap();
         assert!(Arc::ptr_eq(&cert, &cert2));
+    }
+
+    #[tokio::test]
+    async fn default_fallback_is_generated_once_and_shared() {
+        ensure_crypto_provider();
+        let store = CertStore::new();
+        let a = store.resolve_default().await.unwrap();
+        let b = store.resolve_default().await.unwrap();
+        assert!(Arc::ptr_eq(&a, &b));
+        assert_eq!(store.fallback_count().await, 0);
+    }
+
+    #[tokio::test]
+    async fn fallback_map_is_bounded() {
+        ensure_crypto_provider();
+        let store = CertStore::new();
+        for i in 0..(MAX_FALLBACKS + 5) {
+            store.resolve(&format!("h{i}.example.com")).await.unwrap();
+        }
+        assert_eq!(store.fallback_count().await, MAX_FALLBACKS);
     }
 
     #[tokio::test]

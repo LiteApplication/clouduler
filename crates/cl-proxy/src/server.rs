@@ -115,6 +115,14 @@ fn backend_client(dialer: Dialer) -> Client<BackendConnector, ProxyBody> {
 const H2_KEEP_ALIVE_INTERVAL: Duration = Duration::from_secs(30);
 const H2_KEEP_ALIVE_TIMEOUT: Duration = Duration::from_secs(20);
 
+/// How long a client gets to send its TLS ClientHello and finish the
+/// handshake. Without it an idle or trickling connection holds a task forever.
+const TLS_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// How long a client gets to send a complete request head (HTTP/1). Needs a
+/// timer on the builder to take effect.
+const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(10);
+
 /// Idle budget for a pooled h2c connection. Longer than `POOL_IDLE_TIMEOUT`
 /// because one h2 connection carries many streams and is cheap to keep, and
 /// a dead one is caught by the keep-alive pings rather than by guessing.
@@ -215,6 +223,8 @@ impl ProxyServer {
                     handle_http(req, routes.clone(), backends.clone(), peer, local)
                 });
                 if let Err(e) = http1::Builder::new()
+                    .timer(TokioTimer::new())
+                    .header_read_timeout(HEADER_READ_TIMEOUT)
                     .serve_connection(io, svc)
                     .with_upgrades()
                     .await
@@ -273,28 +283,58 @@ async fn accept_tls(
     backends: Backends,
 ) -> Result<()> {
     let acceptor = LazyConfigAcceptor::new(Acceptor::default(), stream);
-    let start = match acceptor.await {
-        Ok(start) => start,
-        Err(e) => {
+    let start = match tokio::time::timeout(TLS_HANDSHAKE_TIMEOUT, acceptor).await {
+        Ok(Ok(start)) => start,
+        Ok(Err(e)) => {
             debug!(%peer, error = %e, "tls client hello rejected");
+            return Ok(());
+        }
+        Err(_) => {
+            debug!(%peer, "tls client hello timed out");
             return Ok(());
         }
     };
 
-    if let Some(name) = start.client_hello().server_name() {
-        let name = name.to_string();
-        if let Err(e) = certs.resolve(&name).await {
-            warn!(host = %name, error = %e, "failed to prepare certificate for tls handshake");
+    // Only names we actually serve get a per-name certificate; anything else
+    // shares one default, so arbitrary SNI cannot grow the store.
+    let prepared = match start.client_hello().server_name().map(str::to_string) {
+        Some(name) => {
+            let known = routes.has_host(&name)
+                || backends
+                    .auth_gate
+                    .as_ref()
+                    .is_some_and(|g| g.is_portal_host(&name));
+            let result = if known {
+                certs.resolve(&name).await
+            } else {
+                certs.resolve_default().await
+            };
+            result.map(|_| ()).map_err(|e| (name, e))
         }
+        None => Ok(()),
+    };
+    if let Err((name, e)) = prepared {
+        warn!(host = %name, error = %e, "failed to prepare certificate for tls handshake");
     }
 
-    let tls_stream = start.into_stream(config).await?;
+    let tls_stream =
+        match tokio::time::timeout(TLS_HANDSHAKE_TIMEOUT, start.into_stream(config)).await {
+            Ok(r) => r?,
+            Err(_) => {
+                debug!(%peer, "tls handshake timed out");
+                return Ok(());
+            }
+        };
     let io = TokioIo::new(tls_stream);
     let svc =
         service_fn(move |req| handle_https(req, routes.clone(), backends.clone(), peer, local));
     // Negotiated by ALPN: HTTP/1.1 keeps its upgrade support (websockets), h2
     // clients (gRPC) get streams and trailers.
     let mut builder = auto::Builder::new(TokioExecutor::new());
+    builder
+        .http1()
+        .timer(TokioTimer::new())
+        .header_read_timeout(HEADER_READ_TIMEOUT);
     builder
         .http2()
         .timer(TokioTimer::new())
@@ -930,6 +970,10 @@ fn add_forwarded_headers(
     if let Ok(v) = HeaderValue::from_str(&xff) {
         headers.insert("x-forwarded-for", v);
     }
+    // Set from the real socket peer, never trusted from the client.
+    if let Ok(v) = HeaderValue::from_str(&peer.ip().to_string()) {
+        headers.insert("x-real-ip", v);
+    }
     if let Ok(v) = HeaderValue::from_str(scheme) {
         headers.insert("x-forwarded-proto", v);
     }
@@ -1037,6 +1081,18 @@ mod tests {
             http2,
             ..RouteOptions::default()
         })
+    }
+
+    #[test]
+    fn forwarded_headers_come_from_the_real_peer() {
+        let mut headers = hyper::HeaderMap::new();
+        headers.insert("x-real-ip", HeaderValue::from_static("6.6.6.6"));
+        headers.insert("x-forwarded-for", HeaderValue::from_static("1.1.1.1"));
+        let peer: SocketAddr = "9.9.9.9:1234".parse().unwrap();
+        add_forwarded_headers(&mut headers, "https", peer, None);
+        assert_eq!(headers.get("x-real-ip").unwrap(), "9.9.9.9");
+        assert_eq!(headers.get("x-forwarded-for").unwrap(), "1.1.1.1, 9.9.9.9");
+        assert_eq!(headers.get("x-forwarded-proto").unwrap(), "https");
     }
 
     fn gated_route(options: RouteOptions) -> Route {

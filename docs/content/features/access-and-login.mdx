@@ -177,7 +177,7 @@ What it does, exactly:
 4. On every later request the proxy checks that cookie and the route's group rule, then forwards the request to the app with the gate's own cookies removed.
 5. A signed-in visitor outside the allowed groups sees a **No access** page: "`<username>` is not in a group allowed to open this page."
 
-**What it does not do.** Clouduler's proxy is a login wall, not header-based forward-auth. It does not call an endpoint per request and it does not tell the app who the visitor is. No `X-Remote-User`-style header is sent; only `X-Forwarded-For`, `X-Forwarded-Proto` and `X-Forwarded-Host` are added. The app either trusts that everyone reaching it is logged in or does its own check. The UI hint for **Username claim** that says the name is "passed to apps" is wrong.
+**What it does not do.** Clouduler's proxy is a login wall, not header-based forward-auth. It does not call an endpoint per request and it does not tell the app who the visitor is. No `X-Remote-User`-style header is sent; only `X-Forwarded-For`, `X-Forwarded-Proto`, `X-Forwarded-Host` and `X-Real-IP` are added. The app either trusts that everyone reaching it is logged in or does its own check. The UI hint for **Username claim** that says the name is "passed to apps" is wrong.
 
 Policy on the route:
 
