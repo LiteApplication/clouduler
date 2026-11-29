@@ -76,7 +76,7 @@ pub fn mount_for(mountinfo: &str, path: &Path) -> Option<MountIdentity> {
 }
 
 /// mountinfo escapes space, tab, newline and backslash as octal.
-fn unescape(s: &str) -> String {
+pub(crate) fn unescape(s: &str) -> String {
     s.replace("\\040", " ")
         .replace("\\011", "\t")
         .replace("\\012", "\n")

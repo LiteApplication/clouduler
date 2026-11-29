@@ -45,8 +45,30 @@ const base: DriveStatus = {
   sync_interval: '15m',
   failback: 'manual',
   served: { holder: 'n1', epoch: 2, handover_to: null, conflict: null, failback_blocked: null },
-  nodes: [{ node: 'n0', reachable: true, failed: null }, { node: 'n1', reachable: true, failed: null }],
+  nodes: [{ node: 'n0', reachable: true, failed: null, fs_warnings: [] }, { node: 'n1', reachable: true, failed: null, fs_warnings: [] }],
 };
+
+describe('DriveDetail filesystem warnings', () => {
+  it('shows a warning banner and a badge with the reasons', () => {
+    drive = {
+      ...base,
+      nodes: [
+        { node: 'n0', reachable: true, failed: null, fs_warnings: ['/srv/fast/media is a separate filesystem mounted inside the drive root /srv/fast'] },
+        { node: 'n1', reachable: true, failed: null, fs_warnings: [] },
+      ],
+    };
+    renderPage();
+    expect(screen.getByText(/fast spans more than one filesystem on n0/)).toBeInTheDocument();
+    expect(screen.getAllByText(/separate filesystem mounted inside/).length).toBeGreaterThan(0);
+    expect(screen.getByText('layout')).toBeInTheDocument();
+  });
+
+  it('shows nothing when no node reports a warning', () => {
+    drive = base;
+    renderPage();
+    expect(screen.queryByText(/spans more than one filesystem/)).not.toBeInTheDocument();
+  });
+});
 
 describe('DriveDetail served drive', () => {
   beforeEach(() => {

@@ -269,7 +269,7 @@ pub fn spawn_self_update_report(
     });
 }
 
-async fn retry_push(state: &AppState, signal: cl_raft::alerts::AlertSignal) {
+pub async fn retry_push(state: &AppState, signal: cl_raft::alerts::AlertSignal) {
     for _ in 0..60 {
         if state
             .cluster

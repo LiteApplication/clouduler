@@ -69,6 +69,21 @@ struct DriveNodeStatus {
     reachable: bool,
     /// Why this node's health probe judged the drive dead; null while it is healthy.
     failed: Option<String>,
+    /// Layout problems the node found at its last start (nested mounts, a drive on another
+    /// filesystem than the data dir, overlapping drives), one line each; empty when none.
+    fs_warnings: Vec<String>,
+}
+
+/// Read back from the open `node.cross_fs_volume` alert the node raised, so every node reports
+/// the same answer.
+fn fs_warnings(state: &cl_raft::state::ClusterState, node: &str, drive: &str) -> Vec<String> {
+    let dedupe = format!("node.cross_fs_volume:{node}:{drive}");
+    state
+        .alerts
+        .values()
+        .find(|a| a.dedupe == dedupe && a.state.is_open())
+        .map(|a| a.detail.lines().map(str::to_string).collect())
+        .unwrap_or_default()
 }
 
 async fn list_drives(
@@ -119,6 +134,7 @@ async fn list_drives(
                             .get(&n.name)
                             .and_then(|drives| drives.get(name))
                             .cloned(),
+                        fs_warnings: fs_warnings(&cluster_state, &n.name, name),
                     })
                     .collect(),
             })

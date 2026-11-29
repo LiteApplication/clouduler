@@ -717,6 +717,10 @@ export interface DriveNodeStatus {
   reachable: boolean;
   /** Why the node's health probe judged this drive dead; null while healthy. */
   failed: string | null;
+  /** Layout problems the node found when it last started: a mount inside the
+   *  drive's folder, the folder on another filesystem than the data dir, or
+   *  overlapping drives. One line each; empty when there are none. */
+  fs_warnings: string[];
 }
 
 export interface ServedStatus {

@@ -175,7 +175,7 @@ function driveRows(db: MockDb): DriveStatus[] {
   return Object.entries(db.config.drives).map(([name, d]) => {
     const nodes = Object.values(db.state.nodes)
       .filter((n) => name in n.drives)
-      .map((n) => ({ node: n.name, reachable: !db.state.unreachable.includes(n.name), failed: db.state.failed_drives[n.name]?.[name] ?? null }));
+      .map((n) => ({ node: n.name, reachable: !db.state.unreachable.includes(n.name), failed: db.state.failed_drives[n.name]?.[name] ?? null, fs_warnings: [] }));
     const servedBy = d.served_by ?? [];
     const active =
       d.mode === 'served' ? (servedBy.find((s) => !db.state.unreachable.includes(s)) ?? null) : null;

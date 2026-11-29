@@ -88,6 +88,8 @@ pub const EVENTS: &[EventDef] = events! {
         "Drive folder low on space", "Critical past the critical threshold";
     "node.drive_failed", Nodes, Critical, stateful, global,
         "Drive failed", "Raised when the node's health probe finds a drive dead (folder gone, I/O errors, read-only, volumes vanished); its instances move to the freshest healthy replica";
+    "node.cross_fs_volume", Storage, Warning, stateful, global,
+        "Drive spans several filesystems", "Checked once when the node starts; resolved by a later start that finds nothing";
     "node.memory_pressure", Nodes, Warning, stateful, global,
         "Sustained memory pressure", "";
     "instance.crash_loop", Workloads, Critical, stateful, stack,

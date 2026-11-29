@@ -117,6 +117,14 @@ function VolumesTab() {
                       </dd>
                     </>
                   )}
+                  {d.nodes.some((n) => n.fs_warnings.length > 0) && (
+                    <>
+                      <dt>Layout</dt>
+                      <dd title={d.nodes.flatMap((n) => n.fs_warnings.map((w) => `${n.node}: ${w}`)).join('\n')}>
+                        <Tag tone="warn">{d.nodes.filter((n) => n.fs_warnings.length > 0).map((n) => n.node).join(', ')}: spans filesystems</Tag>
+                      </dd>
+                    </>
+                  )}
                   <dt>Sync</dt>
                   <dd>every {d.sync_interval}</dd>
                   {d.mode === 'served' && (
