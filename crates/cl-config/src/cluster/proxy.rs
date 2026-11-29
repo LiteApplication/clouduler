@@ -278,6 +278,18 @@ pub struct AcmeConfig {
 }
 
 impl ClusterConfig {
+    /// Hostnames only the proxy itself may answer, each with what owns it: the
+    /// dashboard and every login portal. No stack route may claim one.
+    pub fn reserved_proxy_hosts(&self) -> Vec<(String, &'static str)> {
+        let mut hosts = vec![(self.web_fqdn(), "the dashboard")];
+        if let Some(auth) = &self.proxy.auth {
+            for (_, fqdn) in auth.portals(self) {
+                hosts.push((fqdn, "the login portal"));
+            }
+        }
+        hosts
+    }
+
     /// The UI hostname with the network domain appended when it is a bare label.
     pub fn web_fqdn(&self) -> String {
         qualify(

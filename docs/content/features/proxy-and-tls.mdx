@@ -289,6 +289,10 @@ Until ACME issues a certificate you get a self-signed one and a browser warning 
 The whole ACME pass is gated on the Cloudflare section and token. A hostname outside every listed zone logs `no cloudflare zone covers this name, not issuing` and shows the status `no cloudflare zone covers this hostname`.
 </Quirk>
 
+<Quirk title="One stack owns a hostname" severity="warn">
+A deploy is refused (409) when a stack's proxy route uses a hostname that the dashboard, a login portal, another stack, a redirect or a static backend already has. The error names the owner, for example `proxy host shop.example.com is already served by stack owner`. Names are compared fully qualified, so `shop` and `shop.example.com` are one host, and `path_prefix` does not make a second claim on the same host allowed. Several services of the same stack can still share a host. If older state already holds two stacks on one host, the proxy serves only the alphabetically first stack's routes there and logs `ignoring a proxy route on a hostname another stack owns`. A stack route on the dashboard or portal hostname is never served, and the config check rejects it with `is the hostname of the dashboard`.
+</Quirk>
+
 <Quirk title="Backend errors" severity="info">
 `bad gateway: {reason}` or `backend {addr} unreachable` means the container is down or listening on another port. `no route matches {host}{path}` means no route fits the request. The backend connect timeout is 5 seconds.
 </Quirk>

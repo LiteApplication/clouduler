@@ -160,6 +160,77 @@ async fn check_overlay_collision(
     }
 }
 
+/// One stack owns a proxy hostname: refuse a spec whose routes take the dashboard or a login portal,
+/// a hostname another stack already serves, or one a redirect or static route already uses.
+/// The message names the owner.
+fn proxy_host_conflict(
+    name: &str,
+    parsed: &StackFile,
+    cfg: &cl_config::ClusterConfig,
+    cluster_state: &cl_raft::ClusterState,
+) -> Option<String> {
+    let mine = parsed.proxy_hosts(cfg);
+    if mine.is_empty() {
+        return None;
+    }
+    for (host, owner) in cfg.reserved_proxy_hosts() {
+        if mine.contains(&host) {
+            return Some(format!(
+                "proxy host {host} is the hostname of {owner}: a stack route cannot take it"
+            ));
+        }
+    }
+    for (other, stack) in &cluster_state.stacks {
+        if other.as_str() == name {
+            continue;
+        }
+        let Ok(file) = StackFile::parse(&stack.spec) else {
+            continue;
+        };
+        if let Some(host) = file.proxy_hosts(cfg).into_iter().find(|h| mine.contains(h)) {
+            return Some(format!(
+                "proxy host {host} is already served by stack {other}: a hostname belongs to one stack, pick another host"
+            ));
+        }
+    }
+    let qualified = |host: &str, network: &str| {
+        cl_config::qualify(
+            host,
+            cfg.networks.get(network).and_then(|n| n.domain.as_deref()),
+        )
+    };
+    for rule in crate::redirects::RedirectStore::load(cluster_state).rules {
+        let host = qualified(&rule.host, &rule.network);
+        if mine.contains(&host) {
+            return Some(format!(
+                "proxy host {host} is already used by a redirect rule: remove the redirect or pick another host"
+            ));
+        }
+    }
+    for rule in crate::static_routes::StaticRouteStore::load(cluster_state).routes {
+        let host = qualified(&rule.host, &rule.network);
+        if mine.contains(&host) {
+            return Some(format!(
+                "proxy host {host} is already used by a static route: remove the route or pick another host"
+            ));
+        }
+    }
+    None
+}
+
+async fn check_proxy_hosts(
+    state: &AppState,
+    name: &str,
+    parsed: &StackFile,
+) -> Result<(), ApiError> {
+    let cfg = state.cluster_config.read().await.clone();
+    let cluster_state = state.cluster.snapshot().await;
+    match proxy_host_conflict(name, parsed, &cfg, &cluster_state) {
+        Some(msg) => Err(ApiError::Conflict(msg)),
+        None => Ok(()),
+    }
+}
+
 /// Refuse a name unsafe in container names, overlay networks and the git export (`validate_stack_name`).
 /// An existing stack under exactly this name passes with a warning so it stays redeployable; not in
 /// raft apply, which must keep replaying old logs.
@@ -309,6 +380,7 @@ pub(crate) async fn deploy_from_files(
     check_stack_name(state, name).await?;
     let parsed = StackFile::parse(&spec).map_err(|e| ApiError::BadRequest(e.to_string()))?;
     check_overlay_collision(state, name, &parsed).await?;
+    check_proxy_hosts(state, name, &parsed).await?;
     let requirements = parsed.requirements();
 
     // Owned names come from the stack's own spec, not this request: a redeploy that omits an unchanged
@@ -680,5 +752,46 @@ web:
         )
         .unwrap();
         assert!(cluster_check("a", &bad, &cfg).is_err());
+    }
+
+    fn proxied(host: &str) -> String {
+        format!(
+            "networks:\n  cluster: {{}}\nservices:\n  web:\n    image: x\n    networks: [cluster]\n    x-clouduler:\n      proxy:\n        - host: {host}\n          network: cluster\n          port: 80\n"
+        )
+    }
+
+    fn state_with(stacks: &[(&str, String)]) -> cl_raft::ClusterState {
+        let mut state = cl_raft::ClusterState::default();
+        for (name, spec) in stacks {
+            state.stacks.insert(
+                name.to_string(),
+                serde_json::from_value(serde_json::json!({
+                    "name": name, "spec": spec, "revision": 1
+                }))
+                .unwrap(),
+            );
+        }
+        state
+    }
+
+    #[test]
+    fn a_proxy_host_belongs_to_one_stack() {
+        let cfg = cl_config::ClusterConfig::parse(CLUSTER).unwrap();
+        let state = state_with(&[("owner", proxied("shop"))]);
+        let mine = |host: &str| StackFile::parse(&proxied(host)).unwrap();
+
+        let msg = proxy_host_conflict("thief", &mine("shop.cl.test"), &cfg, &state).unwrap();
+        assert!(msg.contains("shop.cl.test") && msg.contains("owner"), "{msg}");
+        // The owner may redeploy, and another host is free.
+        assert!(proxy_host_conflict("owner", &mine("shop"), &cfg, &state).is_none());
+        assert!(proxy_host_conflict("thief", &mine("other"), &cfg, &state).is_none());
+    }
+
+    #[test]
+    fn a_proxy_host_cannot_be_the_dashboard() {
+        let cfg = cl_config::ClusterConfig::parse(CLUSTER).unwrap();
+        let spec = StackFile::parse(&proxied("api")).unwrap();
+        let msg = proxy_host_conflict("a", &spec, &cfg, &state_with(&[])).unwrap();
+        assert!(msg.contains("dashboard"), "{msg}");
     }
 }

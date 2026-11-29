@@ -260,6 +260,29 @@ impl StackFile {
         Ok(())
     }
 
+    /// Every fully qualified hostname this stack's proxy routes claim, the way the proxy
+    /// qualifies them. A managed network that does not use the proxy serves none.
+    pub fn proxy_hosts(&self, cluster: &ClusterConfig) -> std::collections::BTreeSet<String> {
+        let mut hosts = std::collections::BTreeSet::new();
+        for svc in self.services.values() {
+            let Some(ext) = &svc.x_clouduler else {
+                continue;
+            };
+            for route in &ext.proxy {
+                if cluster.is_managed_network(&route.network) && !cluster.managed_proxy(&route.network)
+                {
+                    continue;
+                }
+                let domain = cluster
+                    .networks
+                    .get(&route.network)
+                    .and_then(|n| n.domain.as_deref());
+                hosts.insert(crate::qualify(&route.host, domain));
+            }
+        }
+        hosts
+    }
+
     pub(super) fn validate_proxy_expose_networks(&self, cluster: &ClusterConfig) -> Result<()> {
         for (name, svc) in &self.services {
             let Some(ext) = &svc.x_clouduler else {
@@ -292,6 +315,17 @@ fn check_proxy_route(cluster: &ClusterConfig, at: &str, route: &ProxyRoute) -> R
                 "network {} has no domain, so it cannot serve an HTTP route",
                 route.network
             ),
+        ));
+    }
+    let fqdn = crate::qualify(&route.host, net.domain.as_deref());
+    if let Some((_, owner)) = cluster
+        .reserved_proxy_hosts()
+        .into_iter()
+        .find(|(host, _)| *host == fqdn)
+    {
+        return Err(ConfigError::invalid(
+            format!("{at}.host"),
+            format!("{fqdn} is the hostname of {owner}, which a stack route cannot take"),
         ));
     }
     if route.cloudflare_proxy && net.kind != NetworkKind::Public {

@@ -661,3 +661,24 @@ services:
     );
     stack(raw).validate(&cfg).expect("the node has 25 open");
 }
+
+#[test]
+fn a_proxy_route_cannot_take_the_dashboard_hostname() {
+    let cluster = cluster();
+    let net = cluster
+        .networks
+        .iter()
+        .find(|(n, net)| **n == cluster.web.network && net.domain.is_some())
+        .map(|(n, _)| n.clone())
+        .expect("the web network has a domain");
+    let spec = |host: &str| {
+        stack(&format!(
+            "networks:\n  {net}: {{}}\nservices:\n  a:\n    image: x\n    networks: [{net}]\n    x-clouduler:\n      proxy:\n        - host: {host}\n          network: {net}\n          port: 80\n"
+        ))
+    };
+    let fqdn = cluster.web_fqdn();
+    let err = spec(&fqdn).validate_proxy_expose_networks(&cluster).unwrap_err();
+    assert!(err.to_string().contains("the dashboard"), "{err}");
+    assert!(spec("otherapp").validate_proxy_expose_networks(&cluster).is_ok());
+    assert!(spec("otherapp").proxy_hosts(&cluster).iter().all(|h| *h != fqdn));
+}

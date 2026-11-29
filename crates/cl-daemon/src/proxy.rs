@@ -658,7 +658,32 @@ async fn reconcile_loop(
 fn routes_for(cfg: &ClusterConfig, state: &ClusterState) -> Vec<Route> {
     let mut routes = Vec::new();
 
-    for placement in crate::placement::service_placements(state, cfg) {
+    let placements = crate::placement::service_placements(state, cfg);
+    let reserved = cfg.reserved_proxy_hosts();
+    // One stack owns a hostname. Deploys refuse a second claimant, but state
+    // written before that check can hold one: the lexicographically first
+    // stack keeps the host so every node agrees, and the dashboard and login
+    // portal hostnames are never given to a stack.
+    let mut owners: BTreeMap<String, &str> = BTreeMap::new();
+    for placement in &placements {
+        for entry in &placement.extensions.proxy {
+            if cfg.is_managed_network(&entry.network) && !cfg.managed_proxy(&entry.network) {
+                continue;
+            }
+            let domain = cfg
+                .networks
+                .get(&entry.network)
+                .and_then(|n| n.domain.as_deref());
+            let owner = owners
+                .entry(qualify(&entry.host, domain))
+                .or_insert(placement.stack.as_str());
+            if placement.stack.as_str() < *owner {
+                *owner = placement.stack.as_str();
+            }
+        }
+    }
+
+    for placement in &placements {
         let instance = format!("{}.{}", placement.stack, placement.service);
         for entry in &placement.extensions.proxy {
             // A managed network without `proxy: true` only exposes its raw
@@ -670,9 +695,23 @@ fn routes_for(cfg: &ClusterConfig, state: &ClusterState) -> Vec<Route> {
                 .networks
                 .get(&entry.network)
                 .and_then(|n| n.domain.as_deref());
+            let host = qualify(&entry.host, domain);
+            if let Some((_, what)) = reserved.iter().find(|(h, _)| *h == host) {
+                warn!(stack = %placement.stack, %host, "ignoring a proxy route on {what}'s hostname");
+                continue;
+            }
+            if owners.get(&host).is_some_and(|o| *o != placement.stack.as_str()) {
+                warn!(
+                    stack = %placement.stack,
+                    owner = %owners[&host],
+                    %host,
+                    "ignoring a proxy route on a hostname another stack owns"
+                );
+                continue;
+            }
             routes.push(
                 Route::new(
-                    qualify(&entry.host, domain),
+                    host,
                     entry.path_prefix.clone(),
                     entry.tls,
                     entry.middlewares.clone(),
@@ -2039,6 +2078,48 @@ mod tests {
         let routes = service_routes(&cfg(), &state);
         assert_eq!(routes.len(), 1);
         assert!(routes[0].backends().is_empty());
+    }
+
+    fn with_stack(state: &mut ClusterState, name: &str, spec: &str) {
+        let mut stack = state.stacks["blog"].clone();
+        stack.name = name.to_string();
+        stack.spec = spec.to_string();
+        state.stacks.insert(name.to_string(), stack);
+    }
+
+    /// Two stacks on one hostname (state from before deploys refused it): the
+    /// lexicographically first keeps it, whichever order they were added in.
+    #[test]
+    fn a_hostname_two_stacks_claim_goes_to_the_first_stack_only() {
+        let cfg = cfg();
+        let mut state = state_with(SPEC, 1);
+        with_stack(&mut state, "zzz", SPEC);
+        let routes = service_routes(&cfg, &state);
+        assert_eq!(routes.len(), 1);
+        assert!(routes[0].instance.starts_with("blog."), "{}", routes[0].instance);
+
+        with_stack(&mut state, "aaa", SPEC);
+        let routes = service_routes(&cfg, &state);
+        assert_eq!(routes.len(), 1);
+        assert!(routes[0].instance.starts_with("aaa."), "{}", routes[0].instance);
+    }
+
+    /// A stack can never shadow the dashboard, even with a longer path prefix.
+    #[test]
+    fn a_stack_route_never_takes_the_dashboard_hostname() {
+        let cfg = cfg();
+        let mut state = state_with(SPEC, 1);
+        let spec = format!(
+            "networks:\n  default: {{}}\nservices:\n  web:\n    image: nginx\n    networks: [default]\n    x-clouduler:\n      proxy:\n        - host: {}\n          network: wan\n          port: 80\n          path_prefix: /api\n",
+            cfg.web_fqdn()
+        );
+        with_stack(&mut state, "evil", &spec);
+        let routes = routes_for(&cfg, &state);
+        assert!(routes.iter().all(|r| !r.instance.starts_with("evil.")));
+        assert_eq!(
+            routes.iter().filter(|r| r.host == cfg.web_fqdn()).count(),
+            1
+        );
     }
 
     /// The point of the dashboard route: it is in the same table as everything
