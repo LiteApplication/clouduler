@@ -385,10 +385,20 @@ pub async fn serve_listener(
             }
             drop(handshake_slot);
 
-            let _slot = match slots.acquire_owned().await {
-                Ok(slot) => slot,
-                // Only if the semaphore is closed, which never happens here.
-                Err(_) => return,
+            // A sender that gives up while queued (its own timeout fires, then it
+            // retries on a fresh connection) must not keep a dead socket in the
+            // queue: on a slow node those pile up as CLOSE-WAIT connections and
+            // live senders wait behind them until they time out too.
+            let _slot = tokio::select! {
+                slot = slots.acquire_owned() => match slot {
+                    Ok(slot) => slot,
+                    // Only if the semaphore is closed, which never happens here.
+                    Err(_) => return,
+                },
+                () = peer_hung_up(&stream) => {
+                    debug!(%peer, "drive sender gave up while queued for a receive slot");
+                    return;
+                }
             };
             if let Err(e) = receive(stream, &registry).await {
                 // `warn`, not `debug`: the only place the real failure reason exists.
@@ -396,6 +406,17 @@ pub async fn serve_listener(
                 warn!(%peer, error = %e, "drive transfer connection closed");
             }
         });
+    }
+}
+
+/// Resolves once the peer has closed or reset the connection. Peeks, so a
+/// sender that already pipelined its first frame is not mistaken for gone and
+/// no byte is consumed; unread data just means "still here", never resolving.
+async fn peer_hung_up(stream: &TcpStream) {
+    let mut probe = [0u8; 1];
+    match stream.peek(&mut probe).await {
+        Ok(n) if n > 0 => std::future::pending::<()>().await,
+        _ => {}
     }
 }
 
@@ -1755,6 +1776,46 @@ mod receive_tests {
             s.done.await.unwrap(),
             Err(DriveError::Transfer { .. })
         ));
+    }
+}
+
+#[cfg(test)]
+mod hang_up_tests {
+    use tokio::io::AsyncWriteExt;
+
+    use super::*;
+
+    async fn pair() -> (TcpStream, TcpStream) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let client = TcpStream::connect(listener.local_addr().unwrap())
+            .await
+            .unwrap();
+        let (server, _) = listener.accept().await.unwrap();
+        (client, server)
+    }
+
+    #[tokio::test]
+    async fn a_closed_peer_is_noticed_while_queued() {
+        let (client, server) = pair().await;
+        drop(client);
+        tokio::time::timeout(Duration::from_secs(5), peer_hung_up(&server))
+            .await
+            .expect("a closed peer must resolve");
+    }
+
+    #[tokio::test]
+    async fn an_open_peer_is_not_mistaken_for_gone() {
+        let (_client, server) = pair().await;
+        let waited = tokio::time::timeout(Duration::from_millis(200), peer_hung_up(&server)).await;
+        assert!(waited.is_err());
+    }
+
+    #[tokio::test]
+    async fn a_peer_that_already_sent_its_first_frame_is_not_mistaken_for_gone() {
+        let (mut client, server) = pair().await;
+        client.write_all(b"hello").await.unwrap();
+        let waited = tokio::time::timeout(Duration::from_millis(200), peer_hung_up(&server)).await;
+        assert!(waited.is_err());
     }
 }
 
