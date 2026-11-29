@@ -70,6 +70,27 @@ pub struct Drive {
         skip_serializing_if = "is_default_max_parallel_syncs"
     )]
     pub max_parallel_syncs: usize,
+
+    /// How long a node's copy of this drive may stay paused (slow or flaky, see the drive health
+    /// watcher) before it is escalated to failed and its instances move. `0s` never escalates:
+    /// the drive stays paused until it recovers or an operator acts. An operator override wins.
+    #[cfg_attr(feature = "ts", ts(type = "string"))]
+    #[serde(
+        with = "humantime_serde",
+        default = "default_pause_escalate_after",
+        skip_serializing_if = "is_default_pause_escalate_after"
+    )]
+    pub pause_escalate_after: Duration,
+
+    /// A health probe (write, fsync and read back a small file) slower than this counts as a
+    /// slow probe; sustained slow probes pause the drive. `0s` turns latency detection off.
+    #[cfg_attr(feature = "ts", ts(type = "string"))]
+    #[serde(
+        with = "humantime_serde",
+        default = "default_latency_threshold",
+        skip_serializing_if = "is_default_latency_threshold"
+    )]
+    pub latency_threshold: Duration,
 }
 
 impl Drive {

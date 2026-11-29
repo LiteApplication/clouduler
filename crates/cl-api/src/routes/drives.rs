@@ -9,8 +9,11 @@ use cl_raft::state::{DriveHealthSource, DriveHealthState, DriveOverride};
 use cl_raft::Request as ClusterRequest;
 use serde::{Deserialize, Serialize};
 
+use crate::auth::internal::InternalAuth;
 use crate::auth::{Identity, RequireAdmin};
+use crate::drive_recovery::{self, RecoverOutcome};
 use crate::error::ApiError;
+use crate::internal_peer;
 use crate::server::AppState;
 
 pub fn router() -> Router<AppState> {
@@ -21,6 +24,12 @@ pub fn router() -> Router<AppState> {
         .route(
             "/api/drives/{drive}/nodes/{node}/override",
             post(set_drive_override).delete(clear_drive_override),
+        )
+        .route("/api/drives/{drive}/nodes/{node}/recover", post(recover_drive))
+        // Node-to-node only, HMAC authenticated: what `recover_drive` forwards to the node holding the drive.
+        .route(
+            "/api/nodes/internal/{name}/drives/{drive}/recover",
+            post(internal_recover_drive),
         )
         .route("/api/volumes", get(list_volumes))
         .route("/api/volumes/{drive}/{volume}/sync", post(sync_volume))
@@ -91,6 +100,9 @@ struct DriveNodeStatus {
     override_mode: Option<DriveOverride>,
     /// Instances with a volume on this drive that are held back from starting while it is paused.
     held: Vec<HeldInstance>,
+    /// Unix seconds a watcher-paused drive is escalated to failed if it has not recovered by then;
+    /// null when it will not be (not paused, escalation off, or an operator override is set).
+    escalates_at: Option<u64>,
 }
 
 #[derive(Serialize)]
@@ -170,6 +182,13 @@ async fn list_drives(
                                 .and_then(|drives| drives.get(name))
                                 .and_then(|record| record.override_mode),
                             held: held_instances(&cluster_state, &n.name, name, &served_drives),
+                            escalates_at: cluster_state
+                                .drive_health
+                                .get(&n.name)
+                                .and_then(|drives| drives.get(name))
+                                .and_then(|record| {
+                                    record.escalation_deadline(drive.pause_escalate_after)
+                                }),
                             fs_warnings: fs_warnings(&cluster_state, &n.name, name),
                         }
                     })
@@ -259,6 +278,63 @@ async fn clear_drive_override(
     Path((drive, node)): Path<(String, String)>,
 ) -> Result<StatusCode, ApiError> {
     submit_override(&state, drive, node, None).await
+}
+
+/// Takes a failed or paused drive back on the node that holds it: that node's health watcher
+/// re-learns the device baseline, verifies the drive with fresh probes and, if they pass, marks it
+/// healthy (clearing any operator override). It then rejoins as a plain replica and the normal
+/// stale-replica catch-up resyncs only the volumes that moved on meanwhile. A drive that fails
+/// verification keeps its state; the answer says why.
+async fn recover_drive(
+    _admin: RequireAdmin,
+    State(state): State<AppState>,
+    Path((drive, node)): Path<(String, String)>,
+) -> Result<Json<RecoverOutcome>, ApiError> {
+    let snapshot = state.cluster.snapshot().await;
+    if !state.cluster_config.read().await.drives.contains_key(&drive) {
+        return Err(ApiError::NotFound(format!("no drive {drive}")));
+    }
+    let Some(target) = snapshot.nodes.get(&node) else {
+        return Err(ApiError::NotFound(format!("no node {node}")));
+    };
+    if !target.implements(&drive) {
+        return Err(ApiError::NotFound(format!(
+            "node {node} does not implement drive {drive}"
+        )));
+    }
+    if snapshot.unreachable.contains(&node) {
+        return Err(ApiError::Unavailable(format!("node {node} is unreachable")));
+    }
+    drop(snapshot);
+    if node == state.node_name {
+        return Ok(Json(recover_here(&drive).await?));
+    }
+    let path = internal_recover_path(&node, &drive);
+    Ok(Json(internal_peer::post_json(&state, &node, &path).await?))
+}
+
+async fn internal_recover_drive(
+    _auth: InternalAuth,
+    State(state): State<AppState>,
+    Path((node, drive)): Path<(String, String)>,
+) -> Result<Json<RecoverOutcome>, ApiError> {
+    if node != state.node_name {
+        return Err(ApiError::Conflict(format!(
+            "this node is {}, not {node}",
+            state.node_name
+        )));
+    }
+    Ok(Json(recover_here(&drive).await?))
+}
+
+fn internal_recover_path(node: &str, drive: &str) -> String {
+    format!("/api/nodes/internal/{node}/drives/{drive}/recover")
+}
+
+async fn recover_here(drive: &str) -> Result<RecoverOutcome, ApiError> {
+    drive_recovery::recover(drive)
+        .await
+        .map_err(ApiError::Unavailable)
 }
 
 #[derive(Serialize)]

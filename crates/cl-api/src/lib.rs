@@ -6,6 +6,7 @@ pub mod auto_update;
 pub mod cloudflare;
 pub mod container_router;
 pub mod docker_stats;
+pub mod drive_recovery;
 pub mod error;
 pub mod internal_peer;
 pub mod live_usage;

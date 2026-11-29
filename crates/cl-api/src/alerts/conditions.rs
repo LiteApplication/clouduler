@@ -654,8 +654,12 @@ mod tests {
         health(&mut st, DriveHealthState::Paused);
         assert_eq!(events(&st), vec!["drive.paused:n1/fast"]);
         assert!(is_derived("drive.paused"));
+        // A pause that escalates swaps the alert: the warning resolves, the critical one raises.
         health(&mut st, DriveHealthState::Failed);
         assert_eq!(events(&st), vec!["node.drive_failed:n1/fast"]);
+        // Recovered: nothing observed any more, so both resolve.
+        health(&mut st, DriveHealthState::Healthy);
+        assert!(events(&st).is_empty());
     }
 
     #[test]

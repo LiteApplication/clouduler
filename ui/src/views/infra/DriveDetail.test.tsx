@@ -17,12 +17,14 @@ const resolveDrive = vi.fn();
 const failbackDrive = vi.fn();
 const setDriveOverride = vi.fn();
 const clearDriveOverride = vi.fn();
+const recoverDrive = vi.fn();
 vi.mock('../../api/client', () => ({
   api: {
     resolveDrive: (...a: unknown[]) => resolveDrive(...a),
     failbackDrive: (...a: unknown[]) => failbackDrive(...a),
     setDriveOverride: (...a: unknown[]) => setDriveOverride(...a),
     clearDriveOverride: (...a: unknown[]) => clearDriveOverride(...a),
+    recoverDrive: (...a: unknown[]) => recoverDrive(...a),
   },
   ApiError: class ApiError extends Error {},
 }));
@@ -44,7 +46,7 @@ function renderPage() {
 function healthy(node: string): DriveNodeStatus {
   return {
     node, reachable: true, failed: null, state: 'healthy', reason: null, since: null, source: 'watcher',
-    watcher_state: 'healthy', override_mode: null, held: [], fs_warnings: [],
+    watcher_state: 'healthy', override_mode: null, held: [], escalates_at: null, fs_warnings: [],
   };
 }
 
@@ -160,5 +162,49 @@ describe('DriveDetail drive health', () => {
     await screen.findByText('Clear the override on fast on n1?');
     fireEvent.click(screen.getAllByRole('button', { name: 'Clear override' }).at(-1)!);
     await waitFor(() => expect(clearDriveOverride).toHaveBeenCalledWith('fast', 'n1'));
+  });
+
+  it('counts down to the automatic escalation of a paused drive', () => {
+    const in10m = Math.floor(Date.now() / 1000) + 600;
+    drive = { ...base, nodes: [healthy('n0'), { ...paused, escalates_at: in10m }] };
+    renderPage();
+    expect(screen.getByText(/marked failed automatically: in 10 minutes/)).toBeInTheDocument();
+  });
+
+  it('shows no countdown without a deadline', () => {
+    drive = { ...base, nodes: [healthy('n0'), paused] };
+    renderPage();
+    expect(screen.queryByText(/marked failed automatically/)).not.toBeInTheDocument();
+  });
+
+  it('offers Recover only for drives that are not plainly healthy', () => {
+    drive = { ...base, nodes: [healthy('n0'), paused] };
+    renderPage();
+    expect(screen.getAllByRole('button', { name: 'Recover' })).toHaveLength(1);
+  });
+
+  it('recovers after confirming and reports success', async () => {
+    recoverDrive.mockReset().mockResolvedValue({ recovered: true, reason: null, state: 'healthy' });
+    drive = { ...base, nodes: [healthy('n0'), { ...paused, state: 'failed', watcher_state: 'failed' }] };
+    renderPage();
+    fireEvent.click(screen.getByRole('button', { name: 'Recover' }));
+    expect(recoverDrive).not.toHaveBeenCalled();
+    await screen.findByText('Recover fast on n1?');
+    fireEvent.click(screen.getAllByRole('button', { name: 'Recover' }).at(-1)!);
+    await waitFor(() => expect(recoverDrive).toHaveBeenCalledWith('fast', 'n1'));
+    expect(await screen.findByText('recovered')).toBeInTheDocument();
+  });
+
+  it('keeps the state and shows why when verification fails', async () => {
+    recoverDrive
+      .mockReset()
+      .mockResolvedValue({ recovered: false, reason: 'verification probe 1 failed: drive folder gone', state: 'paused' });
+    drive = { ...base, nodes: [healthy('n0'), paused] };
+    renderPage();
+    fireEvent.click(screen.getByRole('button', { name: 'Recover' }));
+    await screen.findByText('Recover fast on n1?');
+    fireEvent.click(screen.getAllByRole('button', { name: 'Recover' }).at(-1)!);
+    expect(await screen.findByText('refused')).toBeInTheDocument();
+    expect(screen.getAllByText(/drive folder gone/).length).toBeGreaterThan(0);
   });
 });

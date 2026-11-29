@@ -88,6 +88,29 @@ fn max_parallel_syncs_defaults_to_one_and_cannot_be_zero() {
 }
 
 #[test]
+fn health_thresholds_default_and_zero_turns_them_off() {
+    let cfg = parse(&[]).expect("valid");
+    assert_eq!(
+        cfg.drives["fast"].pause_escalate_after,
+        std::time::Duration::from_secs(600)
+    );
+    assert_eq!(
+        cfg.drives["fast"].latency_threshold,
+        std::time::Duration::from_secs(1)
+    );
+    let cfg = parse(&[(
+        "fast: { sync_interval: 5m }",
+        "fast: { sync_interval: 5m, pause_escalate_after: 0s, latency_threshold: 250ms }",
+    )])
+    .expect("valid");
+    assert!(cfg.drives["fast"].pause_escalate_after.is_zero());
+    assert_eq!(
+        cfg.drives["fast"].latency_threshold,
+        std::time::Duration::from_millis(250)
+    );
+}
+
+#[test]
 fn a_replicated_drive_rejects_a_serving_node() {
     let err = parse(&[(
         "fast: { sync_interval: 5m }",

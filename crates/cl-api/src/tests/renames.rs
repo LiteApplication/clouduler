@@ -152,6 +152,8 @@ async fn renaming_a_drive_updates_config_and_stacks() {
                 served_by: vec![],
                 failback: Default::default(),
                 max_parallel_syncs: 1,
+                pause_escalate_after: Duration::from_secs(600),
+                latency_threshold: Duration::from_secs(1),
             },
         );
         cfg.nodes.insert(

@@ -27,4 +27,15 @@ failback?: Failback,
  * How many of this drive's volumes one node replicates at once; the rest
  * wait, most important stack first.
  */
-max_parallel_syncs?: number, };
+max_parallel_syncs?: number, 
+/**
+ * How long a node's copy of this drive may stay paused (slow or flaky, see the drive health
+ * watcher) before it is escalated to failed and its instances move. `0s` never escalates:
+ * the drive stays paused until it recovers or an operator acts. An operator override wins.
+ */
+pause_escalate_after?: string, 
+/**
+ * A health probe (write, fsync and read back a small file) slower than this counts as a
+ * slow probe; sustained slow probes pause the drive. `0s` turns latency detection off.
+ */
+latency_threshold?: string, };

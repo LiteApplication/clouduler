@@ -929,6 +929,7 @@
       "name": "fast",
       "nodes": [
         {
+          "escalates_at": null,
           "failed": null,
           "fs_warnings": [],
           "held": [],
@@ -942,6 +943,7 @@
           "watcher_state": "healthy"
         },
         {
+          "escalates_at": null,
           "failed": null,
           "fs_warnings": [],
           "held": [],

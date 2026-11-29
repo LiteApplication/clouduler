@@ -787,6 +787,17 @@ impl DriveHealth {
         }
     }
 
+    /// When the watcher's pause turns into a failure if the drive does not recover first: the pause
+    /// start plus `after` (unix seconds). None when it never will: not paused, `after` of zero, an
+    /// operator override (which wins), or a pause whose start is unknown (`since` 0).
+    pub fn escalation_deadline(&self, after: std::time::Duration) -> Option<u64> {
+        (!after.is_zero()
+            && self.override_mode.is_none()
+            && self.state == DriveHealthState::Paused
+            && self.since > 0)
+            .then(|| self.since.saturating_add(after.as_secs()))
+    }
+
     /// Nothing worth remembering: healthy, no override.
     pub(crate) fn is_clear(&self) -> bool {
         self.state == DriveHealthState::Healthy && self.override_mode.is_none()

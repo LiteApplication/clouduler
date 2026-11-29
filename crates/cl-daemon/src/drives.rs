@@ -430,6 +430,7 @@ async fn build(
                 registry.clone(),
                 node_name.to_string(),
                 watched,
+                config_rx.clone(),
             )));
         }
 

@@ -6,6 +6,7 @@
 
 import { encodeText } from '../api/client';
 import { isNewer } from '../components/version';
+import { parseDuration } from '../lib/alerts';
 import type {
   AlertSettingsUpdate,
   BackupDestination,
@@ -201,6 +202,26 @@ function driveHealthView(record: DriveHealth | undefined): {
   return { state, reason: `${label} by an operator`, since: record.override_since, source: 'operator' };
 }
 
+/** `DriveHealth::escalation_deadline`: when a watcher-paused drive turns failed; null if it never will. */
+function escalatesAt(record: DriveHealth | undefined, after: string): number | null {
+  const secs = parseDuration(after);
+  if (!record || !secs || record.override_mode || record.state !== 'paused' || record.since <= 0) return null;
+  return record.since + secs;
+}
+
+/** What a successful recover does: the watcher is healthy again and an operator override is dropped. */
+function recoverDrive(db: MockDb, drive: string, node: string) {
+  need(db.state.nodes[node], `node ${node}`);
+  need(db.config.drives[drive], `drive ${drive}`);
+  const byNode = db.state.drive_health[node];
+  if (byNode) {
+    delete byNode[drive];
+    if (Object.keys(byNode).length === 0) delete db.state.drive_health[node];
+  }
+  commit(db);
+  return { recovered: true, reason: null, state: 'healthy' as DriveHealthState };
+}
+
 function setDriveOverride(db: MockDb, drive: string, node: string, mode: DriveOverride | null) {
   need(db.state.nodes[node], `node ${node}`);
   need(db.config.drives[drive], `drive ${drive}`);
@@ -231,6 +252,7 @@ function driveRows(db: MockDb): DriveStatus[] {
           watcher_state: record?.state ?? 'healthy',
           override_mode: record?.override_mode ?? null,
           held: [],
+          escalates_at: escalatesAt(record, d.pause_escalate_after ?? '10m'),
           fs_warnings: [],
         };
       });
@@ -1006,6 +1028,9 @@ export function buildHttpRoutes(): HttpRoute[] {
     ),
     route('DELETE', '/api/drives/:drive/nodes/:node/override', ({ db, params }) =>
       setDriveOverride(db, params.drive, params.node, null),
+    ),
+    route('POST', '/api/drives/:drive/nodes/:node/recover', ({ db, params }) =>
+      recoverDrive(db, params.drive, params.node),
     ),
     route('DELETE', '/api/volumes/:drive/:volume', ({ db, params }) => {
       need(db.state.volumes[`${params.drive}/${params.volume}`], 'volume');

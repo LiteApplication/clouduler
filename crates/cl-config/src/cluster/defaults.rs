@@ -40,6 +40,8 @@ default_fns! {
     default_probe_interval: Duration = Duration::from_secs(5);
     default_max_parallel_syncs: usize = 1;
     default_sync_interval: Duration = Duration::from_secs(15 * 60);
+    default_pause_escalate_after: Duration = Duration::from_secs(10 * 60);
+    default_latency_threshold: Duration = Duration::from_secs(1);
     default_rpc_port: u16 = DEFAULT_RPC_PORT;
     /// Not 443: the reverse proxy owns the standard ports.
     default_web_port: u16 = 8443;
@@ -61,4 +63,12 @@ default_fns! {
 
 pub(super) fn is_default_max_parallel_syncs(n: &usize) -> bool {
     *n == default_max_parallel_syncs()
+}
+
+pub(super) fn is_default_pause_escalate_after(d: &Duration) -> bool {
+    *d == default_pause_escalate_after()
+}
+
+pub(super) fn is_default_latency_threshold(d: &Duration) -> bool {
+    *d == default_latency_threshold()
 }

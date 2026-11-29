@@ -201,6 +201,26 @@ export function DrivesSection({ draft, setDraft, disabled, original }: SectionPr
             configKey={`drives.${name}.max_parallel_syncs`}
             disabled={disabled}
           />
+          <DurationField
+            id={`drive-${name}-latency`}
+            label="Slow probe above"
+            value={drive.latency_threshold ?? '1s'}
+            onChange={(v) => update(name, { latency_threshold: v === '1s' ? undefined : v })}
+            hint="e.g. 1s. 0s turns it off."
+            help="The node probes each drive every 10 seconds by writing, syncing and reading back a small file. Probes slower than this, several in a row, pause the drive: what runs on it keeps running, nothing new starts or lands there. 0s turns latency detection off."
+            configKey={`drives.${name}.latency_threshold`}
+            disabled={disabled}
+          />
+          <DurationField
+            id={`drive-${name}-escalate`}
+            label="Escalate pause after"
+            value={drive.pause_escalate_after ?? '10m'}
+            onChange={(v) => update(name, { pause_escalate_after: v === '10m' ? undefined : v })}
+            hint="e.g. 10m. 0s never escalates."
+            help="A paused drive that has not recovered after this long is marked failed and its instances move to another node. 0s keeps it paused until it recovers or you act. An operator override on the drive wins."
+            configKey={`drives.${name}.pause_escalate_after`}
+            disabled={disabled}
+          />
         </div>
       ))}
       {!disabled && (

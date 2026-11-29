@@ -752,6 +752,17 @@ export interface DriveNodeStatus {
   override_mode: DriveOverride | null;
   /** Instances held back from starting while the drive is paused. */
   held: HeldInstance[];
+  /** Unix seconds a watcher-paused drive is escalated to failed; null when it will not be (not paused, escalation off, or an override is set). */
+  escalates_at: number | null;
+}
+
+/** What POST /api/drives/{drive}/nodes/{node}/recover answered. */
+export interface DriveRecoverResult {
+  recovered: boolean;
+  /** Why verification failed; null when recovered. */
+  reason: string | null;
+  /** The drive's state afterwards: unchanged on failure. */
+  state: DriveHealthState;
 }
 
 export interface ServedStatus {
@@ -911,6 +922,10 @@ export interface DriveConfig {
   failback?: DriveFailback;
   /** How many of the drive's volumes replicate at once; omitted when 1 (the default). */
   max_parallel_syncs?: number;
+  /** Paused longer than this and a drive is escalated to failed; omitted when 10m (the default), `0s` never escalates. */
+  pause_escalate_after?: string;
+  /** A health probe slower than this counts as slow; omitted when 1s (the default), `0s` turns latency detection off. */
+  latency_threshold?: string;
 }
 
 export type NodeRoleConfig = 'manager' | 'worker';

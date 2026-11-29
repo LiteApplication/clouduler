@@ -242,6 +242,8 @@ pub fn drive_definition(mode: DriveMode, server: &str) -> Drive {
         },
         failback: Default::default(),
         max_parallel_syncs: 1,
+        pause_escalate_after: std::time::Duration::from_secs(10 * 60),
+        latency_threshold: std::time::Duration::from_secs(1),
     }
 }
 

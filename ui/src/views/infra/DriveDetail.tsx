@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { ApiError, api } from '../../api/client';
-import type { DriveNodeStatus, DriveOverride, VolumeState } from '../../api/types';
+import type { DriveNodeStatus, DriveOverride, DriveRecoverResult, VolumeState } from '../../api/types';
 import { useAuth } from '../../auth/AuthContext';
 import { Banner, Button, KV, PageHeader, Panel, Tag, useConfirm, useToast } from '../../ds';
 import { OVERRIDE_LABEL } from '../../lib/driveHealth';
@@ -40,6 +40,9 @@ export function DriveDetail() {
   const toast = useToast();
   const confirm = useConfirm();
   const [comparing, setComparing] = useState<VolumeState | null>(null);
+  // Per node: a recovery in flight, and what the last one answered.
+  const [recovering, setRecovering] = useState<Record<string, boolean>>({});
+  const [recovered, setRecovered] = useState<Record<string, DriveRecoverResult>>({});
   const drive = drives?.find((d) => d.name === name);
   const volumes = cluster ? Object.values(cluster.volumes).filter((v) => v.id.startsWith(`${name}/`)) : [];
   const targets = cluster ? Object.values(cluster.restic_targets).filter((t) => t.drive === name) : [];
@@ -76,6 +79,30 @@ export function DriveDetail() {
       toast(mode ? `${label}: ${name} on ${node}.` : `Override cleared on ${node}.`);
     } catch (e) {
       toast(e instanceof ApiError ? e.message : 'Could not change the drive override.', { tone: 'danger' });
+    }
+  };
+  const recover = async (node: string) => {
+    const ok = await confirm({
+      title: `Recover ${name} on ${node}?`,
+      body: `${node} re-learns where ${name} is mounted, verifies the drive with fresh health probes and, only if they pass, marks it healthy and clears any operator override. It then rejoins as a plain replica: only the volumes that changed elsewhere while it was out are resynced, and its copy is not used as a source for the ones it is behind on. If verification fails nothing changes and the reason is shown.`,
+      confirmLabel: 'Recover',
+    });
+    if (!ok) return;
+    setRecovering((r) => ({ ...r, [node]: true }));
+    setRecovered(({ [node]: _gone, ...rest }) => rest);
+    try {
+      const result = await api.recoverDrive(name, node);
+      setRecovered((r) => ({ ...r, [node]: result }));
+      toast(
+        result.recovered ? `${name} on ${node} is healthy again.` : `${name} on ${node} was not recovered: ${result.reason ?? 'verification failed'}`,
+        result.recovered ? undefined : { tone: 'danger' },
+      );
+    } catch (e) {
+      const reason = e instanceof ApiError ? e.message : 'Could not reach the node to recover the drive.';
+      setRecovered((r) => ({ ...r, [node]: { recovered: false, reason, state: 'failed' } }));
+      toast(reason, { tone: 'danger' });
+    } finally {
+      setRecovering((r) => ({ ...r, [node]: false }));
     }
   };
   const failBack = async () => {
@@ -142,6 +169,12 @@ export function DriveDetail() {
                 : 'Its copies are ignored and its instances move to the freshest healthy replica.'}
               {n.reason && <> {n.reason}.</>}
               {n.source === 'operator' && ' An operator override is in force, so the node\'s own health probe is ignored until it is cleared.'}
+              {n.escalates_at != null && (
+                <> If it has not recovered by then it is marked failed automatically: {relativeTime(n.escalates_at)}.</>
+              )}
+              {recovered[n.node] && !recovered[n.node].recovered && (
+                <> Recovery was refused: {recovered[n.node].reason}</>
+              )}
               {n.held.length > 0 && (
                 <ul>
                   {n.held.map((h) => (
@@ -179,6 +212,27 @@ export function DriveDetail() {
                 { key: 'health', header: 'Health', render: (n) => healthTag(n) },
                 { key: 'why', header: 'Reason', render: (n) => (n.reason ? <span title={n.reason}>{n.reason}</span> : '-') },
                 { key: 'since', header: 'Since', render: (n) => (n.since ? relativeTime(n.since) : '-') },
+                ...(isAdmin
+                  ? [{
+                      key: 'recover',
+                      header: 'Recover',
+                      render: (n: DriveNodeStatus) =>
+                        n.state === 'healthy' && n.watcher_state === 'healthy' ? (
+                          '-'
+                        ) : (
+                          <span className="acts">
+                            <Button size="sm" loading={recovering[n.node]} disabled={!n.reachable} onClick={() => void recover(n.node)}>
+                              {recovering[n.node] ? 'Verifying…' : 'Recover'}
+                            </Button>
+                            {recovered[n.node] && (
+                              <Tag tone={recovered[n.node].recovered ? 'ok' : 'danger'}>
+                                {recovered[n.node].recovered ? 'recovered' : 'refused'}
+                              </Tag>
+                            )}
+                          </span>
+                        ),
+                    }]
+                  : []),
                 ...(isAdmin
                   ? [{
                       key: 'override',
