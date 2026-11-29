@@ -20,6 +20,7 @@ use crate::routes::instances::InstanceSummary;
 const DERIVED: &[&str] = &[
     "cluster.emergency_mode",
     "node.unreachable",
+    "node.drive_failed",
     "instance.crash_loop",
     "instance.exited",
     "instance.unhealthy",
@@ -657,6 +658,7 @@ mod tests {
         // A pause that escalates swaps the alert: the warning resolves, the critical one raises.
         health(&mut st, DriveHealthState::Failed);
         assert_eq!(events(&st), vec!["node.drive_failed:n1/fast"]);
+        assert!(is_derived("node.drive_failed"));
         // Recovered: nothing observed any more, so both resolve.
         health(&mut st, DriveHealthState::Healthy);
         assert!(events(&st).is_empty());

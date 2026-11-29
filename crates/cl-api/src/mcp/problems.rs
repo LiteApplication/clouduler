@@ -417,7 +417,12 @@ fn cluster_problems(state: &ClusterState, now: i64) -> Vec<Problem> {
                 .nodes
                 .get(node)
                 .is_some_and(|n| n.availability != cl_raft::state::Availability::Active);
-            if !draining && *generation < volume.generation {
+            // A node that no longer implements the drive keeps a stale entry; nothing syncs there.
+            let implements = state
+                .nodes
+                .get(node)
+                .is_some_and(|n| n.implements(&id.drive));
+            if implements && !draining && *generation < volume.generation {
                 add(
                     "volume",
                     id.to_string(),
