@@ -84,6 +84,24 @@ Placement reasons you may see: `NODE is unreachable`, `NODE is Drain`, `NODE is 
 </UiCli.Cli>
 </UiCli>
 
+### A drive that fails
+
+A node can stay up while one of its drives dies. Every node probes each drive folder it backs every 10 seconds, on a separate thread with a 20 second timeout. A probe fails when:
+
+- the folder is missing or unreadable, its device or mount changed, or the backing block device in `/proc/self/mountinfo` is gone;
+- the filesystem is read-only or reports a size of 0;
+- a temporary file cannot be written, synced, read back with the same content, or removed (a full disk does not count; use the `node.disk_low` alert for that);
+- the probe is still stuck in I/O after 20 seconds;
+- every volume the cluster says this node holds on that drive has vanished, after at least one of them was seen;
+- reading the listing or the first bytes of a few files of an existing volume returns an I/O error.
+
+After 3 failed probes in a row (about 30 seconds) the node records the drive as failed in the cluster state with the exact reason. The reason shows on **Storage** (a **Failed** row on the drive), in the `node.drive_failed` alert, and in the problems list. While a drive is marked failed:
+
+- placement rejects that node for any service mounting a replicated volume on the drive (`drive DRIVE has failed on NODE`), so its instances are assigned to another node. Nothing is copied from the failed node first. The freshest healthy replica wins, even when it is behind the failed node's copy, and the failed node no longer counts as a current copy that blocks the move. Writes the failed node had not yet synced are lost, as in the data-loss window below;
+- the volume's primary follows the instance to the new node, never to the failed one, and the failed node does not push its copy to anyone or receive pushes for that drive.
+
+The node still stops and removes its own containers once they are reassigned. After 6 healthy probes in a row (about a minute) the mark is cleared and the node is a plain replica again: it receives the volume from the new primary, and nothing fails back on its own. The device baseline is taken at the first healthy probe after the daemon starts, so a disk you mount on purpose later needs a daemon restart.
+
 ### Data you can lose
 
 Replicated volumes reach other nodes only on their sync interval (default 15 minutes). A primary that dies takes its unsynced writes with it, and failover starts the service from the freshest copy that exists. See [Drives and volumes](/docs/features/drives-and-volumes#data-loss-window). Pinned services (`x-clouduler.node`) are not moved and wait for their node. An instance with nowhere to go stays assigned to the dead node and a `cannot place instance` warning is logged.

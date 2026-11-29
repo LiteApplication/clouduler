@@ -103,6 +103,21 @@
     },
     {
       "category": "nodes",
+      "effective_severity": "critical",
+      "key": "node.drive_failed",
+      "note": "Raised when the node's health probe finds a drive dead (folder gone, I/O errors, read-only, volumes vanished); its instances move to the freshest healthy replica",
+      "override": null,
+      "routes": [
+        "in-app",
+        "main"
+      ],
+      "severity": "critical",
+      "stack_scoped": false,
+      "stateful": true,
+      "title": "Drive failed"
+    },
+    {
+      "category": "nodes",
       "effective_severity": "warning",
       "key": "node.memory_pressure",
       "note": "",
@@ -886,10 +901,12 @@
       "name": "fast",
       "nodes": [
         {
+          "failed": null,
           "node": "n0",
           "reachable": true
         },
         {
+          "failed": null,
           "node": "n1",
           "reachable": true
         }
@@ -1245,6 +1262,7 @@
       "new.example.test": "Pending"
     },
     "emergency_stacks": [],
+    "failed_drives": {},
     "image_checks": {},
     "image_checks_at": 0,
     "instance_updates": {},

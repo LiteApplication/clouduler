@@ -514,6 +514,8 @@ export interface ClusterState {
   cert_status: Record<string, ReconcileStatus>;
   dns_status: Record<string, ReconcileStatus>;
   unreachable: string[];
+  /** Drives a node's health probe found dead, by node then drive, with the reason. */
+  failed_drives: Record<string, Record<string, string>>;
   /** Node names removed through the API, kept as a tombstone until the name
    *  is reused, so a stale leader config cannot resurrect them. */
   removed: string[];
@@ -713,6 +715,8 @@ export interface VolumeInspection {
 export interface DriveNodeStatus {
   node: string;
   reachable: boolean;
+  /** Why the node's health probe judged this drive dead; null while healthy. */
+  failed: string | null;
 }
 
 export interface ServedStatus {

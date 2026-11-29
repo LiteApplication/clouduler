@@ -431,16 +431,26 @@ async fn apply_logins(
     for (name, l) in logins {
         let homeserver = match url_in.get(name) {
             Some(Some(u)) => u.clone(),
-            Some(None) => return Err(ApiError::BadRequest(format!("secrets.{name}.url: a homeserver URL is required"))),
+            Some(None) => {
+                return Err(ApiError::BadRequest(format!(
+                    "secrets.{name}.url: a homeserver URL is required"
+                )))
+            }
             None => crate::alerts::send::open(st, key, &url_secret(name))
                 .ok()
                 .flatten()
-                .ok_or_else(|| ApiError::BadRequest(format!("secrets.{name}.url: a homeserver URL is required")))?,
+                .ok_or_else(|| {
+                    ApiError::BadRequest(format!(
+                        "secrets.{name}.url: a homeserver URL is required"
+                    ))
+                })?,
         };
         let token = login_token(http, &homeserver, l)
             .await
             .map_err(|e| match e {
-                ApiError::BadRequest(m) => ApiError::BadRequest(format!("secrets.{name}.login: {m}")),
+                ApiError::BadRequest(m) => {
+                    ApiError::BadRequest(format!("secrets.{name}.login: {m}"))
+                }
                 o => o,
             })?;
         auth_in.insert(name.clone(), Some(token));
@@ -505,15 +515,7 @@ async fn put_settings(
         .await
         .clone()
         .ok_or_else(|| ApiError::Conflict("this node holds no cluster key".into()))?;
-    apply_logins(
-        &login_client(),
-        &st,
-        &key,
-        &login_in,
-        &url_in,
-        &mut auth_in,
-    )
-    .await?;
+    apply_logins(&login_client(), &st, &key, &login_in, &url_in, &mut auth_in).await?;
     drop(login_in);
     let put_secret = |name: String, value: String| {
         let sealed = Sealed::seal(&key, &name, value.as_bytes()).map_err(ApiError::internal)?;
@@ -968,7 +970,10 @@ mod tests {
         let ApiError::BadRequest(m) = e else {
             panic!("expected a 400")
         };
-        assert!(m.contains("the homeserver rejected the username or password"), "{m}");
+        assert!(
+            m.contains("the homeserver rejected the username or password"),
+            "{m}"
+        );
         assert!(!m.contains("hunter2-pw") && !m.contains(&url) && !m.contains("syt_"));
         assert!(auth_in.is_empty());
 
@@ -1017,7 +1022,9 @@ mod tests {
         )
         .await
         .unwrap_err();
-        assert!(matches!(e, ApiError::BadRequest(m) if m.contains("both the username and the password")));
+        assert!(
+            matches!(e, ApiError::BadRequest(m) if m.contains("both the username and the password"))
+        );
     }
 
     #[test]

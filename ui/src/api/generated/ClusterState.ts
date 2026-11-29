@@ -51,6 +51,12 @@ wrapped_keys: { [key in string]: WrappedKeyEntry },
  */
 unreachable: Array<string>, 
 /**
+ * Drives a node's own health watcher found dead (root gone, I/O errors, volumes vanished),
+ * by node then drive, with the failure reason the watcher gave. Such a copy is never a placement target nor a sync source nor a
+ * "current copy" that blocks failover; cleared when the drive probes healthy again.
+ */
+failed_drives: { [key in string]: { [key in string]: string } }, 
+/**
  * Ids (`cl_config::Node::id`) removed through `RemoveNode`, a permanent tombstone:
  * without it a leader whose in-memory config still lists the node would treat
  * it as newly joined and undo the removal. Keyed by id so the name can be reused.

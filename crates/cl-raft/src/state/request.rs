@@ -23,6 +23,15 @@ pub enum Request {
     RemoveNode {
         node: String,
     },
+    /// Submitted by a node's drive health watcher: `drive` on `node` is dead (or healthy again).
+    SetDriveFailed {
+        node: String,
+        drive: String,
+        failed: bool,
+        /// Why the watcher judged the drive dead (shown in the UI and alerts); empty when clearing.
+        #[serde(default)]
+        reason: String,
+    },
     /// Tombstone an id without touching the roster, so `reap_removed_nodes` drops it
     /// from raft membership on its own timer. For an entry that changes identity
     /// but keeps its name (re-provisioned via `init --force`, or a node demoted by
@@ -388,6 +397,7 @@ pub(super) const KNOWN_REQUEST_VARIANTS: &[&str] = &[
     "SetAvailability",
     "SetReachable",
     "RemoveNode",
+    "SetDriveFailed",
     "RetireNodeId",
     "DeployStack",
     "RemoveStack",
@@ -494,6 +504,13 @@ mod request_mirror {
         },
         RemoveNode {
             node: String,
+        },
+        SetDriveFailed {
+            node: String,
+            drive: String,
+            failed: bool,
+            #[serde(default)]
+            reason: String,
         },
         RetireNodeId {
             id: uuid::Uuid,

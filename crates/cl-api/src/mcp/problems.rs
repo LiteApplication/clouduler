@@ -323,6 +323,18 @@ fn cluster_problems(state: &ClusterState, now: i64) -> Vec<Problem> {
             format!("node {node} is unreachable"),
         );
     }
+    for (node, drives) in &state.failed_drives {
+        for (drive, reason) in drives {
+            add(
+                "drive_failed",
+                format!("{node}/{drive}"),
+                format!(
+                    "drive {drive} has failed on {node}: {reason}. Its instances move to the \
+                     freshest healthy replica"
+                ),
+            );
+        }
+    }
     for (drive, served) in &state.served {
         if let Some(conflict) = &served.conflict {
             add(

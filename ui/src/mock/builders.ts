@@ -335,6 +335,7 @@ export class ScenarioBuilder {
       cert_status: certStatus,
       dns_status: dnsStatus,
       unreachable: down,
+      failed_drives: {},
       removed: [],
       // the IPAM state, serialized as a json string like the server does
       overlay: JSON.stringify({ pool: '10.244.0.0/16', subnet_prefix: 24, networks: {} }),

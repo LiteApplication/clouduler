@@ -136,6 +136,15 @@ pub const EVENTS: &[EventDef] = &[
         false,
     ),
     ev(
+        "node.drive_failed",
+        Nodes,
+        "Drive failed",
+        Critical,
+        "Raised when the node's health probe finds a drive dead (folder gone, I/O errors, read-only, volumes vanished); its instances move to the freshest healthy replica",
+        true,
+        false,
+    ),
+    ev(
         "node.memory_pressure",
         Nodes,
         "Sustained memory pressure",

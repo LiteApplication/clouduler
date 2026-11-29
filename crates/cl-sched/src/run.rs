@@ -1335,7 +1335,13 @@ pub fn volume_requests(state: &ClusterState, live: &ClusterConfig) -> Vec<Reques
             let served = live.drives.get(drive).is_some_and(|cfg| cfg.is_served());
 
             if let Some(record) = state.volumes.get(&id) {
-                if !served && record.primary != assignment.node && assignment.migration.is_none() {
+                // Never hand the primary to a node whose drive is dead: placement is about to
+                // move the instance off it, and the primary must follow that move instead.
+                if !served
+                    && record.primary != assignment.node
+                    && assignment.migration.is_none()
+                    && state.drive_ok(&assignment.node, drive)
+                {
                     requests.push(Request::TouchVolume {
                         id,
                         primary: assignment.node.clone(),
@@ -2198,6 +2204,39 @@ services:
         }
         assert_eq!(state.volumes[&id].primary, to);
         // And it settles: nothing to say once the primary has caught up.
+        assert!(volume_requests(&state, &cfg).is_empty());
+    }
+
+    /// An instance still assigned to a node whose drive died must not drag the primary there.
+    #[test]
+    fn the_primary_never_moves_to_a_node_with_a_failed_drive() {
+        let mut state = stateful_state();
+        let cfg = ClusterConfig::parse(CLUSTER).expect("valid cluster config");
+        for request in volume_requests(&state, &cfg) {
+            assert!(state.apply(&request).is_ok());
+        }
+        let id = VolumeId::new("fast", "data");
+        let instance = state
+            .assignments
+            .keys()
+            .next()
+            .expect("one assignment")
+            .clone();
+        let from = state.volumes[&id].primary.clone();
+        let to = if from == "n1" { "n2" } else { "n1" };
+        state.apply(&Request::Assign {
+            instance,
+            node: to.into(),
+            drives: ["fast".to_string()].into(),
+        });
+        assert_eq!(volume_requests(&state, &cfg).len(), 1);
+
+        state.apply(&Request::SetDriveFailed {
+            node: to.into(),
+            drive: "fast".into(),
+            failed: true,
+            reason: "io error".into(),
+        });
         assert!(volume_requests(&state, &cfg).is_empty());
     }
 

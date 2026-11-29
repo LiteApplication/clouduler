@@ -700,6 +700,11 @@ pub struct ClusterState {
     /// Nodes the leader has stopped hearing from; observed, so kept apart from the operator-set `availability`.
     #[serde(default)]
     pub unreachable: BTreeSet<String>,
+    /// Drives a node's own health watcher found dead (root gone, I/O errors, volumes vanished),
+    /// by node then drive, with the failure reason the watcher gave. Such a copy is never a placement target nor a sync source nor a
+    /// "current copy" that blocks failover; cleared when the drive probes healthy again.
+    #[serde(default)]
+    pub failed_drives: BTreeMap<String, BTreeMap<String, String>>,
     /// Ids (`cl_config::Node::id`) removed through `RemoveNode`, a permanent tombstone:
     /// without it a leader whose in-memory config still lists the node would treat
     /// it as newly joined and undo the removal. Keyed by id so the name can be reused.

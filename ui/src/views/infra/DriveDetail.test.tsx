@@ -45,7 +45,7 @@ const base: DriveStatus = {
   sync_interval: '15m',
   failback: 'manual',
   served: { holder: 'n1', epoch: 2, handover_to: null, conflict: null, failback_blocked: null },
-  nodes: [{ node: 'n0', reachable: true }, { node: 'n1', reachable: true }],
+  nodes: [{ node: 'n0', reachable: true, failed: null }, { node: 'n1', reachable: true, failed: null }],
 };
 
 describe('DriveDetail served drive', () => {

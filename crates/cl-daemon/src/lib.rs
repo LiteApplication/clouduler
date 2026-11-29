@@ -11,6 +11,7 @@ pub mod client_dns;
 pub mod container_net;
 pub mod daemon;
 pub mod docker_api;
+pub mod drive_health;
 pub mod drives;
 pub mod egress;
 pub mod expose;

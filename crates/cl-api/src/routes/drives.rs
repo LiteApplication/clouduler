@@ -67,6 +67,8 @@ struct ServedConflictSummary {
 struct DriveNodeStatus {
     node: String,
     reachable: bool,
+    /// Why this node's health probe judged the drive dead; null while it is healthy.
+    failed: Option<String>,
 }
 
 async fn list_drives(
@@ -112,6 +114,11 @@ async fn list_drives(
                     .map(|n| DriveNodeStatus {
                         node: n.name.clone(),
                         reachable: !cluster_state.unreachable.contains(&n.name),
+                        failed: cluster_state
+                            .failed_drives
+                            .get(&n.name)
+                            .and_then(|drives| drives.get(name))
+                            .cloned(),
                     })
                     .collect(),
             })

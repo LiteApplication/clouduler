@@ -76,6 +76,7 @@ Defaults can be changed per event (severity and route) on the **Events** tab or 
 | `cluster.node_removed` | Cluster | Info | A node was removed. |
 | `node.unreachable` | Nodes | Critical | A node is unreachable. Warning instead of Critical for a worker. |
 | `node.disk_low` | Nodes | Warning | A drive is at or above `disk_warning_percent` (90). Critical at `disk_critical_percent` (95). Checked every 60 s. A band is entered at or above the threshold and left only when usage drops 2 points below it. |
+| `node.drive_failed` | Nodes | Critical | A node's drive health probe found one of its drives dead (see [Failover](/docs/features/failover#a-drive-that-fails)). The alert detail carries the exact reason. Resolved when the drive has probed healthy again. |
 | `node.memory_pressure` | Nodes | Warning | Memory stays above `memory_percent` (92) for `memory_for` (10 min). |
 | `instance.crash_loop` | Workloads | Critical | A container keeps crashing. |
 | `instance.oom_killed` | Workloads | Warning | A container was killed for using too much memory. Critical on the third kill of the same instance within one hour. |

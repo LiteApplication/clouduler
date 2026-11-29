@@ -34,6 +34,7 @@ The tests, in the order the scheduler applies them:
 |---|---|---|
 | Availability | the node is drained (or otherwise not schedulable) | the availability, for example `Drain` |
 | Reachability | the cluster considers the node unreachable | `unreachable` |
+| Drive health | the node's health probe found a drive the service mounts dead | `drive failed` |
 | Node pin | the service is pinned with `x-clouduler.node` to another node | `pinned to NODE` |
 | Drives | the node does not implement a drive the service mounts | `no such drive` |
 | Volume copy | the node implements the drive but holds no current copy of the volume | scheduler-side only: not shown as a row on the Placement tab, see [drive holders](#drive-holders) |
@@ -77,6 +78,7 @@ These are the scheduler's own reasons, one per node. An instance that cannot be 
 - `NODE is unreachable`
 - `NODE is not the pinned node PIN`
 - `NODE does not implement drive DRIVE`
+- `drive DRIVE has failed on NODE`
 - `NODE holds no current copy of volume DRIVE/VOLUME`
 - `NODE does not implement egress network NET`
 - `NODE does not implement network NET`

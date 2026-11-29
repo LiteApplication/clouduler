@@ -21,6 +21,14 @@ impl ClusterState {
         self.nodes.get(node).is_some_and(|n| n.schedulable()) && !self.unreachable.contains(node)
     }
 
+    /// Whether `drive` on `node` is usable: not reported dead by that node's health watcher.
+    pub fn drive_ok(&self, node: &str, drive: &str) -> bool {
+        !self
+            .failed_drives
+            .get(node)
+            .is_some_and(|map| map.contains_key(drive))
+    }
+
     /// The core scheduling invariant: an instance only lands on a node that takes
     /// work and implements every *replicated* drive its volumes live on. A served
     /// drive has one authoritative copy reachable by any node, so it never narrows
@@ -45,6 +53,9 @@ impl ClusterState {
         for drive in drives {
             if !served.contains(drive) && !target.implements(drive) {
                 return Err(format!("node {node} does not implement drive {drive}"));
+            }
+            if !served.contains(drive) && !self.drive_ok(node, drive) {
+                return Err(format!("drive {drive} has failed on node {node}"));
             }
         }
         Ok(())
@@ -272,7 +283,11 @@ impl ClusterState {
         };
         self.nodes
             .iter()
-            .filter(|(name, n)| n.implements(&volume.drive) && !self.unreachable.contains(*name))
+            .filter(|(name, n)| {
+                n.implements(&volume.drive)
+                    && !self.unreachable.contains(*name)
+                    && self.drive_ok(name, &volume.drive)
+            })
             .filter(|(name, _)| v.replicas.get(*name).copied().unwrap_or(0) < v.generation)
             .map(|(name, _)| name.clone())
             .collect()

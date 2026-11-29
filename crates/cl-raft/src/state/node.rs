@@ -32,12 +32,36 @@ impl ClusterState {
                 Ok(())
             }
 
+            Request::SetDriveFailed {
+                node,
+                drive,
+                failed,
+                reason,
+            } => {
+                if !self.nodes.contains_key(node) {
+                    return Err(format!("unknown node {node}"));
+                }
+                if *failed {
+                    self.failed_drives
+                        .entry(node.clone())
+                        .or_default()
+                        .insert(drive.clone(), reason.clone());
+                } else if let Some(map) = self.failed_drives.get_mut(node) {
+                    map.remove(drive);
+                    if map.is_empty() {
+                        self.failed_drives.remove(node);
+                    }
+                }
+                Ok(())
+            }
+
             Request::RemoveNode { node } => {
                 if let Some(inst) = self.assignments.values().find(|a| &a.node == node) {
                     return Err(format!("node {node} still runs {}", inst.instance));
                 }
                 let removed = self.nodes.remove(node);
                 self.unreachable.remove(node);
+                self.failed_drives.remove(node);
                 self.wrapped_keys.remove(node);
                 if let Some(removed) = removed {
                     self.removed.insert(removed.id);

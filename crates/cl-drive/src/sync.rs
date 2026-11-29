@@ -180,6 +180,10 @@ impl<E: SyncEngine + 'static> SyncScheduler<E> {
                 if !self.registry.implements(&id.drive) {
                     continue;
                 }
+                // A dead local drive holds nothing worth pushing (it may be empty or corrupt).
+                if !state.drive_ok(self.registry.node(), &id.drive) {
+                    continue;
+                }
                 // Frozen for hand edits: nothing syncs out of or over it.
                 if volume.frozen.is_some() {
                     was_frozen.insert(id.clone());
@@ -270,7 +274,11 @@ impl<E: SyncEngine + 'static> SyncScheduler<E> {
             state
                 .nodes
                 .iter()
-                .filter(|(name, n)| *name != self.registry.node() && n.implements(&id.drive))
+                .filter(|(name, n)| {
+                    *name != self.registry.node()
+                        && n.implements(&id.drive)
+                        && state.drive_ok(name, &id.drive)
+                })
                 .map(|(name, n)| ReplicaTarget {
                     node: name.clone(),
                     addr: n.rpc_addr,
@@ -306,7 +314,10 @@ impl<E: SyncEngine + 'static> SyncScheduler<E> {
         let state = self.node.snapshot().await;
         let mut due: Vec<(i32, VolumeId)> = Vec::new();
         for (id, volume) in &state.volumes {
-            if !self.registry.implements(&id.drive) || volume.frozen.is_some() {
+            if !self.registry.implements(&id.drive)
+                || volume.frozen.is_some()
+                || !state.drive_ok(self.registry.node(), &id.drive)
+            {
                 continue;
             }
             let is_source = if self.registry.is_served(&id.drive) {

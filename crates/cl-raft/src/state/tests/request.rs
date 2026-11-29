@@ -69,6 +69,12 @@ fn every_current_request_variant_round_trips_and_is_not_unknown() {
             reachable: false,
         },
         Request::RemoveNode { node: "n1".into() },
+        Request::SetDriveFailed {
+            node: "n1".into(),
+            drive: "fast".into(),
+            failed: true,
+            reason: "io error".into(),
+        },
         Request::RetireNodeId {
             id: uuid::Uuid::new_v4(),
         },

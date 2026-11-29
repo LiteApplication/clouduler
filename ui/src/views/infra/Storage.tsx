@@ -106,6 +106,17 @@ function VolumesTab() {
                 <dl className="kv">
                   <dt>Nodes</dt>
                   <dd>{d.nodes.map((n) => `${n.node}${n.reachable ? '' : ' (unreachable)'}`).join(', ') || 'none'}</dd>
+                  {d.nodes.some((n) => n.failed) && (
+                    <>
+                      <dt>Failed</dt>
+                      <dd>
+                        {d.nodes
+                          .filter((n) => n.failed)
+                          .map((n) => `${n.node}: ${n.failed}`)
+                          .join('; ')}
+                      </dd>
+                    </>
+                  )}
                   <dt>Sync</dt>
                   <dd>every {d.sync_interval}</dd>
                   {d.mode === 'served' && (

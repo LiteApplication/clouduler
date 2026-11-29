@@ -133,8 +133,10 @@ export function buildPlacementRows(
         id: `drive: ${drive}`,
         label: `drive: ${drive}`,
         ok: (n) =>
-          ctx.servedDrives.has(drive) || Object.prototype.hasOwnProperty.call(cluster.nodes[n]?.drives ?? {}, drive),
-        reason: () => 'no such drive',
+          ctx.servedDrives.has(drive) ||
+          (Object.prototype.hasOwnProperty.call(cluster.nodes[n]?.drives ?? {}, drive) &&
+            !cluster.failed_drives?.[n]?.[drive]),
+        reason: (n) => (cluster.failed_drives?.[n]?.[drive] ? 'drive failed' : 'no such drive'),
       });
     }
   }

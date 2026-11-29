@@ -86,6 +86,7 @@ impl ClusterState {
             Request::UpsertNode { .. }
             | Request::SetAvailability { .. }
             | Request::SetReachable { .. }
+            | Request::SetDriveFailed { .. }
             | Request::RemoveNode { .. }
             | Request::RetireNodeId { .. } => self.apply_node(req),
 

@@ -422,6 +422,15 @@ async fn build(
             running.tasks.push(tokio::spawn(async move {
                 scheduler.run(intervals.as_ref()).await;
             }));
+
+            // Tells raft when one of these drives dies, so its instances fail over.
+            let watched: Vec<String> = local_copy.iter().map(|name| (*name).clone()).collect();
+            running.tasks.push(tokio::spawn(crate::drive_health::watch(
+                cluster.clone(),
+                registry.clone(),
+                node_name.to_string(),
+                watched,
+            )));
         }
 
         running.exports = ensure_serving(cfg, node, node_name);

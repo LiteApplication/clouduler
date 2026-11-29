@@ -156,6 +156,10 @@ Unfreezing bumps the generation with the frozen node as primary, then waits for 
 
 Replicated sync is periodic. If the primary node dies, the new node starts from the freshest copy it can find, and writes made since the last sync are lost. With the default `sync_interval: 15m` that can be up to 15 minutes. Shorten `sync_interval` for drives that matter, and take [Backups](/docs/features/backups) for protection against more than a node failure.
 
+### A failed drive
+
+When a node's probe finds its drive dead (folder gone, I/O errors, read-only, volumes vanished), the instances using that drive's volumes move to the freshest healthy replica without first syncing from the failed node, and the failed node stops being a sync source and target for that drive. See [Failover](/docs/features/failover#a-drive-that-fails).
+
 ### Reboot and shutdown
 
 The daemon tells a reboot or shutdown of the whole machine (`reboot`, `poweroff`, `halt`, kexec; not `systemctl restart clouduler`) from a plain stop by asking systemd. If the node is the cluster leader, it first gives up leadership: it stops its heartbeats, a follower wins the election within a few seconds, and the node carries on as a follower (it waits at most 20 seconds, then shuts down as leader anyway). With a single manager there is nobody to hand over to.

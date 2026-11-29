@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use cl_raft::ids::InstanceId;
+use cl_raft::ids::{InstanceId, VolumeId};
 use cl_raft::state::{ClusterState, NodeState, Request, Role, VolumeState};
 use tracing::warn;
 
@@ -151,7 +151,20 @@ impl Constraint {
 /// within one `sync_interval` leaves every other copy behind for good. The freshest
 /// reachable copy then takes over (losing writes since its last sync, as any failover
 /// does); a non-freshest copy, or a node that never received the volume, never does.
-fn holds_usable_copy(state: &ClusterState, record: &VolumeState, node: &str) -> bool {
+///
+/// A node whose copy sits on a failed drive (`ClusterState::failed_drives`) holds nothing
+/// usable: it neither counts as a current copy that blocks failover nor as a fresher copy
+/// that would outrank the survivors, so the freshest healthy replica is allowed even when
+/// it is behind.
+fn holds_usable_copy(
+    state: &ClusterState,
+    volume: &VolumeId,
+    record: &VolumeState,
+    node: &str,
+) -> bool {
+    if !state.drive_ok(node, &volume.drive) {
+        return false;
+    }
     let Some(&held) = record.replicas.get(node) else {
         return false;
     };
@@ -161,7 +174,8 @@ fn holds_usable_copy(state: &ClusterState, record: &VolumeState, node: &str) -> 
     if held == 0 {
         return false;
     }
-    let reachable = |name: &String| !state.unreachable.contains(name);
+    let reachable =
+        |name: &String| !state.unreachable.contains(name) && state.drive_ok(name, &volume.drive);
     let current_copy_reachable = record
         .replicas
         .iter()
@@ -261,6 +275,9 @@ fn rejection(
         if !served_drives.contains(drive) && !node.implements(drive) {
             return Some(format!("{} does not implement drive {drive}", node.name));
         }
+        if !served_drives.contains(drive) && !state.drive_ok(&node.name, drive) {
+            return Some(format!("drive {drive} has failed on {}", node.name));
+        }
     }
     // Implementing a replicated drive says the node has the directory, not this volume's data.
     // Require a copy at the volume's current generation: a node that never received it (empty
@@ -276,7 +293,7 @@ fn rejection(
         let Some(record) = state.volumes.get(volume) else {
             continue;
         };
-        if !holds_usable_copy(state, record, &node.name) {
+        if !holds_usable_copy(state, volume, record, &node.name) {
             return Some(format!(
                 "{} holds no current copy of volume {volume}",
                 node.name
@@ -592,10 +609,21 @@ pub fn place(
             .assignments
             .get(&item.id)
             .and_then(|a| a.image_digest.as_deref());
+        // Freshest copy of the instance's replicated volumes first (matters when a failed
+        // drive left only behind copies; otherwise every eligible copy is current and ties).
+        let freshness = |node: &str| -> u64 {
+            item.volumes
+                .iter()
+                .filter(|v| !served_drives.contains(&v.drive))
+                .filter_map(|v| state.volumes.get(v))
+                .map(|r| r.replicas.get(node).copied().unwrap_or(0))
+                .sum()
+        };
         let target = eligible.iter().min_by_key(|&node| {
             (
                 node.last_resort,
                 std::cmp::Reverse(users_on(&node.name)),
+                std::cmp::Reverse(freshness(&node.name)),
                 pinned_digest.is_some_and(|d| !node.holds_image(&item.image, Some(d))),
                 load.get(&node.name).copied().unwrap_or(0),
                 &node.name,
@@ -1094,6 +1122,100 @@ mod tests {
             eligible.iter().all(|n| n.name != "n2"),
             "n2 holds generation 1, n3 holds 2"
         );
+    }
+
+    fn names(eligible: &[&NodeState]) -> Vec<String> {
+        eligible.iter().map(|n| n.name.clone()).collect()
+    }
+
+    /// The primary's drive died: its copy is current but unusable, so the replica that
+    /// is behind (the primary took over right before dying) is the best copy left.
+    #[test]
+    fn a_behind_replica_is_accepted_when_only_the_failed_drive_holds_the_current_copy() {
+        let (mut state, item) = with_replicated_volume(Some("n2"));
+        state.apply(&Request::TouchVolume {
+            id: VolumeId::new("fast", "data"),
+            primary: "n1".into(),
+        });
+        state.apply(&Request::SetDriveFailed {
+            node: "n1".into(),
+            drive: "fast".into(),
+            failed: true,
+            reason: "io error".into(),
+        });
+
+        let (eligible, rejected) =
+            candidates(&state, &item, &no_served(), &no_everywhere()).expect("candidates");
+        assert_eq!(names(&eligible), ["n2"]);
+        assert!(
+            rejected
+                .iter()
+                .any(|r| r.contains("drive fast has failed on n1")),
+            "rejected: {rejected:?}"
+        );
+    }
+
+    /// With several healthy replicas the freshest wins and the older ones stay out.
+    #[test]
+    fn the_freshest_replica_wins_when_the_primarys_drive_failed() {
+        let (mut state, item) = with_replicated_volume(Some("n2"));
+        state.apply(&Request::UpsertNode(node("n3", Role::Worker, &["fast"])));
+        let id = VolumeId::new("fast", "data");
+        for _ in 0..2 {
+            state.apply(&Request::TouchVolume {
+                id: id.clone(),
+                primary: "n1".into(),
+            });
+        }
+        state.apply(&Request::SetVolumeReplica {
+            id,
+            node: "n3".into(),
+            generation: 2,
+        });
+        state.apply(&Request::SetDriveFailed {
+            node: "n1".into(),
+            drive: "fast".into(),
+            failed: true,
+            reason: "io error".into(),
+        });
+
+        let (eligible, _) =
+            candidates(&state, &item, &no_served(), &no_everywhere()).expect("candidates");
+        assert_eq!(names(&eligible), ["n3"]);
+    }
+
+    /// A failed-drive node is not a "reachable current copy": it must not block a
+    /// healthy node from taking over, while a failure on another drive changes nothing.
+    #[test]
+    fn a_failed_drive_does_not_block_failover_but_another_drive_does_not_matter() {
+        let (mut state, item) = with_replicated_volume(Some("n2"));
+        state.apply(&Request::TouchVolume {
+            id: VolumeId::new("fast", "data"),
+            primary: "n1".into(),
+        });
+        state.apply(&Request::SetDriveFailed {
+            node: "n1".into(),
+            drive: "other".into(),
+            failed: true,
+            reason: "io error".into(),
+        });
+        let (eligible, _) =
+            candidates(&state, &item, &no_served(), &no_everywhere()).expect("candidates");
+        assert_eq!(
+            names(&eligible),
+            ["n1"],
+            "n1 still holds the only current copy"
+        );
+
+        state.apply(&Request::SetDriveFailed {
+            node: "n1".into(),
+            drive: "fast".into(),
+            failed: true,
+            reason: "io error".into(),
+        });
+        let (eligible, _) =
+            candidates(&state, &item, &no_served(), &no_everywhere()).expect("candidates");
+        assert_eq!(names(&eligible), ["n2"]);
     }
 
     /// A served drive's volumes have one copy the whole cluster reaches over

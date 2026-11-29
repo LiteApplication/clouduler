@@ -127,3 +127,47 @@ fn remove_node_with_no_other_replica_still_succeeds() {
         .is_ok());
     assert!(state.volumes[&id].replicas.is_empty());
 }
+
+#[test]
+fn a_failed_drive_takes_no_placement_and_clears_on_recovery() {
+    let mut state = cluster();
+    let set = |state: &mut ClusterState, node: &str, failed: bool| {
+        state.apply(&Request::SetDriveFailed {
+            node: node.into(),
+            drive: "fast".into(),
+            failed,
+            reason: "io error".into(),
+        })
+    };
+    assert!(set(&mut state, "n1", true).is_ok());
+    assert!(!state.drive_ok("n1", "fast"));
+    assert_eq!(state.failed_drives["n1"]["fast"], "io error");
+    assert!(state.drive_ok("n2", "fast"));
+    let rejected = assign(&mut state, "n1", &["fast"]);
+    assert!(rejected.error.unwrap().contains("has failed on node n1"));
+    assert!(assign(&mut state, "n1", &[]).is_ok());
+
+    assert!(set(&mut state, "n1", false).is_ok());
+    assert!(state.failed_drives.is_empty());
+    assert!(assign(&mut state, "n1", &["fast"]).is_ok());
+}
+
+#[test]
+fn drive_failure_is_only_tracked_for_known_nodes_and_cleared_on_removal() {
+    let mut state = cluster();
+    let ghost = state.apply(&Request::SetDriveFailed {
+        node: "ghost".into(),
+        drive: "fast".into(),
+        failed: true,
+        reason: "io error".into(),
+    });
+    assert!(ghost.error.unwrap().contains("unknown node ghost"));
+    state.apply(&Request::SetDriveFailed {
+        node: "n1".into(),
+        drive: "fast".into(),
+        failed: true,
+        reason: "io error".into(),
+    });
+    state.apply(&Request::RemoveNode { node: "n1".into() });
+    assert!(state.failed_drives.is_empty());
+}

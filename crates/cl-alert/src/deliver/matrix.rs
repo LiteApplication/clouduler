@@ -414,9 +414,7 @@ fn explain_login(status: u16, body: &str) -> String {
             "the homeserver does not offer password login; use an access token instead".into()
         }
         (400 | 401 | 403, _) => "the homeserver rejected the username or password".into(),
-        (404, _) => {
-            "the homeserver was not found (HTTP 404); check the homeserver URL".into()
-        }
+        (404, _) => "the homeserver was not found (HTTP 404); check the homeserver URL".into(),
         (429, _) => "the homeserver is rate limiting logins".into(),
         _ => format!("the homeserver answered HTTP {status} to the login"),
     }
@@ -633,13 +631,18 @@ mod tests {
             Severity::Critical,
             Phase::Opened,
         ))));
-        assert!(m.body.starts_with("\u{1F534} CRITICAL media-radarr-1 keeps crashing\n> Restarted 3 times"));
+        assert!(m
+            .body
+            .starts_with("\u{1F534} CRITICAL media-radarr-1 keeps crashing\n> Restarted 3 times"));
         assert!(m.body.contains("\n> stack media"));
         assert!(m.body.contains("\n> panic: out of memory"));
         assert!(!m.body.contains("piosny") && !m.formatted_body.contains("piosny"));
         assert!(!m.formatted_body.contains("<sub>"));
         let h = &m.formatted_body;
-        let (q0, q1) = (h.find("<blockquote>").unwrap(), h.find("</blockquote>").unwrap());
+        let (q0, q1) = (
+            h.find("<blockquote>").unwrap(),
+            h.find("</blockquote>").unwrap(),
+        );
         assert!(h.find("<strong>CRITICAL</strong>").unwrap() < q0);
         assert!(h[q0..q1].contains("Restarted 3 times") && h[q0..q1].contains("<pre><code>"));
         assert!(h.find("Open in Clouduler").unwrap() > q1);
@@ -670,26 +673,47 @@ mod tests {
     async fn send_returns_the_event_id_and_edits_a_resolved_alert() {
         let (url, h) = serve_seq(vec![reply("200 OK", r#"{"event_id":"$new"}"#)]).await;
         let opened = notification(Body::Alert(alert(Severity::Critical, Phase::Opened)));
-        let id = send(&reqwest::Client::new(), &url, "t", &opts_edit(true), &opened, None)
-            .await
-            .unwrap();
+        let id = send(
+            &reqwest::Client::new(),
+            &url,
+            "t",
+            &opts_edit(true),
+            &opened,
+            None,
+        )
+        .await
+        .unwrap();
         assert_eq!(id.as_deref(), Some("$new"));
         drop(h);
 
         let (url, h) = serve_seq(vec![reply("200 OK", r#"{"event_id":"$edit"}"#)]).await;
         let resolved = notification(Body::Alert(alert(Severity::Critical, Phase::Resolved)));
-        let id = send(&reqwest::Client::new(), &url, "t", &opts_edit(true), &resolved, Some("$orig"))
-            .await
-            .unwrap();
+        let id = send(
+            &reqwest::Client::new(),
+            &url,
+            "t",
+            &opts_edit(true),
+            &resolved,
+            Some("$orig"),
+        )
+        .await
+        .unwrap();
         assert_eq!(id.as_deref(), Some("$orig"));
         let req = h.await.unwrap().remove(0);
         assert!(req.contains("\"m.replace\"") && req.contains("$orig"));
 
         // Off: a resolved alert is a new message.
         let (url, h) = serve_seq(vec![reply("200 OK", r#"{"event_id":"$fresh"}"#)]).await;
-        let id = send(&reqwest::Client::new(), &url, "t", &opts_edit(false), &resolved, Some("$orig"))
-            .await
-            .unwrap();
+        let id = send(
+            &reqwest::Client::new(),
+            &url,
+            "t",
+            &opts_edit(false),
+            &resolved,
+            Some("$orig"),
+        )
+        .await
+        .unwrap();
         assert_eq!(id.as_deref(), Some("$fresh"));
         assert!(!h.await.unwrap().remove(0).contains("m.replace"));
     }
@@ -697,14 +721,24 @@ mod tests {
     #[tokio::test]
     async fn a_refused_edit_falls_back_to_a_new_message() {
         let (url, h) = serve_seq(vec![
-            reply("404 Not Found", r#"{"errcode":"M_NOT_FOUND","error":"gone"}"#),
+            reply(
+                "404 Not Found",
+                r#"{"errcode":"M_NOT_FOUND","error":"gone"}"#,
+            ),
             reply("200 OK", r#"{"event_id":"$fresh"}"#),
         ])
         .await;
         let resolved = notification(Body::Alert(alert(Severity::Critical, Phase::Resolved)));
-        let id = send(&reqwest::Client::new(), &url, "t", &opts_edit(true), &resolved, Some("$orig"))
-            .await
-            .unwrap();
+        let id = send(
+            &reqwest::Client::new(),
+            &url,
+            "t",
+            &opts_edit(true),
+            &resolved,
+            Some("$orig"),
+        )
+        .await
+        .unwrap();
         assert_eq!(id.as_deref(), Some("$fresh"));
         assert_eq!(h.await.unwrap().len(), 2);
     }
@@ -788,9 +822,7 @@ mod tests {
     }
 
     /// Serves one canned response per connection, in order, and returns the raw requests.
-    async fn serve_seq(
-        responses: Vec<String>,
-    ) -> (String, tokio::task::JoinHandle<Vec<String>>) {
+    async fn serve_seq(responses: Vec<String>) -> (String, tokio::task::JoinHandle<Vec<String>>) {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", l.local_addr().unwrap());
@@ -845,9 +877,14 @@ mod tests {
     #[tokio::test]
     async fn login_posts_the_password_request_and_returns_the_token() {
         let (url, h) = serve_seq(vec![login_ok()]).await;
-        let t = login(&reqwest::Client::new(), &format!("{url}/"), " @bot:x ", "pw-secret")
-            .await
-            .unwrap();
+        let t = login(
+            &reqwest::Client::new(),
+            &format!("{url}/"),
+            " @bot:x ",
+            "pw-secret",
+        )
+        .await
+        .unwrap();
         assert_eq!(t, "syt_tok_123");
         let req = h.await.unwrap().remove(0);
         assert!(req.starts_with("POST /_matrix/client/v3/login "));
@@ -870,13 +907,18 @@ mod tests {
         let e = login(&reqwest::Client::new(), &url, "bot", "pw-secret")
             .await
             .unwrap_err();
-        assert_eq!(e.message, "the homeserver rejected the username or password");
+        assert_eq!(
+            e.message,
+            "the homeserver rejected the username or password"
+        );
         assert!(!e.retryable);
         assert!(!e.message.contains("pw-secret") && !e.message.contains("127.0.0.1"));
 
         let no_token = reply("200 OK", "{}");
         let (url, _h) = serve_seq(vec![no_token]).await;
-        let e = login(&reqwest::Client::new(), &url, "bot", "pw").await.unwrap_err();
+        let e = login(&reqwest::Client::new(), &url, "bot", "pw")
+            .await
+            .unwrap_err();
         assert!(e.message.contains("did not return an access token"));
 
         // Nothing listens here: the error names no host, port or password.
@@ -897,7 +939,9 @@ mod tests {
             r#"{"errcode":"M_LIMIT_EXCEEDED","retry_after_ms":10,"error":"x"}"#,
         );
         let (url, h) = serve_seq(vec![limited, login_ok()]).await;
-        let t = login(&reqwest::Client::new(), &url, "bot", "pw").await.unwrap();
+        let t = login(&reqwest::Client::new(), &url, "bot", "pw")
+            .await
+            .unwrap();
         assert_eq!(t, "syt_tok_123");
         assert_eq!(h.await.unwrap().len(), 2);
     }
@@ -908,7 +952,9 @@ mod tests {
         logout(&reqwest::Client::new(), &url, "syt_tok_123").await;
         let req = h.await.unwrap().remove(0);
         assert!(req.starts_with("POST /_matrix/client/v3/logout "));
-        assert!(req.to_ascii_lowercase().contains("authorization: bearer syt_tok_123"));
+        assert!(req
+            .to_ascii_lowercase()
+            .contains("authorization: bearer syt_tok_123"));
     }
 
     #[test]

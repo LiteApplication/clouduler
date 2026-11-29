@@ -278,6 +278,17 @@ fn from_problem(b: &mut Builder, state: &ClusterState, p: &Problem) {
             o.links = vec![link("Open node", format!("/nodes/{}", p.subject))];
             o
         }
+        "drive_failed" => {
+            let mut o = base(
+                "node.drive_failed",
+                &p.subject,
+                format!("Drive {} has failed", p.subject),
+                p.detail.clone(),
+            );
+            o.node = p.subject.split('/').next().map(str::to_string);
+            o.links = vec![link("Open storage", "/storage".into())];
+            o
+        }
         "container_router_missing" | "container_router_down" => {
             let event = if p.kind == "container_router_missing" {
                 "network.container_router_missing"
