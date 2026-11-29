@@ -22,7 +22,7 @@
 //! ruleset for ports let in through the tunnel and forwarded to this node's own
 //! address, where an already-published docker port bind picks them up.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Duration;
@@ -30,7 +30,7 @@ use std::time::Duration;
 use crate::restrict::{names_to_resolve, restricted_stacks, restrictions, HostResolver};
 use anyhow::{Context, Result};
 use cl_api::wireguard::{wireguard_secret_name, WireguardIngressStore};
-use cl_config::{ClusterConfig, InterfaceAddress, NetworkKind, NodeAddress};
+use cl_config::{ClusterConfig, InterfaceAddress, NetworkKind, NodeAddress, Protocol};
 use cl_docker::{Docker, NetworkSpec};
 use cl_net::egress::{
     container_input_plan, container_pools, egress_bridge_name, egress_docker_name, egress_gateway,
@@ -288,13 +288,14 @@ async fn ensure_container_input(
     node_name: &str,
     restricted: &[Restriction],
 ) -> Result<()> {
+    let published = open_published_ports(state, cfg).await;
     let services = HostServices {
         proxy_ports: if cfg.proxy.enabled {
             vec![cfg.proxy.http_port, cfg.proxy.https_port]
         } else {
             Vec::new()
         },
-        published: crate::expose::published_ports(state, cfg),
+        published,
         restricted: restricted.to_vec(),
         managed: crate::overlay::managed_local(cfg, node_name)
             .into_iter()
@@ -306,6 +307,55 @@ async fn ensure_container_input(
         .await
         .context("iptables task panicked")?
         .context("applying the container input filter")
+}
+
+/// Ports whose last warning is still current, so a held-back port warns once rather than every pass.
+static WARNED_BLOCKED: std::sync::Mutex<BTreeSet<u16>> = std::sync::Mutex::new(BTreeSet::new());
+
+/// The published ports containers may reach: every one, except a TCP port some
+/// other host process (sshd on 22, say) already listens on. The daemon cannot
+/// bind such a port, so opening it would give containers that process. The
+/// daemon's own sockets do not count, so a port it has bound stays open.
+async fn open_published_ports(
+    state: &cl_raft::state::ClusterState,
+    cfg: &ClusterConfig,
+) -> Vec<(Protocol, u16)> {
+    let published = crate::expose::published_ports(state, cfg);
+    if !published.iter().any(|(p, _)| *p == Protocol::Tcp) {
+        return published;
+    }
+    let foreign = match tokio::task::spawn_blocking(cl_net::listeners::foreign_tcp_ports).await {
+        Ok(Ok(foreign)) => foreign,
+        Ok(Err(e)) => {
+            warn!(error = %e, "cannot list the host's listening ports, opening every published port");
+            return published;
+        }
+        Err(_) => return published,
+    };
+    let stacks = crate::expose::published_stacks(state, cfg);
+    let mut blocked_now = BTreeSet::new();
+    let open = published
+        .into_iter()
+        .filter(|(protocol, port)| {
+            if *protocol != Protocol::Tcp || !foreign.contains(port) {
+                return true;
+            }
+            blocked_now.insert(*port);
+            let stack = stacks.get(&(*port, *protocol)).map_or("?", String::as_str);
+            if WARNED_BLOCKED.lock().is_ok_and(|mut w| w.insert(*port)) {
+                warn!(
+                    port,
+                    stack,
+                    "another process on this node already listens on the published tcp port, so containers are not allowed to reach it"
+                );
+            }
+            false
+        })
+        .collect();
+    if let Ok(mut warned) = WARNED_BLOCKED.lock() {
+        warned.retain(|port| blocked_now.contains(port));
+    }
+    open
 }
 
 /// Resolves the names of `host:port` entries on its own task, so a slow or

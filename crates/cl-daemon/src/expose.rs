@@ -135,6 +135,21 @@ pub(crate) fn published_ports(state: &ClusterState, cfg: &ClusterConfig) -> Vec<
         .collect()
 }
 
+/// The stack behind each published port on this node, for messages. The first claimant wins, as in `desired`.
+pub(crate) fn published_stacks(
+    state: &ClusterState,
+    cfg: &ClusterConfig,
+) -> BTreeMap<(u16, Protocol), String> {
+    let mut out = BTreeMap::new();
+    for placement in crate::placement::service_placements(state, cfg) {
+        for entry in &placement.extensions.expose {
+            out.entry((entry.published, entry.protocol))
+                .or_insert_with(|| placement.stack.to_string());
+        }
+    }
+    out
+}
+
 /// One published port: where it forwards, and how it announces the client.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Publish {

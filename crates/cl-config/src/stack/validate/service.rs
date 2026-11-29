@@ -139,7 +139,6 @@ impl StackFile {
         cluster: &crate::cluster::ClusterConfig,
     ) -> Result<()> {
         let mut reserved: BTreeMap<u16, String> = BTreeMap::new();
-        reserved.insert(22, "ssh".to_string());
         reserved.insert(cluster.web.port, "the web/API listener (web.port)".to_string());
         reserved.insert(
             cluster.web.backend_port,
