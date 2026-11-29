@@ -29,7 +29,7 @@ function state(version: number): ClusterState {
     terraform_requests: {},
     terraform_applied: {},
     unreachable: [],
-    failed_drives: {},
+    drive_health: {},
     removed: [],
     overlay: null,
     version,

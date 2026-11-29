@@ -294,6 +294,28 @@ impl Scheduler {
         }
         reconcile::restrict_to_emergency_stacks(&mut actions, &state.emergency_stacks);
 
+        // An instance with a volume on a paused drive keeps running but is not created, started or
+        // recreated until the drive recovers (or an operator lifts the pause).
+        if !state.paused_drives(&self.node).is_empty() {
+            let served = self.live_config(state).served_drives();
+            actions.retain(|action| {
+                let (Action::Create(id) | Action::Start(id) | Action::Recreate(id)) = action else {
+                    return true;
+                };
+                let held = state
+                    .assignments
+                    .get(id)
+                    .and_then(|a| held_by_paused_drive(state, a, &served));
+                match held {
+                    Some(drive) => {
+                        debug!(instance = %id, %drive, "holding back a start while its drive is paused");
+                        false
+                    }
+                    None => true,
+                }
+            });
+        }
+
         let priorities = stack_priorities(state);
         reconcile::sort_by_priority(&mut actions, &priorities);
 
@@ -1314,6 +1336,29 @@ pub fn exposed_allowed_hosts(state: &ClusterState, file: &StackFile) -> BTreeSet
     out
 }
 
+/// The paused replicated drive, on the instance's node, that one of its volumes lives on.
+/// Such an instance is held: its container is not created, started or recreated while the drive
+/// stays paused, but one already running is left alone. A served drive never holds anything.
+pub fn held_by_paused_drive(
+    state: &ClusterState,
+    assignment: &cl_raft::state::Assignment,
+    served_drives: &BTreeSet<String>,
+) -> Option<String> {
+    let paused = state.paused_drives(&assignment.node);
+    if paused.is_empty() {
+        return None;
+    }
+    let instance = &assignment.instance;
+    let file = StackFile::parse(&state.stacks.get(&instance.stack)?.spec).ok()?;
+    let service = file.services.get(&instance.service)?;
+    service
+        .volumes
+        .iter()
+        .filter_map(|mount| mount.drive.as_ref())
+        .find(|drive| paused.contains(drive.as_str()) && !served_drives.contains(drive.as_str()))
+        .cloned()
+}
+
 pub fn volume_requests(state: &ClusterState, live: &ClusterConfig) -> Vec<Request> {
     let mut requests = Vec::new();
     // Every replica mounts the same volume, so the same id comes up once per instance.
@@ -2243,6 +2288,35 @@ services:
             reason: "io error".into(),
         });
         assert!(volume_requests(&state, &cfg).is_empty());
+    }
+
+    /// A paused drive holds back starts of the instances whose volumes live on it, and only those.
+    #[test]
+    fn an_instance_with_a_volume_on_a_paused_drive_is_held() {
+        let mut state = stateful_state();
+        let assignment = state.assignments.values().next().expect("one").clone();
+        let none = BTreeSet::new();
+        assert_eq!(held_by_paused_drive(&state, &assignment, &none), None);
+
+        let pause = |state: &mut ClusterState, drive: &str| {
+            state.apply(&Request::SetDriveHealth {
+                node: assignment.node.clone(),
+                drive: drive.into(),
+                state: cl_raft::state::DriveHealthState::Paused,
+                reason: "slow".into(),
+                since: 1,
+            });
+        };
+        pause(&mut state, "other");
+        assert_eq!(held_by_paused_drive(&state, &assignment, &none), None);
+        pause(&mut state, "fast");
+        assert_eq!(
+            held_by_paused_drive(&state, &assignment, &none).as_deref(),
+            Some("fast")
+        );
+        // A served drive is never held back this way.
+        let served = BTreeSet::from(["fast".to_string()]);
+        assert_eq!(held_by_paused_drive(&state, &assignment, &served), None);
     }
 
     /// A served drive's volume is registered against the drive's active server, not the

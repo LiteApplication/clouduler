@@ -277,7 +277,7 @@ impl<E: SyncEngine + 'static> SyncScheduler<E> {
                 .filter(|(name, n)| {
                     *name != self.registry.node()
                         && n.implements(&id.drive)
-                        && state.drive_ok(name, &id.drive)
+                        && state.drive_healthy(name, &id.drive)
                 })
                 .map(|(name, n)| ReplicaTarget {
                     node: name.clone(),

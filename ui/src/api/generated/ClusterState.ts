@@ -12,6 +12,7 @@ import type { ContainerStatus } from "./ContainerStatus";
 import type { DestinationHealth } from "./DestinationHealth";
 import type { DnsRecordState } from "./DnsRecordState";
 import type { DriveBackupTarget } from "./DriveBackupTarget";
+import type { DriveHealth } from "./DriveHealth";
 import type { ImageCheck } from "./ImageCheck";
 import type { InstanceId } from "./InstanceId";
 import type { InstanceUpdate } from "./InstanceUpdate";
@@ -51,11 +52,14 @@ wrapped_keys: { [key in string]: WrappedKeyEntry },
  */
 unreachable: Array<string>, 
 /**
- * Drives a node's own health watcher found dead (root gone, I/O errors, volumes vanished),
- * by node then drive, with the failure reason the watcher gave. Such a copy is never a placement target nor a sync source nor a
- * "current copy" that blocks failover; cleared when the drive probes healthy again.
+ * Drives with something to say, by node then drive: the node's own health watcher found them
+ * paused (slow or flaky) or failed (root gone, I/O errors, volumes vanished), and/or an operator
+ * overrode the verdict. A failed copy is never a placement target nor a sync source nor a "current
+ * copy" that blocks failover; a paused one keeps what runs on it but takes nothing new (see
+ * `DriveHealthState`). A healthy drive with no override has no entry; read it with
+ * `ClusterState::drive_health`, which applies the override.
  */
-failed_drives: { [key in string]: { [key in string]: string } }, 
+drive_health: { [key in string]: { [key in string]: DriveHealth } }, 
 /**
  * Ids (`cl_config::Node::id`) removed through `RemoveNode`, a permanent tombstone:
  * without it a leader whose in-memory config still lists the node would treat

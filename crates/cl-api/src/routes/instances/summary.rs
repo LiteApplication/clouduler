@@ -151,6 +151,16 @@ pub(super) async fn summarize_local(
     } else {
         None
     };
+    // A paused drive holds back starting an instance that has a volume on it; one already running is left alone.
+    let held = if local
+        && assignment.desired == DesiredState::Running
+        && !container.as_ref().is_some_and(|c| c.running)
+    {
+        let served = state.cluster_config.read().await.served_drives();
+        cl_sched::run::held_by_paused_drive(cluster_state, assignment, &served)
+    } else {
+        None
+    };
     let instance_state = if !local {
         STATE_UNKNOWN
     } else {
@@ -164,7 +174,9 @@ pub(super) async fn summarize_local(
             {
                 STATE_PULLING
             }
-            None if assignment.desired == DesiredState::Running && waiting_for.is_some() => {
+            None if assignment.desired == DesiredState::Running
+                && (waiting_for.is_some() || held.is_some()) =>
+            {
                 STATE_WAITING
             }
             None => STATE_STOPPED,
@@ -194,6 +206,12 @@ pub(super) async fn summarize_local(
 
     if instance_state == STATE_WAITING {
         reason = waiting_for.map(|dep| format!("waiting for {dep}"));
+    }
+    if let Some(drive) = &held {
+        reason = Some(format!(
+            "held: drive {drive} is paused on {}, so it is not started until the drive recovers",
+            assignment.node
+        ));
     }
 
     InstanceSummary {

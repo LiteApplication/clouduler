@@ -665,10 +665,138 @@ pub struct RestoreRequest {
 /// Newest requests kept, one bound across the whole set (restores are rare).
 pub const MAX_RESTORE_REQUESTS: usize = 50;
 
+/// How the cluster treats one drive on one node.
+///
+/// `Paused` is the soft state: the drive is slow or flaky, not dead. Running instances on it keep
+/// running and are not rescheduled; nothing new is placed on it, no instance starts or restarts
+/// against it and it is not chosen as a sync target, but it stays a valid sync source and still
+/// counts as a usable copy. `Failed` is a dead drive: its copy is ignored and its instances move.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "lowercase")]
+pub enum DriveHealthState {
+    #[default]
+    Healthy,
+    Paused,
+    Failed,
+}
+
+/// An operator's verdict on a drive that wins over the node's health watcher until cleared.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "snake_case")]
+pub enum DriveOverride {
+    ForceHealthy,
+    ForcePaused,
+    ForceFailed,
+}
+
+impl DriveHealthState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            DriveHealthState::Healthy => "healthy",
+            DriveHealthState::Paused => "paused",
+            DriveHealthState::Failed => "failed",
+        }
+    }
+}
+
+impl DriveOverride {
+    pub fn state(self) -> DriveHealthState {
+        match self {
+            DriveOverride::ForceHealthy => DriveHealthState::Healthy,
+            DriveOverride::ForcePaused => DriveHealthState::Paused,
+            DriveOverride::ForceFailed => DriveHealthState::Failed,
+        }
+    }
+}
+
+/// Who decided a drive's effective state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "lowercase")]
+pub enum DriveHealthSource {
+    #[default]
+    Watcher,
+    Operator,
+}
+
+/// What the cluster records for one (node, drive): the watcher's verdict and an operator override.
+/// A healthy drive with no override has no record at all.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct DriveHealth {
+    /// The node's own health watcher's verdict.
+    pub state: DriveHealthState,
+    /// Why the watcher judged the drive `Paused` or `Failed`; empty while healthy.
+    #[serde(default)]
+    pub reason: String,
+    /// Unix seconds the watcher's verdict last changed state; 0 when unknown (state migrated from an older version).
+    #[serde(default)]
+    pub since: u64,
+    /// An operator's verdict, which wins over `state` until cleared.
+    #[serde(default)]
+    pub override_mode: Option<DriveOverride>,
+    /// Unix seconds the override was set.
+    #[serde(default)]
+    pub override_since: u64,
+}
+
+/// A drive's state as the cluster acts on it: the override if one is set, else the watcher's verdict.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+pub struct EffectiveDriveHealth {
+    pub state: DriveHealthState,
+    pub reason: String,
+    pub since: u64,
+    pub source: DriveHealthSource,
+}
+
+impl DriveHealth {
+    pub fn effective(&self) -> EffectiveDriveHealth {
+        let Some(mode) = self.override_mode else {
+            return EffectiveDriveHealth {
+                state: self.state,
+                reason: self.reason.clone(),
+                since: self.since,
+                source: DriveHealthSource::Watcher,
+            };
+        };
+        let label = match mode {
+            DriveOverride::ForceHealthy => "forced healthy",
+            DriveOverride::ForcePaused => "paused",
+            DriveOverride::ForceFailed => "marked failed",
+        };
+        let mut reason = format!("{label} by an operator");
+        if self.state != mode.state() {
+            if self.reason.is_empty() {
+                reason.push_str(&format!(" (the watcher reports {})", self.state.as_str()));
+            } else {
+                reason.push_str(&format!(
+                    " (the watcher reports {}: {})",
+                    self.state.as_str(),
+                    self.reason
+                ));
+            }
+        }
+        EffectiveDriveHealth {
+            state: mode.state(),
+            reason,
+            since: self.override_since,
+            source: DriveHealthSource::Operator,
+        }
+    }
+
+    /// Nothing worth remembering: healthy, no override.
+    pub(crate) fn is_clear(&self) -> bool {
+        self.state == DriveHealthState::Healthy && self.override_mode.is_none()
+    }
+}
+
 /// Schema version of this build's `ClusterState`/`Request` shapes. Bump by hand
 /// when a change needs a `crate::migrations` entry or is unsafe for a node behind
 /// to have installed (see `store.rs`).
-pub const CURRENT_SCHEMA_VERSION: u32 = 2;
+pub const CURRENT_SCHEMA_VERSION: u32 = 3;
 
 /// How long `RecordCrashMove` keeps a node on an instance's crash-move list; also the window the scheduler avoids it.
 pub const CRASH_MOVE_RETENTION_SECS: u64 = 30 * 60;
@@ -700,11 +828,14 @@ pub struct ClusterState {
     /// Nodes the leader has stopped hearing from; observed, so kept apart from the operator-set `availability`.
     #[serde(default)]
     pub unreachable: BTreeSet<String>,
-    /// Drives a node's own health watcher found dead (root gone, I/O errors, volumes vanished),
-    /// by node then drive, with the failure reason the watcher gave. Such a copy is never a placement target nor a sync source nor a
-    /// "current copy" that blocks failover; cleared when the drive probes healthy again.
+    /// Drives with something to say, by node then drive: the node's own health watcher found them
+    /// paused (slow or flaky) or failed (root gone, I/O errors, volumes vanished), and/or an operator
+    /// overrode the verdict. A failed copy is never a placement target nor a sync source nor a "current
+    /// copy" that blocks failover; a paused one keeps what runs on it but takes nothing new (see
+    /// `DriveHealthState`). A healthy drive with no override has no entry; read it with
+    /// `ClusterState::drive_health`, which applies the override.
     #[serde(default)]
-    pub failed_drives: BTreeMap<String, BTreeMap<String, String>>,
+    pub drive_health: BTreeMap<String, BTreeMap<String, DriveHealth>>,
     /// Ids (`cl_config::Node::id`) removed through `RemoveNode`, a permanent tombstone:
     /// without it a leader whose in-memory config still lists the node would treat
     /// it as newly joined and undo the removal. Keyed by id so the name can be reused.

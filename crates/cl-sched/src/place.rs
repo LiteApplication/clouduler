@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cl_raft::ids::{InstanceId, VolumeId};
-use cl_raft::state::{ClusterState, NodeState, Request, Role, VolumeState};
+use cl_raft::state::{ClusterState, DriveHealthState, NodeState, Request, Role, VolumeState};
 use tracing::warn;
 
 use crate::error::{Result, SchedError};
@@ -152,8 +152,8 @@ impl Constraint {
 /// reachable copy then takes over (losing writes since its last sync, as any failover
 /// does); a non-freshest copy, or a node that never received the volume, never does.
 ///
-/// A node whose copy sits on a failed drive (`ClusterState::failed_drives`) holds nothing
-/// usable: it neither counts as a current copy that blocks failover nor as a fresher copy
+/// A node whose copy sits on a failed drive (`ClusterState::drive_health`) holds nothing
+/// usable (a paused drive's copy still counts): it neither counts as a current copy that blocks failover nor as a fresher copy
 /// that would outrank the survivors, so the freshest healthy replica is allowed even when
 /// it is behind.
 fn holds_usable_copy(
@@ -249,6 +249,14 @@ fn is_explicitly_pinned(node: &NodeState, desired: &Desired, constraints: &[Cons
         })
 }
 
+/// Whether the instance is already assigned to `node`: staying put never counts as a new placement.
+fn already_here(state: &ClusterState, desired: &Desired, node: &str) -> bool {
+    state
+        .assignments
+        .get(&desired.id)
+        .is_some_and(|a| a.node == node)
+}
+
 /// Why a node was rejected, kept so the error can say what went wrong.
 fn rejection(
     state: &ClusterState,
@@ -275,8 +283,18 @@ fn rejection(
         if !served_drives.contains(drive) && !node.implements(drive) {
             return Some(format!("{} does not implement drive {drive}", node.name));
         }
-        if !served_drives.contains(drive) && !state.drive_ok(&node.name, drive) {
-            return Some(format!("drive {drive} has failed on {}", node.name));
+        if !served_drives.contains(drive) {
+            match state.drive_state(&node.name, drive) {
+                DriveHealthState::Failed => {
+                    return Some(format!("drive {drive} has failed on {}", node.name));
+                }
+                // A paused drive keeps the instances already on it (they are not rescheduled) but
+                // takes nothing new: `check_placement` makes the same exception.
+                DriveHealthState::Paused if !already_here(state, desired, &node.name) => {
+                    return Some(format!("drive {drive} is paused on {}", node.name));
+                }
+                _ => {}
+            }
         }
     }
     // Implementing a replicated drive says the node has the directory, not this volume's data.
@@ -1153,6 +1171,52 @@ mod tests {
                 .any(|r| r.contains("drive fast has failed on n1")),
             "rejected: {rejected:?}"
         );
+    }
+
+    /// A paused drive takes no new placement, but the instance already on it stays eligible
+    /// (so it is not rescheduled) and its copy still counts as a usable one.
+    #[test]
+    fn a_paused_drive_rejects_new_placements_but_keeps_its_instance() {
+        let (mut state, item) = with_replicated_volume(Some("n2"));
+        state.apply(&Request::SetDriveHealth {
+            node: "n1".into(),
+            drive: "fast".into(),
+            state: DriveHealthState::Paused,
+            reason: "slow".into(),
+            since: 1,
+        });
+
+        let (eligible, rejected) =
+            candidates(&state, &item, &no_served(), &no_everywhere()).expect("candidates");
+        assert_eq!(names(&eligible), ["n2"]);
+        assert!(
+            rejected
+                .iter()
+                .any(|r| r.contains("drive fast is paused on n1")),
+            "rejected: {rejected:?}"
+        );
+
+        // Assigned before the pause, the instance stays.
+        let health = |state: &mut ClusterState, s: DriveHealthState| {
+            state.apply(&Request::SetDriveHealth {
+                node: "n1".into(),
+                drive: "fast".into(),
+                state: s,
+                reason: String::new(),
+                since: 2,
+            });
+        };
+        health(&mut state, DriveHealthState::Healthy);
+        let placed = state.apply(&Request::Assign {
+            instance: item.id.clone(),
+            node: "n1".into(),
+            drives: ["fast".to_string()].into(),
+        });
+        assert!(placed.is_ok(), "{:?}", placed.error);
+        health(&mut state, DriveHealthState::Paused);
+        let (eligible, _) =
+            candidates(&state, &item, &no_served(), &no_everywhere()).expect("candidates");
+        assert_eq!(names(&eligible), ["n1", "n2"]);
     }
 
     /// With several healthy replicas the freshest wins and the older ones stay out.

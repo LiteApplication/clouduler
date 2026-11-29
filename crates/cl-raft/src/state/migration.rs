@@ -10,7 +10,7 @@ impl ClusterState {
                 to,
                 drives,
             } => {
-                self.check_placement(to, drives)?;
+                self.check_placement(to, drives, false)?;
                 let assignment = self.assignment_mut(instance)?;
                 if assignment.node == *to {
                     return Err(format!("{instance} already runs on {to}"));

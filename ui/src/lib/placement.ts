@@ -5,6 +5,7 @@
 // that function (see the constraint-table-coverage notes).
 
 import type { ClusterState, NodeState, StackRequirements } from '../api/types';
+import { effectiveDriveState } from './driveHealth';
 
 /** Cluster context the scheduler consults beyond the node list itself. */
 export interface PlacementContext {
@@ -132,11 +133,17 @@ export function buildPlacementRows(
       rows.push({
         id: `drive: ${drive}`,
         label: `drive: ${drive}`,
+        // A paused drive keeps the instances already on it but takes nothing new, like a failed one
+        // does for placement (`cl_sched::place::rejection`).
         ok: (n) =>
           ctx.servedDrives.has(drive) ||
           (Object.prototype.hasOwnProperty.call(cluster.nodes[n]?.drives ?? {}, drive) &&
-            !cluster.failed_drives?.[n]?.[drive]),
-        reason: (n) => (cluster.failed_drives?.[n]?.[drive] ? 'drive failed' : 'no such drive'),
+            effectiveDriveState(cluster, n, drive) === 'healthy'),
+        reason: (n) => {
+          if (!Object.prototype.hasOwnProperty.call(cluster.nodes[n]?.drives ?? {}, drive)) return 'no such drive';
+          const state = effectiveDriveState(cluster, n, drive);
+          return state === 'failed' ? 'drive failed' : state === 'paused' ? 'drive paused' : 'no such drive';
+        },
       });
     }
   }

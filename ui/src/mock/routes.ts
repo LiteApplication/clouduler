@@ -17,6 +17,9 @@ import type {
   ClusterStatus,
   Connectivity,
   DnsRecordState,
+  DriveHealth,
+  DriveHealthState,
+  DriveOverride,
   DriveStatus,
   ExecRunResult,
   InstanceProgressEvent,
@@ -184,11 +187,53 @@ function volumeRows(db: MockDb) {
   }));
 }
 
+/** What the server's `DriveHealth::effective` answers: an override beats the watcher. */
+function driveHealthView(record: DriveHealth | undefined): {
+  state: DriveHealthState;
+  reason: string;
+  since: number;
+  source: 'watcher' | 'operator';
+} {
+  if (!record) return { state: 'healthy', reason: '', since: 0, source: 'watcher' };
+  if (!record.override_mode) return { state: record.state, reason: record.reason, since: record.since, source: 'watcher' };
+  const state = { force_healthy: 'healthy', force_paused: 'paused', force_failed: 'failed' }[record.override_mode] as DriveHealthState;
+  const label = { force_healthy: 'forced healthy', force_paused: 'paused', force_failed: 'marked failed' }[record.override_mode];
+  return { state, reason: `${label} by an operator`, since: record.override_since, source: 'operator' };
+}
+
+function setDriveOverride(db: MockDb, drive: string, node: string, mode: DriveOverride | null) {
+  need(db.state.nodes[node], `node ${node}`);
+  need(db.config.drives[drive], `drive ${drive}`);
+  const byNode = (db.state.drive_health[node] ??= {});
+  const record = (byNode[drive] ??= { state: 'healthy', reason: '', since: 0, override_mode: null, override_since: 0 });
+  record.override_mode = mode;
+  record.override_since = mode ? nowSecs() : 0;
+  if (record.state === 'healthy' && !record.override_mode) delete byNode[drive];
+  if (Object.keys(byNode).length === 0) delete db.state.drive_health[node];
+  commit(db);
+}
+
 function driveRows(db: MockDb): DriveStatus[] {
   return Object.entries(db.config.drives).map(([name, d]) => {
     const nodes = Object.values(db.state.nodes)
       .filter((n) => name in n.drives)
-      .map((n) => ({ node: n.name, reachable: !db.state.unreachable.includes(n.name), failed: db.state.failed_drives[n.name]?.[name] ?? null, fs_warnings: [] }));
+      .map((n) => {
+        const record = db.state.drive_health[n.name]?.[name];
+        const effective = driveHealthView(record);
+        return {
+          node: n.name,
+          reachable: !db.state.unreachable.includes(n.name),
+          failed: effective.state === 'failed' ? effective.reason : null,
+          state: effective.state,
+          reason: effective.reason || null,
+          since: effective.since || null,
+          source: effective.source,
+          watcher_state: record?.state ?? 'healthy',
+          override_mode: record?.override_mode ?? null,
+          held: [],
+          fs_warnings: [],
+        };
+      });
     const servedBy = d.served_by ?? [];
     const active =
       d.mode === 'served' ? (servedBy.find((s) => !db.state.unreachable.includes(s)) ?? null) : null;
@@ -956,6 +1001,12 @@ export function buildHttpRoutes(): HttpRoute[] {
     }),
     route('POST', '/api/drives/:drive/failback', () => {}),
     route('POST', '/api/drives/:drive/resolve', () => {}),
+    route('POST', '/api/drives/:drive/nodes/:node/override', ({ db, params, body }) =>
+      setDriveOverride(db, params.drive, params.node, body.mode),
+    ),
+    route('DELETE', '/api/drives/:drive/nodes/:node/override', ({ db, params }) =>
+      setDriveOverride(db, params.drive, params.node, null),
+    ),
     route('DELETE', '/api/volumes/:drive/:volume', ({ db, params }) => {
       need(db.state.volumes[`${params.drive}/${params.volume}`], 'volume');
       delete db.state.volumes[`${params.drive}/${params.volume}`];

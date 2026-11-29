@@ -3,6 +3,51 @@
 use super::*;
 
 impl ClusterState {
+    /// Records the watcher's verdict, leaving any operator override alone. `since` is only
+    /// taken when the state changes, so a changing reason does not restart the clock.
+    fn set_watcher_verdict(
+        &mut self,
+        node: &str,
+        drive: &str,
+        state: DriveHealthState,
+        reason: &str,
+        since: u64,
+    ) -> Result<(), String> {
+        if !self.nodes.contains_key(node) {
+            return Err(format!("unknown node {node}"));
+        }
+        self.update_drive_health(node, drive, |record| {
+            if record.state != state {
+                record.since = since;
+            }
+            record.state = state;
+            record.reason = if state == DriveHealthState::Healthy {
+                String::new()
+            } else {
+                reason.to_string()
+            };
+        });
+        Ok(())
+    }
+
+    /// Edits (creating if needed) one drive's record and drops it again once it says nothing.
+    fn update_drive_health(
+        &mut self,
+        node: &str,
+        drive: &str,
+        edit: impl FnOnce(&mut DriveHealth),
+    ) {
+        let drives = self.drive_health.entry(node.to_string()).or_default();
+        let record = drives.entry(drive.to_string()).or_default();
+        edit(record);
+        if record.is_clear() {
+            drives.remove(drive);
+        }
+        if drives.is_empty() {
+            self.drive_health.remove(node);
+        }
+    }
+
     pub(super) fn apply_node(&mut self, req: &Request) -> Result<(), String> {
         match req {
             Request::UpsertNode(node) => {
@@ -38,20 +83,38 @@ impl ClusterState {
                 failed,
                 reason,
             } => {
+                let state = if *failed {
+                    DriveHealthState::Failed
+                } else {
+                    DriveHealthState::Healthy
+                };
+                self.set_watcher_verdict(node, drive, state, reason, 0)
+            }
+
+            Request::SetDriveHealth {
+                node,
+                drive,
+                state,
+                reason,
+                since,
+            } => self.set_watcher_verdict(node, drive, *state, reason, *since),
+
+            Request::SetDriveOverride {
+                node,
+                drive,
+                mode,
+                since,
+            } => {
                 if !self.nodes.contains_key(node) {
                     return Err(format!("unknown node {node}"));
                 }
-                if *failed {
-                    self.failed_drives
-                        .entry(node.clone())
-                        .or_default()
-                        .insert(drive.clone(), reason.clone());
-                } else if let Some(map) = self.failed_drives.get_mut(node) {
-                    map.remove(drive);
-                    if map.is_empty() {
-                        self.failed_drives.remove(node);
-                    }
+                if !self.node_implements(node, drive) {
+                    return Err(format!("node {node} does not implement drive {drive}"));
                 }
+                self.update_drive_health(node, drive, |record| {
+                    record.override_mode = *mode;
+                    record.override_since = if mode.is_some() { *since } else { 0 };
+                });
                 Ok(())
             }
 
@@ -61,7 +124,7 @@ impl ClusterState {
                 }
                 let removed = self.nodes.remove(node);
                 self.unreachable.remove(node);
-                self.failed_drives.remove(node);
+                self.drive_health.remove(node);
                 self.wrapped_keys.remove(node);
                 if let Some(removed) = removed {
                     self.removed.insert(removed.id);

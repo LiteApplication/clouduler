@@ -91,16 +91,30 @@ A node can stay up while one of its drives dies. Every node probes each drive fo
 - the folder is missing or unreadable, its device or mount changed, or the backing block device in `/proc/self/mountinfo` is gone;
 - the filesystem is read-only or reports a size of 0;
 - a temporary file cannot be written, synced, read back with the same content, or removed (a full disk does not count; use the `node.disk_low` alert for that);
-- the probe is still stuck in I/O after 20 seconds;
 - every volume the cluster says this node holds on that drive has vanished, after at least one of them was seen;
 - reading the listing or the first bytes of a few files of an existing volume returns an I/O error.
 
-After 3 failed probes in a row (about 30 seconds) the node records the drive as failed in the cluster state with the exact reason. The reason shows on **Storage** (a **Failed** row on the drive), in the `node.drive_failed` alert, and in the problems list. While a drive is marked failed:
+Two further problems say the drive is struggling rather than dead: the probe is still stuck in I/O after 20 seconds (or a previous probe is still stuck), and a timeout or busy error (`ETIMEDOUT`, `EBUSY`) while writing or reading the probe file. These pause the drive instead of failing it (below).
+
+After 3 failed probes in a row (about 30 seconds) the node records the drive as failed in the cluster state with the exact reason. The reason shows in the **Health** and **Reason** columns of the drive's page under **Storage**, in the `node.drive_failed` alert, and in the problems list. While a drive is marked failed:
 
 - placement rejects that node for any service mounting a replicated volume on the drive (`drive DRIVE has failed on NODE`), so its instances are assigned to another node. Nothing is copied from the failed node first. The freshest healthy replica wins, even when it is behind the failed node's copy, and the failed node no longer counts as a current copy that blocks the move. Writes the failed node had not yet synced are lost, as in the data-loss window below;
 - the volume's primary follows the instance to the new node, never to the failed one, and the failed node does not push its copy to anyone or receive pushes for that drive.
 
 The node still stops and removes its own containers once they are reassigned. After 6 healthy probes in a row (about a minute) the mark is cleared and the node is a plain replica again: it receives the volume from the new primary, and nothing fails back on its own. The device baseline is taken at the first healthy probe after the daemon starts, so a disk you mount on purpose later needs a daemon restart.
+
+### A drive that is paused
+
+A drive can also be **paused**: slow or flaky, but not known to be dead. Each drive on each node is healthy, paused or failed. After 3 probes in a row with a problem that is not a hard failure (the stalls and timeouts above), the node records the drive as paused with the reason. If the same drive then fails 3 hard probes in a row it becomes failed; a failed drive never softens to paused, it first has to probe healthy 6 times in a row, which clears either state. While a drive is paused:
+
+- instances already running on it keep running and are not rescheduled;
+- placement rejects that node for any new instance (or a move) that mounts a replicated volume on the drive (`drive DRIVE is paused on NODE`); an instance already assigned to the node stays eligible, so it is not moved;
+- an instance with a volume on the paused drive is not created, started or recreated on that node, so a stopped or crashed container stays down and a redeploy does not replace the running one. The instance shows as waiting with the reason `held: drive DRIVE is paused on NODE ...` and the drive's page lists it. It starts by itself once the drive is no longer paused;
+- the node is not chosen as a sync target for the drive's volumes, but it is still a valid sync source and its copy still counts as a usable copy for failover.
+
+A paused drive raises the `drive.paused` alert and a `drive_paused` entry in the problems list.
+
+An operator can override what the probe says, per node and drive, on the drive's page under **Storage** (admin only, each with a confirmation) or with the [HTTP API](/docs/reference/http-api): **Force healthy**, **Pause** and **Mark failed** set the state whatever the probe reports, and **Clear override** gives the decision back to the probe. The probe keeps reporting underneath, and the page shows both the effective state and that an operator override is in force.
 
 ### Data you can lose
 

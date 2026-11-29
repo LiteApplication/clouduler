@@ -34,7 +34,11 @@ import type { DiscordStyle } from './generated/DiscordStyle';
 import type { MatrixStyle } from './generated/MatrixStyle';
 import type { DnsPublishMode } from './generated/DnsPublishMode';
 import type { DnsServerConfig } from './generated/DnsServerConfig';
+import type { DriveHealth } from './generated/DriveHealth';
+import type { DriveHealthSource } from './generated/DriveHealthSource';
+import type { DriveHealthState } from './generated/DriveHealthState';
 import type { DriveMode } from './generated/DriveMode';
+import type { DriveOverride } from './generated/DriveOverride';
 import type { EgressFallback } from './generated/EgressFallback';
 import type { FailoverConfig } from './generated/FailoverConfig';
 import type { GitBackupConfig } from './generated/GitBackupConfig';
@@ -104,7 +108,11 @@ export type {
   MatrixStyle,
   DnsPublishMode,
   DnsServerConfig,
+  DriveHealth,
+  DriveHealthSource,
+  DriveHealthState,
   DriveMode,
+  DriveOverride,
   EgressFallback,
   FailoverConfig,
   GitBackupConfig,
@@ -518,8 +526,9 @@ export interface ClusterState {
   cert_status: Record<string, ReconcileStatus>;
   dns_status: Record<string, ReconcileStatus>;
   unreachable: string[];
-  /** Drives a node's health probe found dead, by node then drive, with the reason. */
-  failed_drives: Record<string, Record<string, string>>;
+  /** Drives a node's health probe found paused or failed, and/or an operator
+   *  overrode, by node then drive. A healthy drive with no override has no entry. */
+  drive_health: Record<string, Record<string, DriveHealth>>;
   /** Node names removed through the API, kept as a tombstone until the name
    *  is reused, so a stale leader config cannot resurrect them. */
   removed: string[];
@@ -716,15 +725,33 @@ export interface VolumeInspection {
   newest_file_at: number | null;
 }
 
+export interface HeldInstance {
+  instance: string;
+  reason: string;
+}
+
 export interface DriveNodeStatus {
   node: string;
   reachable: boolean;
-  /** Why the node's health probe judged this drive dead; null while healthy. */
+  /** Why this drive counts as dead on the node; null unless it is failed. */
   failed: string | null;
   /** Layout problems the node found when it last started: a mount inside the
    *  drive's folder, the folder on another filesystem than the data dir, or
    *  overlapping drives. One line each; empty when there are none. */
   fs_warnings: string[];
+  /** What the cluster acts on: the operator override if set, else the node's watcher. */
+  state: DriveHealthState;
+  /** Why it is paused or failed (or forced healthy over a watcher verdict). */
+  reason: string | null;
+  /** Unix seconds the effective state began; null while plainly healthy or unknown. */
+  since: number | null;
+  /** Who decided `state`. */
+  source: DriveHealthSource;
+  /** The node's own watcher's verdict, which an override hides. */
+  watcher_state: DriveHealthState;
+  override_mode: DriveOverride | null;
+  /** Instances held back from starting while the drive is paused. */
+  held: HeldInstance[];
 }
 
 export interface ServedStatus {

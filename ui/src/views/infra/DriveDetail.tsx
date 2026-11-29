@@ -3,14 +3,34 @@
 import { useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { ApiError, api } from '../../api/client';
-import type { VolumeState } from '../../api/types';
+import type { DriveNodeStatus, DriveOverride, VolumeState } from '../../api/types';
 import { useAuth } from '../../auth/AuthContext';
 import { Banner, Button, KV, PageHeader, Panel, Tag, useConfirm, useToast } from '../../ds';
+import { OVERRIDE_LABEL } from '../../lib/driveHealth';
 import { relativeTime } from '../../lib/format';
 import { useClusterState } from '../../state/store';
 import { useDrives } from './Storage';
 import { DataTable } from './table';
 import { CompareCopies, StorageSection, VolumeBanners, VolumesTable } from './volumes';
+
+const OVERRIDE_BODY: Record<DriveOverride, (drive: string, node: string) => string> = {
+  force_healthy: (drive, node) =>
+    `${drive} on ${node} is treated as healthy whatever the node's health probe says, so instances can be placed and synced there again. If the drive is really failing this risks data loss. Until you clear the override the probe cannot change this.`,
+  force_paused: (drive, node) =>
+    `Instances already running on ${drive} on ${node} keep running, but nothing new is placed there, instances with a volume on it are not started or restarted, and it stops receiving syncs. It stays a valid sync source. Until you clear the override the probe cannot change this.`,
+  force_failed: (drive, node) =>
+    `${drive} on ${node} is treated as dead: its copies are ignored and its instances move to the freshest healthy replica. Until you clear the override the probe cannot change this.`,
+};
+
+function healthTag(n: DriveNodeStatus) {
+  const tone = n.state === 'healthy' ? 'ok' : n.state === 'paused' ? 'warn' : 'danger';
+  return (
+    <>
+      <Tag tone={tone}>{n.state}</Tag>
+      {n.source === 'operator' && <> <Tag tone="brand">operator override</Tag></>}
+    </>
+  );
+}
 
 export function DriveDetail() {
   const { name = '' } = useParams();
@@ -37,6 +57,25 @@ export function DriveDetail() {
       toast(`Keeping the copy on ${keep}.`);
     } catch (e) {
       toast(e instanceof ApiError ? e.message : 'Could not resolve the conflict.', { tone: 'danger' });
+    }
+  };
+  const setOverride = async (node: string, mode: DriveOverride | null) => {
+    const label = mode ? OVERRIDE_LABEL[mode] : 'Clear override';
+    const ok = await confirm({
+      title: mode ? `${label} for ${name} on ${node}?` : `Clear the override on ${name} on ${node}?`,
+      body: mode
+        ? OVERRIDE_BODY[mode](name, node)
+        : `The node's own health probe decides again whether ${name} on ${node} is healthy, paused or failed.`,
+      confirmLabel: label,
+      confirmVariant: mode === 'force_healthy' ? 'primary' : 'danger',
+    });
+    if (!ok) return;
+    try {
+      if (mode) await api.setDriveOverride(name, node, mode);
+      else await api.clearDriveOverride(name, node);
+      toast(mode ? `${label}: ${name} on ${node}.` : `Override cleared on ${node}.`);
+    } catch (e) {
+      toast(e instanceof ApiError ? e.message : 'Could not change the drive override.', { tone: 'danger' });
     }
   };
   const failBack = async () => {
@@ -90,6 +129,30 @@ export function DriveDetail() {
           && !drive.served.conflict && !drive.served.handover_to && (
           <div><Button onClick={() => void failBack()}>Fail back now</Button></div>
         )}
+        {drive.nodes
+          .filter((n) => n.state !== 'healthy')
+          .map((n) => (
+            <Banner
+              key={n.node}
+              tone={n.state === 'failed' ? 'danger' : 'warn'}
+              title={`${name} is ${n.state} on ${n.node}`}
+            >
+              {n.state === 'paused'
+                ? 'Instances already running on it keep running, but nothing new is placed there, instances with a volume on it are not started or restarted, and it receives no syncs until it recovers.'
+                : 'Its copies are ignored and its instances move to the freshest healthy replica.'}
+              {n.reason && <> {n.reason}.</>}
+              {n.source === 'operator' && ' An operator override is in force, so the node\'s own health probe is ignored until it is cleared.'}
+              {n.held.length > 0 && (
+                <ul>
+                  {n.held.map((h) => (
+                    <li key={h.instance}>
+                      <Link to={`/instances/${h.instance}`}>{h.instance}</Link>: {h.reason}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </Banner>
+          ))}
         <VolumeBanners volumes={volumes} onCompare={setComparing} />
 
         <div className="grid grid--2">
@@ -113,6 +176,29 @@ export function DriveDetail() {
                       '-'
                     ),
                 },
+                { key: 'health', header: 'Health', render: (n) => healthTag(n) },
+                { key: 'why', header: 'Reason', render: (n) => (n.reason ? <span title={n.reason}>{n.reason}</span> : '-') },
+                { key: 'since', header: 'Since', render: (n) => (n.since ? relativeTime(n.since) : '-') },
+                ...(isAdmin
+                  ? [{
+                      key: 'override',
+                      header: 'Override',
+                      render: (n: DriveNodeStatus) => (
+                        <span className="acts">
+                          {(['force_healthy', 'force_paused', 'force_failed'] as DriveOverride[])
+                            .filter((mode) => mode !== n.override_mode)
+                            .map((mode) => (
+                              <Button key={mode} size="sm" onClick={() => void setOverride(n.node, mode)}>
+                                {OVERRIDE_LABEL[mode]}
+                              </Button>
+                            ))}
+                          {n.override_mode && (
+                            <Button size="sm" onClick={() => void setOverride(n.node, null)}>Clear override</Button>
+                          )}
+                        </span>
+                      ),
+                    }]
+                  : []),
                 ...(drive.mode === 'served' ? [{ key: 'prio', header: 'Priority', render: (n: { node: string }) => drive.served_by.indexOf(n.node) + 1 || '-' }] : []),
               ]}
             />

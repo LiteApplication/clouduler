@@ -18,7 +18,7 @@ const cluster: ClusterState = {
   cert_status: {},
   dns_status: {},
   unreachable: [],
-  failed_drives: {},
+  drive_health: {},
   removed: [],
   wrapped_keys: {},
   cluster_config: null,

@@ -7,7 +7,8 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use cl_raft::state::{
-    BackupRunOutcome, ClusterState, MigrationPhase, ReconcileStatus, RestoreStatus, UpdatePhase,
+    BackupRunOutcome, ClusterState, DriveHealthState, MigrationPhase, ReconcileStatus,
+    RestoreStatus, UpdatePhase,
 };
 use cl_raft::DesiredState;
 
@@ -323,16 +324,31 @@ fn cluster_problems(state: &ClusterState, now: i64) -> Vec<Problem> {
             format!("node {node} is unreachable"),
         );
     }
-    for (node, drives) in &state.failed_drives {
-        for (drive, reason) in drives {
-            add(
-                "drive_failed",
-                format!("{node}/{drive}"),
-                format!(
-                    "drive {drive} has failed on {node}: {reason}. Its instances move to the \
-                     freshest healthy replica"
+    for (node, drives) in &state.drive_health {
+        for drive in drives.keys() {
+            let health = state.drive_health(node, drive);
+            match health.state {
+                DriveHealthState::Failed => add(
+                    "drive_failed",
+                    format!("{node}/{drive}"),
+                    format!(
+                        "drive {drive} has failed on {node}: {}. Its instances move to the \
+                         freshest healthy replica",
+                        health.reason
+                    ),
                 ),
-            );
+                DriveHealthState::Paused => add(
+                    "drive_paused",
+                    format!("{node}/{drive}"),
+                    format!(
+                        "drive {drive} is paused on {node}: {}. Its running instances keep \
+                         running; nothing new is placed there and instances with a volume on it \
+                         are not started or restarted until it recovers",
+                        health.reason
+                    ),
+                ),
+                DriveHealthState::Healthy => {}
+            }
         }
     }
     for (drive, served) in &state.served {

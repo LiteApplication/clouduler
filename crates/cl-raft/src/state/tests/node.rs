@@ -141,14 +141,18 @@ fn a_failed_drive_takes_no_placement_and_clears_on_recovery() {
     };
     assert!(set(&mut state, "n1", true).is_ok());
     assert!(!state.drive_ok("n1", "fast"));
-    assert_eq!(state.failed_drives["n1"]["fast"], "io error");
+    assert_eq!(
+        state.drive_health["n1"]["fast"].state,
+        DriveHealthState::Failed
+    );
+    assert_eq!(state.drive_health("n1", "fast").reason, "io error");
     assert!(state.drive_ok("n2", "fast"));
     let rejected = assign(&mut state, "n1", &["fast"]);
     assert!(rejected.error.unwrap().contains("has failed on node n1"));
     assert!(assign(&mut state, "n1", &[]).is_ok());
 
     assert!(set(&mut state, "n1", false).is_ok());
-    assert!(state.failed_drives.is_empty());
+    assert!(state.drive_health.is_empty());
     assert!(assign(&mut state, "n1", &["fast"]).is_ok());
 }
 
@@ -169,5 +173,132 @@ fn drive_failure_is_only_tracked_for_known_nodes_and_cleared_on_removal() {
         reason: "io error".into(),
     });
     state.apply(&Request::RemoveNode { node: "n1".into() });
-    assert!(state.failed_drives.is_empty());
+    assert!(state.drive_health.is_empty());
+}
+
+fn watcher(state: &mut ClusterState, node: &str, health: DriveHealthState, since: u64) {
+    let response = state.apply(&Request::SetDriveHealth {
+        node: node.into(),
+        drive: "fast".into(),
+        state: health,
+        reason: if health == DriveHealthState::Healthy {
+            String::new()
+        } else {
+            "slow".into()
+        },
+        since,
+    });
+    assert!(response.is_ok(), "{:?}", response.error);
+}
+
+fn over(state: &mut ClusterState, node: &str, mode: Option<DriveOverride>, since: u64) {
+    let response = state.apply(&Request::SetDriveOverride {
+        node: node.into(),
+        drive: "fast".into(),
+        mode,
+        since,
+    });
+    assert!(response.is_ok(), "{:?}", response.error);
+}
+
+#[test]
+fn a_paused_drive_keeps_what_runs_on_it_but_takes_nothing_new() {
+    let mut state = cluster();
+    assert!(assign(&mut state, "n1", &["fast"]).is_ok());
+    watcher(&mut state, "n1", DriveHealthState::Paused, 100);
+    assert_eq!(state.drive_state("n1", "fast"), DriveHealthState::Paused);
+    // Still usable (a sync source, a usable copy), but not healthy (no new placement or sync target).
+    assert!(state.drive_ok("n1", "fast"));
+    assert!(!state.drive_healthy("n1", "fast"));
+    // The instance already there is re-assigned without trouble; a different one is refused.
+    assert!(assign(&mut state, "n1", &["fast"]).is_ok());
+    let other = state.apply(&Request::Assign {
+        instance: InstanceId::new("other", "web", 0),
+        node: "n1".into(),
+        drives: drives(&["fast"]),
+    });
+    assert!(other.error.unwrap().contains("is paused on node n1"));
+    // Moving something onto the paused node is refused too.
+    assert!(assign(&mut state, "n2", &["fast"]).is_ok());
+    let moved = state.apply(&Request::BeginMigration {
+        instance: InstanceId::new("gitlab", "web", 0),
+        to: "n1".into(),
+        drives: drives(&["fast"]),
+    });
+    assert!(moved.error.unwrap().contains("is paused on node n1"));
+}
+
+#[test]
+fn the_watcher_clock_only_restarts_when_the_state_changes() {
+    let mut state = cluster();
+    watcher(&mut state, "n1", DriveHealthState::Paused, 100);
+    watcher(&mut state, "n1", DriveHealthState::Paused, 200);
+    assert_eq!(state.drive_health("n1", "fast").since, 100);
+    watcher(&mut state, "n1", DriveHealthState::Failed, 300);
+    assert_eq!(state.drive_health("n1", "fast").since, 300);
+    watcher(&mut state, "n1", DriveHealthState::Healthy, 400);
+    assert!(state.drive_health.is_empty());
+}
+
+#[test]
+fn an_override_wins_over_the_watcher_until_cleared() {
+    let mut state = cluster();
+    watcher(&mut state, "n1", DriveHealthState::Failed, 100);
+    over(&mut state, "n1", Some(DriveOverride::ForceHealthy), 150);
+    let effective = state.drive_health("n1", "fast");
+    assert_eq!(effective.state, DriveHealthState::Healthy);
+    assert_eq!(effective.source, DriveHealthSource::Operator);
+    assert_eq!(effective.since, 150);
+    assert!(
+        effective.reason.contains("forced healthy"),
+        "{}",
+        effective.reason
+    );
+    assert!(effective.reason.contains("slow"), "{}", effective.reason);
+    assert!(state.drive_ok("n1", "fast"));
+
+    // The watcher keeps reporting; the override still decides.
+    watcher(&mut state, "n1", DriveHealthState::Paused, 200);
+    assert_eq!(state.drive_state("n1", "fast"), DriveHealthState::Healthy);
+
+    over(&mut state, "n1", Some(DriveOverride::ForceFailed), 250);
+    assert!(!state.drive_ok("n1", "fast"));
+    over(&mut state, "n1", None, 300);
+    let back = state.drive_health("n1", "fast");
+    assert_eq!(back.state, DriveHealthState::Paused);
+    assert_eq!(back.source, DriveHealthSource::Watcher);
+}
+
+#[test]
+fn an_override_on_a_healthy_drive_is_kept_and_cleared_cleanly() {
+    let mut state = cluster();
+    over(&mut state, "n1", Some(DriveOverride::ForcePaused), 10);
+    assert_eq!(state.drive_state("n1", "fast"), DriveHealthState::Paused);
+    // The watcher saying healthy must not drop the record while an override is set.
+    watcher(&mut state, "n1", DriveHealthState::Healthy, 20);
+    assert_eq!(state.drive_state("n1", "fast"), DriveHealthState::Paused);
+    over(&mut state, "n1", None, 30);
+    assert!(state.drive_health.is_empty());
+}
+
+#[test]
+fn an_override_needs_a_known_node_and_a_drive_it_implements() {
+    let mut state = cluster();
+    let ghost = state.apply(&Request::SetDriveOverride {
+        node: "ghost".into(),
+        drive: "fast".into(),
+        mode: Some(DriveOverride::ForcePaused),
+        since: 1,
+    });
+    assert!(ghost.error.unwrap().contains("unknown node ghost"));
+    let missing = state.apply(&Request::SetDriveOverride {
+        node: "n1".into(),
+        drive: "nope".into(),
+        mode: Some(DriveOverride::ForcePaused),
+        since: 1,
+    });
+    assert!(missing
+        .error
+        .unwrap()
+        .contains("does not implement drive nope"));
 }

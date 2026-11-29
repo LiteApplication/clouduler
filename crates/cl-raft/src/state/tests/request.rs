@@ -75,6 +75,19 @@ fn every_current_request_variant_round_trips_and_is_not_unknown() {
             failed: true,
             reason: "io error".into(),
         },
+        Request::SetDriveHealth {
+            node: "n1".into(),
+            drive: "fast".into(),
+            state: DriveHealthState::Paused,
+            reason: "slow".into(),
+            since: 5,
+        },
+        Request::SetDriveOverride {
+            node: "n1".into(),
+            drive: "fast".into(),
+            mode: Some(DriveOverride::ForcePaused),
+            since: 5,
+        },
         Request::RetireNodeId {
             id: uuid::Uuid::new_v4(),
         },

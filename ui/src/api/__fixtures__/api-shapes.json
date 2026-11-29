@@ -117,6 +117,20 @@
       "title": "Drive failed"
     },
     {
+      "category": "nodes",
+      "effective_severity": "warning",
+      "key": "drive.paused",
+      "note": "Raised when the node's health probe finds a drive slow or flaky but not dead, or an operator pauses it; running instances keep running, nothing new is placed on it and instances with a volume on it are not started or restarted until it recovers",
+      "override": null,
+      "routes": [
+        "in-app"
+      ],
+      "severity": "warning",
+      "stack_scoped": false,
+      "stateful": true,
+      "title": "Drive paused"
+    },
+    {
       "category": "storage",
       "effective_severity": "warning",
       "key": "node.cross_fs_volume",
@@ -917,14 +931,28 @@
         {
           "failed": null,
           "fs_warnings": [],
+          "held": [],
           "node": "n0",
-          "reachable": true
+          "override_mode": null,
+          "reachable": true,
+          "reason": null,
+          "since": null,
+          "source": "watcher",
+          "state": "healthy",
+          "watcher_state": "healthy"
         },
         {
           "failed": null,
           "fs_warnings": [],
+          "held": [],
           "node": "n1",
-          "reachable": true
+          "override_mode": null,
+          "reachable": true,
+          "reason": null,
+          "since": null,
+          "source": "watcher",
+          "state": "healthy",
+          "watcher_state": "healthy"
         }
       ],
       "served": null,
@@ -1280,8 +1308,8 @@
     "dns_status": {
       "new.example.test": "Pending"
     },
+    "drive_health": {},
     "emergency_stacks": [],
-    "failed_drives": {},
     "image_checks": {},
     "image_checks_at": 0,
     "instance_updates": {},

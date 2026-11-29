@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { DriveStatus } from '../../api/types';
+import type { DriveNodeStatus, DriveStatus } from '../../api/types';
 import { ConfirmProvider, ToastProvider } from '../../ds';
 import { DriveDetail } from './DriveDetail';
 
@@ -15,10 +15,14 @@ vi.mock('./Storage', () => ({ useDrives: () => ({ drives: [drive], error: null }
 
 const resolveDrive = vi.fn();
 const failbackDrive = vi.fn();
+const setDriveOverride = vi.fn();
+const clearDriveOverride = vi.fn();
 vi.mock('../../api/client', () => ({
   api: {
     resolveDrive: (...a: unknown[]) => resolveDrive(...a),
     failbackDrive: (...a: unknown[]) => failbackDrive(...a),
+    setDriveOverride: (...a: unknown[]) => setDriveOverride(...a),
+    clearDriveOverride: (...a: unknown[]) => clearDriveOverride(...a),
   },
   ApiError: class ApiError extends Error {},
 }));
@@ -37,6 +41,13 @@ function renderPage() {
   );
 }
 
+function healthy(node: string): DriveNodeStatus {
+  return {
+    node, reachable: true, failed: null, state: 'healthy', reason: null, since: null, source: 'watcher',
+    watcher_state: 'healthy', override_mode: null, held: [], fs_warnings: [],
+  };
+}
+
 const base: DriveStatus = {
   name: 'fast',
   mode: 'served',
@@ -45,7 +56,7 @@ const base: DriveStatus = {
   sync_interval: '15m',
   failback: 'manual',
   served: { holder: 'n1', epoch: 2, handover_to: null, conflict: null, failback_blocked: null },
-  nodes: [{ node: 'n0', reachable: true, failed: null, fs_warnings: [] }, { node: 'n1', reachable: true, failed: null, fs_warnings: [] }],
+  nodes: [healthy('n0'), healthy('n1')],
 };
 
 describe('DriveDetail filesystem warnings', () => {
@@ -53,8 +64,8 @@ describe('DriveDetail filesystem warnings', () => {
     drive = {
       ...base,
       nodes: [
-        { node: 'n0', reachable: true, failed: null, fs_warnings: ['/srv/fast/media is a separate filesystem mounted inside the drive root /srv/fast'] },
-        { node: 'n1', reachable: true, failed: null, fs_warnings: [] },
+        { ...healthy('n0'), fs_warnings: ['/srv/fast/media is a separate filesystem mounted inside the drive root /srv/fast'] },
+        healthy('n1'),
       ],
     };
     renderPage();
@@ -74,6 +85,8 @@ describe('DriveDetail served drive', () => {
   beforeEach(() => {
     resolveDrive.mockReset().mockResolvedValue(undefined);
     failbackDrive.mockReset().mockResolvedValue(undefined);
+    setDriveOverride.mockReset().mockResolvedValue(undefined);
+    clearDriveOverride.mockReset().mockResolvedValue(undefined);
     drive = base;
   });
 
@@ -92,5 +105,60 @@ describe('DriveDetail served drive', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Keep n0' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Keep n0', hidden: false }, { timeout: 2000 }).catch(() => screen.getAllByRole('button', { name: 'Keep n0' })[1]));
     await waitFor(() => expect(resolveDrive).toHaveBeenCalledWith('fast', 'n0'));
+  });
+});
+
+describe('DriveDetail drive health', () => {
+  const paused: DriveNodeStatus = {
+    ...healthy('n1'),
+    state: 'paused',
+    watcher_state: 'paused',
+    reason: 'drive I/O stalled',
+    since: 1_700_000_000,
+    held: [{ instance: 'blog.db.0', reason: 'held: drive fast is paused on n1' }],
+  };
+
+  beforeEach(() => {
+    setDriveOverride.mockReset().mockResolvedValue(undefined);
+    clearDriveOverride.mockReset().mockResolvedValue(undefined);
+  });
+
+  it('shows a banner with the reason and the held instances for a paused drive', () => {
+    drive = { ...base, nodes: [healthy('n0'), paused] };
+    renderPage();
+    expect(screen.getByText('fast is paused on n1')).toBeInTheDocument();
+    expect(screen.getAllByText(/drive I\/O stalled/).length).toBeGreaterThan(0);
+    expect(screen.getByRole('link', { name: 'blog.db.0' })).toBeInTheDocument();
+  });
+
+  it('shows no banner while every node is healthy', () => {
+    drive = base;
+    renderPage();
+    expect(screen.queryByText(/ is paused on /)).not.toBeInTheDocument();
+    expect(screen.queryByText(/ has failed on /)).not.toBeInTheDocument();
+  });
+
+  it('forces a state only after confirming', async () => {
+    drive = { ...base, nodes: [healthy('n0'), paused] };
+    renderPage();
+    fireEvent.click(screen.getAllByRole('button', { name: 'Force healthy' })[1]);
+    expect(setDriveOverride).not.toHaveBeenCalled();
+    await screen.findByText('Force healthy for fast on n1?');
+    fireEvent.click(screen.getAllByRole('button', { name: 'Force healthy' }).at(-1)!);
+    await waitFor(() => expect(setDriveOverride).toHaveBeenCalledWith('fast', 'n1', 'force_healthy'));
+  });
+
+  it('offers to clear an override that is in force', async () => {
+    drive = {
+      ...base,
+      nodes: [healthy('n0'), { ...paused, source: 'operator', override_mode: 'force_paused' }],
+    };
+    renderPage();
+    // Only n0 (no override) still offers Pause; n1 already has it forced.
+    expect(screen.getAllByRole('button', { name: 'Pause' })).toHaveLength(1);
+    fireEvent.click(screen.getByRole('button', { name: 'Clear override' }));
+    await screen.findByText('Clear the override on fast on n1?');
+    fireEvent.click(screen.getAllByRole('button', { name: 'Clear override' }).at(-1)!);
+    await waitFor(() => expect(clearDriveOverride).toHaveBeenCalledWith('fast', 'n1'));
   });
 });

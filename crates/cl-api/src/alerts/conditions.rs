@@ -32,6 +32,7 @@ const DERIVED: &[&str] = &[
     "volume.replica_error",
     "drive.served_conflict",
     "drive.failback_blocked",
+    "drive.paused",
     "restore.failed",
     "backup.failed",
     "backup.overdue",
@@ -283,6 +284,17 @@ fn from_problem(b: &mut Builder, state: &ClusterState, p: &Problem) {
                 "node.drive_failed",
                 &p.subject,
                 format!("Drive {} has failed", p.subject),
+                p.detail.clone(),
+            );
+            o.node = p.subject.split('/').next().map(str::to_string);
+            o.links = vec![link("Open storage", "/storage".into())];
+            o
+        }
+        "drive_paused" => {
+            let mut o = base(
+                "drive.paused",
+                &p.subject,
+                format!("Drive {} is paused", p.subject),
                 p.detail.clone(),
             );
             o.node = p.subject.split('/').next().map(str::to_string);
@@ -609,6 +621,41 @@ mod tests {
         assert_eq!(reset.method.as_deref(), Some("DELETE"));
         assert_eq!(reset.path, "/api/stacks/media/prioritize");
         assert!(is_derived("stack.prioritized"));
+    }
+
+    #[test]
+    fn a_paused_drive_and_a_failed_one_raise_their_own_alerts() {
+        use cl_raft::state::DriveHealthState;
+        let mut st = ClusterState::default();
+        st.apply(&Request::UpsertNode(cl_raft::NodeState::new(
+            "n1",
+            uuid::Uuid::nil(),
+            Role::Manager,
+            "127.0.0.1:1".parse().unwrap(),
+        )));
+        let health = |st: &mut ClusterState, state: DriveHealthState| {
+            st.apply(&Request::SetDriveHealth {
+                node: "n1".into(),
+                drive: "fast".into(),
+                state,
+                reason: "slow".into(),
+                since: 1,
+            });
+        };
+        let events = |st: &ClusterState| -> Vec<String> {
+            derive(st, &[], 0, &AlertSettings::default())
+                .observed
+                .into_iter()
+                .filter(|o| o.event.starts_with("drive.paused") || o.event == "node.drive_failed")
+                .map(|o| o.dedupe)
+                .collect()
+        };
+        assert!(events(&st).is_empty());
+        health(&mut st, DriveHealthState::Paused);
+        assert_eq!(events(&st), vec!["drive.paused:n1/fast"]);
+        assert!(is_derived("drive.paused"));
+        health(&mut st, DriveHealthState::Failed);
+        assert_eq!(events(&st), vec!["node.drive_failed:n1/fast"]);
     }
 
     #[test]

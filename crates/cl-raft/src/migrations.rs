@@ -22,7 +22,44 @@ pub const OLDEST_SUPPORTED_VERSION: u32 = 2;
 /// supported. Append here when bumping `state::CURRENT_SCHEMA_VERSION`, never
 /// edit an existing entry - each one must keep working for as long as any node
 /// in the field might still be running data at that version.
-pub const MIGRATIONS: &[Migration] = &[];
+pub const MIGRATIONS: &[Migration] = &[failed_drives_to_drive_health];
+
+/// Version 2 to 3: `failed_drives` (node, drive, reason) became `drive_health` records. Every
+/// old entry was a watcher verdict of `failed`, so it keeps that state with an unknown `since`.
+fn failed_drives_to_drive_health(mut value: Value) -> Value {
+    let Some(data) = value.get_mut("data").and_then(Value::as_object_mut) else {
+        return value;
+    };
+    let Some(Value::Object(old)) = data.remove("failed_drives") else {
+        return value;
+    };
+    let mut health = serde_json::Map::new();
+    for (node, drives) in old {
+        let Value::Object(drives) = drives else {
+            continue;
+        };
+        let records: serde_json::Map<String, Value> = drives
+            .into_iter()
+            .map(|(drive, reason)| {
+                (
+                    drive,
+                    serde_json::json!({
+                        "state": "failed",
+                        "reason": reason,
+                        "since": 0,
+                        "override_mode": null,
+                        "override_since": 0,
+                    }),
+                )
+            })
+            .collect();
+        if !records.is_empty() {
+            health.insert(node, Value::Object(records));
+        }
+    }
+    data.insert("drive_health".to_string(), Value::Object(health));
+    value
+}
 
 /// Brings `value` from `from_version` up to `state::CURRENT_SCHEMA_VERSION`.
 /// Callers must already have refused newer-than-current data (`store.rs`).
@@ -72,6 +109,28 @@ mod tests {
         let migrated =
             migrate_to_current(value.clone(), crate::state::CURRENT_SCHEMA_VERSION).unwrap();
         assert_eq!(migrated, value);
+    }
+
+    #[test]
+    fn failed_drives_become_failed_drive_health_records() {
+        let old = serde_json::json!({
+            "schema_version": 2,
+            "data": {"failed_drives": {"n1": {"fast": "io error"}}, "nodes": {}},
+        });
+        let migrated = migrate_to_current(old, 2).unwrap();
+        assert!(migrated["data"].get("failed_drives").is_none());
+        let record = &migrated["data"]["drive_health"]["n1"]["fast"];
+        assert_eq!(record["state"], "failed");
+        assert_eq!(record["reason"], "io error");
+        let health: crate::state::DriveHealth = serde_json::from_value(record.clone()).unwrap();
+        assert_eq!(
+            health.effective().state,
+            crate::state::DriveHealthState::Failed
+        );
+        assert_eq!(
+            migrated["schema_version"],
+            crate::state::CURRENT_SCHEMA_VERSION
+        );
     }
 
     #[test]

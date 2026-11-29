@@ -65,6 +65,21 @@ describe('placement rows', () => {
     expect(b.reasons).toEqual(['drain', 'no such drive']);
   });
 
+  it('refuses a paused or failed drive for a new placement, an override winning over the watcher', () => {
+    const health = (state: 'healthy' | 'paused' | 'failed', override_mode: 'force_healthy' | 'force_paused' | 'force_failed' | null = null) =>
+      ({ ...cluster, drive_health: { a: { fast: { state, reason: 'slow', since: 1, override_mode, override_since: 1 } } } }) as unknown as ClusterState;
+    const verdict = (c: ClusterState) => {
+      const rows = buildPlacementRows(reqs({ drives: ['fast'] }), c, ctx);
+      const a = nodeEligibility(rows, c).find((n) => n.name === 'a')!;
+      return [a.eligible, a.reasons];
+    };
+    expect(verdict(health('paused'))).toEqual([false, ['drive paused']]);
+    expect(verdict(health('failed'))).toEqual([false, ['drive failed']]);
+    expect(verdict(health('failed', 'force_healthy'))).toEqual([true, []]);
+    expect(verdict(health('healthy', 'force_paused'))).toEqual([false, ['drive paused']]);
+    expect(verdict(health('healthy', 'force_failed'))).toEqual([false, ['drive failed']]);
+  });
+
   it('marks a missing secret as creatable', () => {
     const rows = buildPlacementRows(reqs({ secrets: ['pw'] }), cluster, ctx);
     const row = rows.find((r) => r.label === 'secret: pw')!;

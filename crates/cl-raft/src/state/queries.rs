@@ -21,12 +21,53 @@ impl ClusterState {
         self.nodes.get(node).is_some_and(|n| n.schedulable()) && !self.unreachable.contains(node)
     }
 
-    /// Whether `drive` on `node` is usable: not reported dead by that node's health watcher.
-    pub fn drive_ok(&self, node: &str, drive: &str) -> bool {
-        !self
-            .failed_drives
+    /// `drive` on `node` as the cluster acts on it: an operator override if one is set, else the
+    /// node's health watcher's verdict, else healthy.
+    pub fn drive_health(&self, node: &str, drive: &str) -> EffectiveDriveHealth {
+        self.drive_health
             .get(node)
-            .is_some_and(|map| map.contains_key(drive))
+            .and_then(|drives| drives.get(drive))
+            .map(DriveHealth::effective)
+            .unwrap_or_default()
+    }
+
+    /// The node's own watcher's verdict on `drive`, ignoring any operator override.
+    pub fn watcher_state(&self, node: &str, drive: &str) -> DriveHealthState {
+        self.drive_health
+            .get(node)
+            .and_then(|drives| drives.get(drive))
+            .map(|record| record.state)
+            .unwrap_or_default()
+    }
+
+    pub fn drive_state(&self, node: &str, drive: &str) -> DriveHealthState {
+        self.drive_health(node, drive).state
+    }
+
+    /// Whether `drive` on `node` is usable at all: not failed. A paused drive still is: it keeps
+    /// what runs on it, is a valid sync source and its copy still counts as a usable copy.
+    pub fn drive_ok(&self, node: &str, drive: &str) -> bool {
+        self.drive_state(node, drive) != DriveHealthState::Failed
+    }
+
+    /// The drives on `node` that are effectively paused.
+    pub fn paused_drives(&self, node: &str) -> BTreeSet<String> {
+        self.drive_health
+            .get(node)
+            .map(|drives| {
+                drives
+                    .iter()
+                    .filter(|(_, record)| record.effective().state == DriveHealthState::Paused)
+                    .map(|(drive, _)| drive.clone())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// Whether `drive` on `node` may take something new: new placements, starts and restarts,
+    /// and volume syncs towards it. Only a healthy drive may.
+    pub fn drive_healthy(&self, node: &str, drive: &str) -> bool {
+        self.drive_state(node, drive) == DriveHealthState::Healthy
     }
 
     /// The core scheduling invariant: an instance only lands on a node that takes
@@ -34,10 +75,12 @@ impl ClusterState {
     /// drive has one authoritative copy reachable by any node, so it never narrows
     /// candidates; this mirrors the carve-out in `cl_sched::place::rejection` and
     /// the two must agree or a scheduler-chosen served-drive placement would be rejected here.
+    /// `staying` is an instance that already runs on `node`: a paused drive does not push it off.
     pub(super) fn check_placement(
         &self,
         node: &str,
         drives: &BTreeSet<String>,
+        staying: bool,
     ) -> Result<(), String> {
         let target = self
             .nodes
@@ -54,8 +97,16 @@ impl ClusterState {
             if !served.contains(drive) && !target.implements(drive) {
                 return Err(format!("node {node} does not implement drive {drive}"));
             }
-            if !served.contains(drive) && !self.drive_ok(node, drive) {
-                return Err(format!("drive {drive} has failed on node {node}"));
+            if !served.contains(drive) {
+                match self.drive_state(node, drive) {
+                    DriveHealthState::Failed => {
+                        return Err(format!("drive {drive} has failed on node {node}"));
+                    }
+                    DriveHealthState::Paused if !staying => {
+                        return Err(format!("drive {drive} is paused on node {node}"));
+                    }
+                    _ => {}
+                }
             }
         }
         Ok(())
@@ -286,7 +337,7 @@ impl ClusterState {
             .filter(|(name, n)| {
                 n.implements(&volume.drive)
                     && !self.unreachable.contains(*name)
-                    && self.drive_ok(name, &volume.drive)
+                    && self.drive_healthy(name, &volume.drive)
             })
             .filter(|(name, _)| v.replicas.get(*name).copied().unwrap_or(0) < v.generation)
             .map(|(name, _)| name.clone())

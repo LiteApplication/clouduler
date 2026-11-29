@@ -5,6 +5,7 @@ use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use cl_raft::ids::VolumeId;
+use cl_raft::state::{DriveHealthSource, DriveHealthState, DriveOverride};
 use cl_raft::Request as ClusterRequest;
 use serde::{Deserialize, Serialize};
 
@@ -17,6 +18,10 @@ pub fn router() -> Router<AppState> {
         .route("/api/drives", get(list_drives))
         .route("/api/drives/{drive}/failback", post(request_failback))
         .route("/api/drives/{drive}/resolve", post(resolve_conflict))
+        .route(
+            "/api/drives/{drive}/nodes/{node}/override",
+            post(set_drive_override).delete(clear_drive_override),
+        )
         .route("/api/volumes", get(list_volumes))
         .route("/api/volumes/{drive}/{volume}/sync", post(sync_volume))
         .route("/api/volumes/{drive}/{volume}/inspect", get(inspect_volume))
@@ -67,11 +72,31 @@ struct ServedConflictSummary {
 struct DriveNodeStatus {
     node: String,
     reachable: bool,
-    /// Why this node's health probe judged the drive dead; null while it is healthy.
+    /// Why the drive counts as dead on this node (the watcher's verdict or an operator's); null unless it is failed.
     failed: Option<String>,
     /// Layout problems the node found at its last start (nested mounts, a drive on another
     /// filesystem than the data dir, overlapping drives), one line each; empty when none.
     fs_warnings: Vec<String>,
+    /// What the cluster acts on: the operator override if one is set, else the node's watcher's verdict.
+    state: DriveHealthState,
+    /// Why the drive is paused or failed (or forced healthy over a watcher verdict); null while it is plainly healthy.
+    reason: Option<String>,
+    /// Unix seconds the effective state began; null while plainly healthy or when unknown.
+    since: Option<u64>,
+    /// Who decided `state`: the node's health watcher or an operator override.
+    source: DriveHealthSource,
+    /// The node's own watcher's verdict, which the override hides.
+    watcher_state: DriveHealthState,
+    /// The operator override in force, if any.
+    override_mode: Option<DriveOverride>,
+    /// Instances with a volume on this drive that are held back from starting while it is paused.
+    held: Vec<HeldInstance>,
+}
+
+#[derive(Serialize)]
+struct HeldInstance {
+    instance: String,
+    reason: String,
 }
 
 /// Read back from the open `node.cross_fs_volume` alert the node raised, so every node reports
@@ -92,6 +117,7 @@ async fn list_drives(
 ) -> Json<Vec<DriveSummary>> {
     let cluster_config = state.cluster_config.read().await;
     let cluster_state = state.cluster.snapshot().await;
+    let served_drives = cluster_config.served_drives();
     Json(
         cluster_config
             .drives
@@ -126,20 +152,113 @@ async fn list_drives(
                     .nodes
                     .values()
                     .filter(|n| n.implements(name))
-                    .map(|n| DriveNodeStatus {
-                        node: n.name.clone(),
-                        reachable: !cluster_state.unreachable.contains(&n.name),
-                        failed: cluster_state
-                            .failed_drives
-                            .get(&n.name)
-                            .and_then(|drives| drives.get(name))
-                            .cloned(),
-                        fs_warnings: fs_warnings(&cluster_state, &n.name, name),
+                    .map(|n| {
+                        let health = cluster_state.drive_health(&n.name, name);
+                        DriveNodeStatus {
+                            node: n.name.clone(),
+                            reachable: !cluster_state.unreachable.contains(&n.name),
+                            failed: (health.state == DriveHealthState::Failed)
+                                .then(|| health.reason.clone()),
+                            state: health.state,
+                            reason: (!health.reason.is_empty()).then(|| health.reason.clone()),
+                            since: (health.since > 0).then_some(health.since),
+                            source: health.source,
+                            watcher_state: cluster_state.watcher_state(&n.name, name),
+                            override_mode: cluster_state
+                                .drive_health
+                                .get(&n.name)
+                                .and_then(|drives| drives.get(name))
+                                .and_then(|record| record.override_mode),
+                            held: held_instances(&cluster_state, &n.name, name, &served_drives),
+                            fs_warnings: fs_warnings(&cluster_state, &n.name, name),
+                        }
                     })
                     .collect(),
             })
             .collect(),
     )
+}
+
+/// The instances on `node` held back from starting because a volume of theirs sits on the paused `drive`.
+fn held_instances(
+    state: &cl_raft::ClusterState,
+    node: &str,
+    drive: &str,
+    served_drives: &std::collections::BTreeSet<String>,
+) -> Vec<HeldInstance> {
+    if state.drive_state(node, drive) != DriveHealthState::Paused {
+        return Vec::new();
+    }
+    state
+        .assignments_on(node)
+        .filter(|a| {
+            cl_sched::run::held_by_paused_drive(state, a, served_drives).as_deref() == Some(drive)
+        })
+        .map(|a| HeldInstance {
+            instance: a.instance.to_string(),
+            reason: format!(
+                "held: drive {drive} is paused on {node}, so it is not started or restarted until the drive recovers"
+            ),
+        })
+        .collect()
+}
+
+#[derive(Deserialize)]
+struct OverrideBody {
+    mode: DriveOverride,
+}
+
+/// Sets (`Some`) or clears (`None`) the operator override on one node's drive; the node's watcher keeps reporting underneath.
+async fn submit_override(
+    state: &AppState,
+    drive: String,
+    node: String,
+    mode: Option<DriveOverride>,
+) -> Result<StatusCode, ApiError> {
+    if !state
+        .cluster_config
+        .read()
+        .await
+        .drives
+        .contains_key(&drive)
+    {
+        return Err(ApiError::NotFound(format!("no drive {drive}")));
+    }
+    let since = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let response = state
+        .cluster
+        .submit(ClusterRequest::SetDriveOverride {
+            node,
+            drive,
+            mode,
+            since,
+        })
+        .await
+        .map_err(ApiError::not_leader)?;
+    if let Some(msg) = response.error {
+        return Err(ApiError::Conflict(msg));
+    }
+    Ok(StatusCode::OK)
+}
+
+async fn set_drive_override(
+    _admin: RequireAdmin,
+    State(state): State<AppState>,
+    Path((drive, node)): Path<(String, String)>,
+    Json(body): Json<OverrideBody>,
+) -> Result<StatusCode, ApiError> {
+    submit_override(&state, drive, node, Some(body.mode)).await
+}
+
+async fn clear_drive_override(
+    _admin: RequireAdmin,
+    State(state): State<AppState>,
+    Path((drive, node)): Path<(String, String)>,
+) -> Result<StatusCode, ApiError> {
+    submit_override(&state, drive, node, None).await
 }
 
 #[derive(Serialize)]

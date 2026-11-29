@@ -114,7 +114,11 @@ impl ClusterState {
                 node,
                 drives,
             } => {
-                self.check_placement(node, drives)?;
+                let staying = self
+                    .assignments
+                    .get(instance)
+                    .is_some_and(|a| a.node == *node);
+                self.check_placement(node, drives, staying)?;
                 // Carry over from the assignment being replaced: the pin (a node move does not
                 // change the image, and losing it would drift to whatever the tag resolves to
                 // next restart) and `desired` (re-placing an operator-stopped instance must not

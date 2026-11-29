@@ -9,9 +9,17 @@
 //! reading a sample of an existing volume's data returns a media error. A full disk (ENOSPC) is not
 //! a dead drive; `node.disk_low` covers that.
 //!
-//! Results are debounced: `FAIL_AFTER` consecutive failures submit `SetDriveFailed` (the leader's
-//! alert engine turns it into a `node.drive_failed` alert), `RECOVER_AFTER` consecutive healthy probes clear it. Raft is only written on
-//! a change, but a verdict raft disagrees with is submitted again next tick. The device baseline is
+//! Every problem is either hard (the drive is dead: device gone, read-only, media error, corruption,
+//! volumes vanished) or soft (the drive answers badly: a probe stall or a transient I/O error such as
+//! a timeout). Latency-based detection belongs on the soft side too: it returns `Problem::soft`.
+//!
+//! Results are debounced: `FAIL_AFTER` consecutive hard failures submit `SetDriveHealth` with state
+//! `Failed` (the leader's alert engine turns it into a `node.drive_failed` alert), `FAIL_AFTER`
+//! consecutive problems that are not all hard submit `Paused` (a `drive.paused` alert: running
+//! containers carry on, nothing new starts or lands there), and `RECOVER_AFTER` consecutive healthy
+//! probes clear either. A paused drive that then fails hard escalates to `Failed`; a failed one never
+//! softens to paused without recovering first. Raft is only written on a change, but a verdict raft
+//! disagrees with is submitted again next tick. An operator override is never touched here. The device baseline is
 //! taken at the first healthy probe and lasts until the daemon restarts, so a disk mounted on purpose
 //! after boot needs a restart to be adopted.
 
@@ -23,7 +31,7 @@ use std::time::Duration;
 
 use cl_drive::DriveRegistry;
 use cl_raft::node::ClusterNode;
-use cl_raft::state::{ClusterState, Request};
+use cl_raft::state::{ClusterState, DriveHealthState, Request};
 use tracing::{info, warn};
 
 pub const PROBE_EVERY: Duration = Duration::from_secs(10);
@@ -143,8 +151,74 @@ pub fn is_media_error(e: &std::io::Error) -> bool {
     )
 }
 
+/// A timeout or a busy device says the drive is struggling, not that it is dead.
+pub fn is_transient(e: &std::io::Error) -> bool {
+    use nix::errno::Errno;
+    matches!(
+        errno(e).map(Errno::from_raw),
+        Some(Errno::ETIMEDOUT | Errno::EBUSY)
+    )
+}
+
+/// Marks a probe failure as soft inside the plain-string errors the probe steps return;
+/// `Problem::from_probe` strips it.
+const SOFT_TAG: &str = "\u{1}soft:";
+
 fn io_fail(what: &str, path: &Path, e: &std::io::Error) -> String {
-    format!("{what} {} failed: {e}", path.display())
+    let tag = if is_transient(e) { SOFT_TAG } else { "" };
+    format!("{tag}{what} {} failed: {e}", path.display())
+}
+
+/// How bad a failed probe is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Severity {
+    /// Slow or flaky: the drive pauses.
+    Soft,
+    /// Dead: the drive fails.
+    Hard,
+}
+
+/// A failed probe: what is wrong and how bad it is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Problem {
+    pub severity: Severity,
+    pub reason: String,
+}
+
+impl Problem {
+    pub fn hard(reason: impl Into<String>) -> Self {
+        Self {
+            severity: Severity::Hard,
+            reason: reason.into(),
+        }
+    }
+
+    /// The hook for anything that makes a drive slow without proving it dead (stalls, transient
+    /// errors, and later latency measurements): such a drive is paused, not failed.
+    pub fn soft(reason: impl Into<String>) -> Self {
+        Self {
+            severity: Severity::Soft,
+            reason: reason.into(),
+        }
+    }
+
+    /// Classifies a probe step's error string: hard unless it carries the soft tag.
+    pub fn from_probe(reason: String) -> Self {
+        match reason.strip_prefix(SOFT_TAG) {
+            Some(rest) => Self::soft(rest),
+            None => Self::hard(reason),
+        }
+    }
+
+    pub fn contains(&self, needle: &str) -> bool {
+        self.reason.contains(needle)
+    }
+}
+
+impl std::fmt::Display for Problem {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.reason)
+    }
 }
 
 /// Blocking: one full probe of `root`. `Err` carries the exact reason.
@@ -340,9 +414,11 @@ pub async fn probe_bounded(
     expect: Expectations,
     busy: Arc<AtomicBool>,
     timeout: Duration,
-) -> Result<Observed, String> {
+) -> Result<Observed, Problem> {
     if busy.swap(true, Ordering::SeqCst) {
-        return Err("a previous probe is still blocked in I/O (the drive is stalled)".into());
+        return Err(Problem::soft(
+            "a previous probe is still blocked in I/O (the drive is stalled)",
+        ));
     }
     let flag = busy.clone();
     let task = tokio::task::spawn_blocking(move || {
@@ -351,50 +427,69 @@ pub async fn probe_bounded(
         result
     });
     match tokio::time::timeout(timeout, task).await {
-        Ok(Ok(result)) => result,
+        Ok(Ok(result)) => result.map_err(Problem::from_probe),
         Ok(Err(e)) => {
             busy.store(false, Ordering::SeqCst);
-            Err(format!("probe aborted: {e}"))
+            Err(Problem::hard(format!("probe aborted: {e}")))
         }
-        Err(_) => Err(format!(
+        Err(_) => Err(Problem::soft(format!(
             "drive I/O stalled: probe did not finish within {}s",
             timeout.as_secs()
-        )),
+        ))),
     }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Verdict {
+    /// The drive is dead.
     Fail(String),
+    /// The drive is slow or flaky.
+    Pause(String),
     Recover,
 }
 
 /// Turns a stream of probe results into raft writes.
 #[derive(Debug, Default)]
 pub struct Debounce {
-    fails: u32,
+    /// Consecutive probes with any problem.
+    bad: u32,
+    /// Consecutive probes with a hard problem.
+    hard: u32,
     oks: u32,
     last_reason: String,
 }
 
 impl Debounce {
-    /// `raft_failed` is what the replicated state says now; a verdict is returned only when it
-    /// differs from that, so a lost write is retried and a settled drive stays quiet.
-    pub fn observe(&mut self, healthy: Result<(), String>, raft_failed: bool) -> Option<Verdict> {
+    /// `recorded` is the watcher's own verdict raft holds now (not the operator-overridden state);
+    /// a verdict is returned only when it differs from that, so a lost write is retried and a
+    /// settled drive stays quiet.
+    pub fn observe(
+        &mut self,
+        healthy: Result<(), Problem>,
+        recorded: DriveHealthState,
+    ) -> Option<Verdict> {
         match healthy {
             Ok(()) => {
                 self.oks += 1;
-                self.fails = 0;
+                self.bad = 0;
+                self.hard = 0;
             }
-            Err(reason) => {
-                self.fails += 1;
+            Err(problem) => {
+                self.bad += 1;
                 self.oks = 0;
-                self.last_reason = reason;
+                self.hard = if problem.severity == Severity::Hard {
+                    self.hard + 1
+                } else {
+                    0
+                };
+                self.last_reason = problem.reason;
             }
         }
-        if self.fails >= FAIL_AFTER && !raft_failed {
+        if self.hard >= FAIL_AFTER && recorded != DriveHealthState::Failed {
             Some(Verdict::Fail(self.last_reason.clone()))
-        } else if self.oks >= RECOVER_AFTER && raft_failed {
+        } else if self.bad >= FAIL_AFTER && recorded == DriveHealthState::Healthy {
+            Some(Verdict::Pause(self.last_reason.clone()))
+        } else if self.oks >= RECOVER_AFTER && recorded != DriveHealthState::Healthy {
             Some(Verdict::Recover)
         } else {
             None
@@ -485,25 +580,30 @@ impl DriveWatch {
                 self.expect.had_volumes |= seen.saw_volume;
                 Ok(())
             }
-            Err(reason) => Err(reason),
+            Err(problem) => Err(problem),
         };
-        let raft_failed = !state.drive_ok(node, &self.drive);
+        let recorded = state.watcher_state(node, &self.drive);
         self.debounce
-            .observe(healthy, raft_failed)
+            .observe(healthy, recorded)
             .map(|v| (self.drive.clone(), v))
     }
 }
 
 async fn apply(cluster: &ClusterNode, node: &str, drive: &str, verdict: Verdict) {
-    let (failed, reason) = match &verdict {
-        Verdict::Fail(reason) => (true, reason.clone()),
-        Verdict::Recover => (false, String::new()),
+    let (state, reason) = match &verdict {
+        Verdict::Fail(reason) => (DriveHealthState::Failed, reason.clone()),
+        Verdict::Pause(reason) => (DriveHealthState::Paused, reason.clone()),
+        Verdict::Recover => (DriveHealthState::Healthy, String::new()),
     };
-    let request = Request::SetDriveFailed {
+    let request = Request::SetDriveHealth {
         node: node.to_string(),
         drive: drive.to_string(),
-        failed,
+        state,
         reason: reason.clone(),
+        since: std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0),
     };
     match cluster.submit(request).await {
         Ok(r) if r.is_ok() => {}
@@ -516,10 +616,16 @@ async fn apply(cluster: &ClusterNode, node: &str, drive: &str, verdict: Verdict)
             return;
         }
     }
-    if failed {
-        warn!(%drive, %reason, "drive failed, its instances will move to another node");
-    } else {
-        info!(%drive, "drive healthy again, it rejoins as a plain replica");
+    match state {
+        DriveHealthState::Failed => {
+            warn!(%drive, %reason, "drive failed, its instances will move to another node");
+        }
+        DriveHealthState::Paused => {
+            warn!(%drive, %reason, "drive paused, its instances keep running but nothing new starts or lands on it");
+        }
+        DriveHealthState::Healthy => {
+            info!(%drive, "drive healthy again, it rejoins as a plain replica");
+        }
     }
 }
 
@@ -699,29 +805,77 @@ mod tests {
     #[test]
     fn failure_needs_consecutive_probes_and_recovery_needs_more() {
         let mut d = Debounce::default();
-        let bad = || Err::<(), _>("EIO".to_string());
-        assert_eq!(d.observe(bad(), false), None);
-        assert_eq!(d.observe(bad(), false), None);
+        let bad = || Err::<(), _>(Problem::hard("EIO"));
+        let healthy = DriveHealthState::Healthy;
+        let failed = DriveHealthState::Failed;
+        assert_eq!(d.observe(bad(), healthy), None);
+        assert_eq!(d.observe(bad(), healthy), None);
         // A healthy probe in between resets the streak.
-        assert_eq!(d.observe(Ok(()), false), None);
-        assert_eq!(d.observe(bad(), false), None);
-        assert_eq!(d.observe(bad(), false), None);
-        assert_eq!(d.observe(bad(), false), Some(Verdict::Fail("EIO".into())));
+        assert_eq!(d.observe(Ok(()), healthy), None);
+        assert_eq!(d.observe(bad(), healthy), None);
+        assert_eq!(d.observe(bad(), healthy), None);
+        assert_eq!(d.observe(bad(), healthy), Some(Verdict::Fail("EIO".into())));
         // Raft now agrees: quiet while it stays bad.
-        assert_eq!(d.observe(bad(), true), None);
+        assert_eq!(d.observe(bad(), failed), None);
         for _ in 0..RECOVER_AFTER - 1 {
-            assert_eq!(d.observe(Ok(()), true), None);
+            assert_eq!(d.observe(Ok(()), failed), None);
         }
-        assert_eq!(d.observe(Ok(()), true), Some(Verdict::Recover));
+        assert_eq!(d.observe(Ok(()), failed), Some(Verdict::Recover));
+    }
+
+    #[test]
+    fn soft_problems_pause_and_a_later_hard_one_escalates() {
+        let mut d = Debounce::default();
+        let slow = || Err::<(), _>(Problem::soft("stalled"));
+        let dead = || Err::<(), _>(Problem::hard("EIO"));
+        let healthy = DriveHealthState::Healthy;
+        let paused = DriveHealthState::Paused;
+        assert_eq!(d.observe(slow(), healthy), None);
+        assert_eq!(d.observe(slow(), healthy), None);
+        assert_eq!(
+            d.observe(slow(), healthy),
+            Some(Verdict::Pause("stalled".into()))
+        );
+        // Quiet while raft agrees; hard failures then take it to Failed.
+        assert_eq!(d.observe(slow(), paused), None);
+        assert_eq!(d.observe(dead(), paused), None);
+        assert_eq!(d.observe(dead(), paused), None);
+        assert_eq!(d.observe(dead(), paused), Some(Verdict::Fail("EIO".into())));
+        // A failed drive that only stalls does not soften to paused.
+        let failed = DriveHealthState::Failed;
+        for _ in 0..FAIL_AFTER + 1 {
+            assert_eq!(d.observe(slow(), failed), None);
+        }
+        // Recovery clears a paused drive too.
+        for _ in 0..RECOVER_AFTER - 1 {
+            assert_eq!(d.observe(Ok(()), paused), None);
+        }
+        assert_eq!(d.observe(Ok(()), paused), Some(Verdict::Recover));
+    }
+
+    #[test]
+    fn timeouts_are_soft_and_media_errors_hard() {
+        assert!(is_transient(&io_err(110)));
+        assert!(!is_transient(&io_err(5)));
+        let slow = Problem::from_probe(io_fail("writing", Path::new("/x"), &io_err(110)));
+        assert_eq!(slow.severity, Severity::Soft);
+        assert!(slow.contains("writing /x failed"), "{slow}");
+        assert!(!slow.contains(SOFT_TAG));
+        let dead = Problem::from_probe(io_fail("writing", Path::new("/x"), &io_err(5)));
+        assert_eq!(dead.severity, Severity::Hard);
     }
 
     #[test]
     fn a_verdict_raft_did_not_take_is_submitted_again() {
         let mut d = Debounce::default();
         for _ in 0..FAIL_AFTER - 1 {
-            d.observe(Err("x".into()), false);
+            d.observe(Err(Problem::hard("x")), DriveHealthState::Healthy);
         }
-        assert!(d.observe(Err("x".into()), false).is_some());
-        assert!(d.observe(Err("x".into()), false).is_some());
+        assert!(d
+            .observe(Err(Problem::hard("x")), DriveHealthState::Healthy)
+            .is_some());
+        assert!(d
+            .observe(Err(Problem::hard("x")), DriveHealthState::Healthy)
+            .is_some());
     }
 }

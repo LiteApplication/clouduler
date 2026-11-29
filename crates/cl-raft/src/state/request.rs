@@ -23,7 +23,8 @@ pub enum Request {
     RemoveNode {
         node: String,
     },
-    /// Submitted by a node's drive health watcher: `drive` on `node` is dead (or healthy again).
+    /// Older form of `SetDriveHealth` (failed or healthy, no timestamp), kept so log entries written
+    /// before drive pausing existed still apply.
     SetDriveFailed {
         node: String,
         drive: String,
@@ -31,6 +32,28 @@ pub enum Request {
         /// Why the watcher judged the drive dead (shown in the UI and alerts); empty when clearing.
         #[serde(default)]
         reason: String,
+    },
+    /// Submitted by a node's drive health watcher: its verdict on `drive` on `node`. Replaces the
+    /// previous verdict; an operator override (`SetDriveOverride`) is left alone and still wins.
+    SetDriveHealth {
+        node: String,
+        drive: String,
+        state: DriveHealthState,
+        /// Why the watcher judged the drive paused or failed (shown in the UI and alerts); empty when healthy.
+        #[serde(default)]
+        reason: String,
+        /// Unix seconds, stamped by the caller so `apply` needs no clock; kept only when `state` changes.
+        #[serde(default)]
+        since: u64,
+    },
+    /// An operator's verdict on `drive` on `node`, which wins over the watcher until cleared with `None`.
+    SetDriveOverride {
+        node: String,
+        drive: String,
+        mode: Option<DriveOverride>,
+        /// Unix seconds, stamped by the caller.
+        #[serde(default)]
+        since: u64,
     },
     /// Tombstone an id without touching the roster, so `reap_removed_nodes` drops it
     /// from raft membership on its own timer. For an entry that changes identity
@@ -404,6 +427,8 @@ pub(super) const KNOWN_REQUEST_VARIANTS: &[&str] = &[
     "SetReachable",
     "RemoveNode",
     "SetDriveFailed",
+    "SetDriveHealth",
+    "SetDriveOverride",
     "RetireNodeId",
     "DeployStack",
     "RemoveStack",
@@ -518,6 +543,22 @@ mod request_mirror {
             failed: bool,
             #[serde(default)]
             reason: String,
+        },
+        SetDriveHealth {
+            node: String,
+            drive: String,
+            state: DriveHealthState,
+            #[serde(default)]
+            reason: String,
+            #[serde(default)]
+            since: u64,
+        },
+        SetDriveOverride {
+            node: String,
+            drive: String,
+            mode: Option<DriveOverride>,
+            #[serde(default)]
+            since: u64,
         },
         RetireNodeId {
             id: uuid::Uuid,

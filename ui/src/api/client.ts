@@ -27,6 +27,7 @@ import type {
   ClusterStatus,
   ConfigEntry,
   DnsRecordState,
+  DriveOverride,
   DriveStatus,
   GitBackupCommit,
   GitBackupResetRelease,
@@ -378,6 +379,10 @@ export const api = {
   failbackDrive: (drive: string) => post<void>(`/api/drives/${encodeURIComponent(drive)}/failback`),
   resolveDrive: (drive: string, keep: string) =>
     post<void>(`/api/drives/${encodeURIComponent(drive)}/resolve`, { keep }),
+  setDriveOverride: (drive: string, node: string, mode: DriveOverride) =>
+    post<void>(`/api/drives/${encodeURIComponent(drive)}/nodes/${encodeURIComponent(node)}/override`, { mode }),
+  clearDriveOverride: (drive: string, node: string) =>
+    del<void>(`/api/drives/${encodeURIComponent(drive)}/nodes/${encodeURIComponent(node)}/override`),
   syncVolume: (drive: string, volume: string) =>
     post<void>(`/api/volumes/${encodeURIComponent(drive)}/${encodeURIComponent(volume)}/sync`),
 
