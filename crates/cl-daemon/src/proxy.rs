@@ -700,7 +700,10 @@ fn routes_for(cfg: &ClusterConfig, state: &ClusterState) -> Vec<Route> {
                 warn!(stack = %placement.stack, %host, "ignoring a proxy route on {what}'s hostname");
                 continue;
             }
-            if owners.get(&host).is_some_and(|o| *o != placement.stack.as_str()) {
+            if owners
+                .get(&host)
+                .is_some_and(|o| *o != placement.stack.as_str())
+            {
                 warn!(
                     stack = %placement.stack,
                     owner = %owners[&host],
@@ -2096,12 +2099,20 @@ mod tests {
         with_stack(&mut state, "zzz", SPEC);
         let routes = service_routes(&cfg, &state);
         assert_eq!(routes.len(), 1);
-        assert!(routes[0].instance.starts_with("blog."), "{}", routes[0].instance);
+        assert!(
+            routes[0].instance.starts_with("blog."),
+            "{}",
+            routes[0].instance
+        );
 
         with_stack(&mut state, "aaa", SPEC);
         let routes = service_routes(&cfg, &state);
         assert_eq!(routes.len(), 1);
-        assert!(routes[0].instance.starts_with("aaa."), "{}", routes[0].instance);
+        assert!(
+            routes[0].instance.starts_with("aaa."),
+            "{}",
+            routes[0].instance
+        );
     }
 
     /// A stack can never shadow the dashboard, even with a longer path prefix.

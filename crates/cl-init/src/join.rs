@@ -383,8 +383,12 @@ mod tests {
         let wire = [0x04, 0x03, 0x00, 0x03, 1, 2, 3];
         let dss = DigitallySignedStruct::read(&mut Reader::init(&wire)).unwrap();
         let cert = CertificateDer::from(b"not a certificate".to_vec());
-        assert!(verifier.verify_tls13_signature(b"msg", &cert, &dss).is_err());
-        assert!(verifier.verify_tls12_signature(b"msg", &cert, &dss).is_err());
+        assert!(verifier
+            .verify_tls13_signature(b"msg", &cert, &dss)
+            .is_err());
+        assert!(verifier
+            .verify_tls12_signature(b"msg", &cert, &dss)
+            .is_err());
     }
 
     #[test]

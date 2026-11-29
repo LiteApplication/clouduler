@@ -416,5 +416,8 @@ async fn cors_headers_only_appear_on_the_public_oauth_routes() {
         .await
         .unwrap();
     assert_eq!(wk.headers()["access-control-allow-origin"], "*");
-    assert!(wk.headers().get("access-control-allow-credentials").is_none());
+    assert!(wk
+        .headers()
+        .get("access-control-allow-credentials")
+        .is_none());
 }

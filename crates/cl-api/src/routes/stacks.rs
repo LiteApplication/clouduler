@@ -781,7 +781,10 @@ web:
         let mine = |host: &str| StackFile::parse(&proxied(host)).unwrap();
 
         let msg = proxy_host_conflict("thief", &mine("shop.cl.test"), &cfg, &state).unwrap();
-        assert!(msg.contains("shop.cl.test") && msg.contains("owner"), "{msg}");
+        assert!(
+            msg.contains("shop.cl.test") && msg.contains("owner"),
+            "{msg}"
+        );
         // The owner may redeploy, and another host is free.
         assert!(proxy_host_conflict("owner", &mine("shop"), &cfg, &state).is_none());
         assert!(proxy_host_conflict("thief", &mine("other"), &cfg, &state).is_none());

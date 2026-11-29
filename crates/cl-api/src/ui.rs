@@ -40,11 +40,22 @@ pub(crate) fn serve_from(dir: Option<&Path>, request_path: &str) -> Response {
     // that stop framing and plugin or base-tag tricks.
     h.insert(
         header::CONTENT_SECURITY_POLICY,
-        header::HeaderValue::from_static("frame-ancestors 'none'; base-uri 'self'; object-src 'none'"),
+        header::HeaderValue::from_static(
+            "frame-ancestors 'none'; base-uri 'self'; object-src 'none'",
+        ),
     );
-    h.insert(header::X_FRAME_OPTIONS, header::HeaderValue::from_static("DENY"));
-    h.insert(header::X_CONTENT_TYPE_OPTIONS, header::HeaderValue::from_static("nosniff"));
-    h.insert(header::REFERRER_POLICY, header::HeaderValue::from_static("same-origin"));
+    h.insert(
+        header::X_FRAME_OPTIONS,
+        header::HeaderValue::from_static("DENY"),
+    );
+    h.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        header::HeaderValue::from_static("nosniff"),
+    );
+    h.insert(
+        header::REFERRER_POLICY,
+        header::HeaderValue::from_static("same-origin"),
+    );
     response
 }
 
@@ -138,7 +149,9 @@ mod tests {
             serve_from(Some(d.path()), "/assets/gone.js"),
             serve_from(None, "/"),
         ] {
-            assert!(header_of(&r, header::CONTENT_SECURITY_POLICY).contains("frame-ancestors 'none'"));
+            assert!(
+                header_of(&r, header::CONTENT_SECURITY_POLICY).contains("frame-ancestors 'none'")
+            );
             assert_eq!(header_of(&r, header::X_FRAME_OPTIONS), "DENY");
             assert_eq!(header_of(&r, header::X_CONTENT_TYPE_OPTIONS), "nosniff");
             assert_eq!(header_of(&r, header::REFERRER_POLICY), "same-origin");

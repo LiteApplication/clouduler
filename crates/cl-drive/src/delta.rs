@@ -480,7 +480,8 @@ impl DeltaEngine {
             let data = off_runtime("reading a file to send", move || {
                 // Replaced by a directory or symlink since the scan (refused as
                 // NotFound by the no-follow open): skip, the next pass sees the new type.
-                match crate::transport::read_capped(&root, &rel, transport::WHOLE_FILE_CHUNK as u64) {
+                match crate::transport::read_capped(&root, &rel, transport::WHOLE_FILE_CHUNK as u64)
+                {
                     Ok(Some(data)) => Ok(Some(data)),
                     // Grew past one frame since the scan: next pass streams it.
                     Ok(None) => Ok(None),

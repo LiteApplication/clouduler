@@ -177,7 +177,29 @@ fn capture_filter_tokens(filter: &str) -> Result<Vec<&str>, String> {
             return Err(format!("filter token {token:?} may not start with '-'"));
         }
         if let Some(c) = token.chars().find(|c| {
-            !(c.is_ascii_alphanumeric() || matches!(c, '.' | ':' | '/' | '_' | '(' | ')' | '[' | ']' | '&' | '|' | '!' | '<' | '>' | '=' | '+' | '*' | '%' | '^' | '~' | ','))
+            !(c.is_ascii_alphanumeric()
+                || matches!(
+                    c,
+                    '.' | ':'
+                        | '/'
+                        | '_'
+                        | '('
+                        | ')'
+                        | '['
+                        | ']'
+                        | '&'
+                        | '|'
+                        | '!'
+                        | '<'
+                        | '>'
+                        | '='
+                        | '+'
+                        | '*'
+                        | '%'
+                        | '^'
+                        | '~'
+                        | ','
+                ))
         }) {
             return Err(format!("filter contains the unsupported character {c:?}"));
         }
@@ -202,7 +224,9 @@ pub(super) async fn bridge_capture(
         let tokens = match capture_filter_tokens(filter) {
             Ok(tokens) => tokens,
             Err(e) => {
-                let _ = socket.send(Message::Text(format!("tcpdump: {e}").into())).await;
+                let _ = socket
+                    .send(Message::Text(format!("tcpdump: {e}").into()))
+                    .await;
                 let _ = socket.send(Message::Close(None)).await;
                 return;
             }
@@ -631,7 +655,17 @@ mod tests {
         assert!(capture_filter_tokens("host $(id)").is_err());
         assert_eq!(
             capture_filter_tokens("tcp port 80 and (host 10.0.0.1 or net 10.0.0.0/8)").unwrap(),
-            vec!["tcp", "port", "80", "and", "(host", "10.0.0.1", "or", "net", "10.0.0.0/8)"]
+            vec![
+                "tcp",
+                "port",
+                "80",
+                "and",
+                "(host",
+                "10.0.0.1",
+                "or",
+                "net",
+                "10.0.0.0/8)"
+            ]
         );
     }
 

@@ -85,7 +85,11 @@ fn expose_published_port_may_not_be_a_node_listener() {
             "services:\n  a:\n    image: x\n    x-clouduler:\n      expose:\n        - {{ port: 80, published: {port}, network: lan }}\n"
         )
     };
-    for port in [cluster.web.port, cluster.proxy.http_port, cluster.proxy.https_port] {
+    for port in [
+        cluster.web.port,
+        cluster.proxy.http_port,
+        cluster.proxy.https_port,
+    ] {
         let err = StackFile::parse(&spec(port))
             .unwrap()
             .validate(&cluster)
@@ -100,8 +104,14 @@ fn expose_published_port_may_not_be_a_node_listener() {
                 .is_err());
         }
     }
-    StackFile::parse(&spec(2222)).unwrap().validate(&cluster).unwrap();
-    StackFile::parse(&spec(22)).unwrap().validate(&cluster).unwrap();
+    StackFile::parse(&spec(2222))
+        .unwrap()
+        .validate(&cluster)
+        .unwrap();
+    StackFile::parse(&spec(22))
+        .unwrap()
+        .validate(&cluster)
+        .unwrap();
 }
 
 #[test]
@@ -705,8 +715,15 @@ fn a_proxy_route_cannot_take_the_dashboard_hostname() {
         ))
     };
     let fqdn = cluster.web_fqdn();
-    let err = spec(&fqdn).validate_proxy_expose_networks(&cluster).unwrap_err();
+    let err = spec(&fqdn)
+        .validate_proxy_expose_networks(&cluster)
+        .unwrap_err();
     assert!(err.to_string().contains("the dashboard"), "{err}");
-    assert!(spec("otherapp").validate_proxy_expose_networks(&cluster).is_ok());
-    assert!(spec("otherapp").proxy_hosts(&cluster).iter().all(|h| *h != fqdn));
+    assert!(spec("otherapp")
+        .validate_proxy_expose_networks(&cluster)
+        .is_ok());
+    assert!(spec("otherapp")
+        .proxy_hosts(&cluster)
+        .iter()
+        .all(|h| *h != fqdn));
 }

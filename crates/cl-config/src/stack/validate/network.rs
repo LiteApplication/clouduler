@@ -269,7 +269,8 @@ impl StackFile {
                 continue;
             };
             for route in &ext.proxy {
-                if cluster.is_managed_network(&route.network) && !cluster.managed_proxy(&route.network)
+                if cluster.is_managed_network(&route.network)
+                    && !cluster.managed_proxy(&route.network)
                 {
                     continue;
                 }

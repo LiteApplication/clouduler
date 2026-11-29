@@ -1235,4 +1235,3 @@ mod tests {
         assert!(wants_trailers(&h));
     }
 }
-

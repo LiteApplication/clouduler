@@ -200,7 +200,10 @@ pub fn open_regular_beneath(root: &Path, rel: &str) -> std::io::Result<std::fs::
         .filter(|c| !c.is_empty() && *c != ".")
         .collect();
     if parts.is_empty() || parts.contains(&"..") {
-        return Err(Error::new(ErrorKind::InvalidInput, "not a path below the volume"));
+        return Err(Error::new(
+            ErrorKind::InvalidInput,
+            "not a path below the volume",
+        ));
     }
     let mut dir: OwnedFd = std::fs::File::open(root)?.into();
     for (i, part) in parts.iter().enumerate() {
@@ -459,9 +462,21 @@ mod tests {
         symlink(&outside, root.join("real/nested")).unwrap();
 
         assert!(open_regular_beneath(&root, "real/ok").is_ok());
-        for rel in ["dirlink/secret", "filelink", "real/nested/secret", "real", "../outside/secret"] {
-            assert!(open_regular_beneath(&root, rel).is_err(), "{rel} must be refused");
-            assert!(hash_file_beneath(&root, rel).is_err(), "{rel} must not hash");
+        for rel in [
+            "dirlink/secret",
+            "filelink",
+            "real/nested/secret",
+            "real",
+            "../outside/secret",
+        ] {
+            assert!(
+                open_regular_beneath(&root, rel).is_err(),
+                "{rel} must be refused"
+            );
+            assert!(
+                hash_file_beneath(&root, rel).is_err(),
+                "{rel} must not hash"
+            );
         }
         let err = open_regular_beneath(&root, "dirlink/secret").unwrap_err();
         assert!(vanished(Some(&err)));

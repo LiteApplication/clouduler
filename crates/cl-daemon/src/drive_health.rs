@@ -169,7 +169,11 @@ pub fn classify_latency(
         return None;
     }
     let bar = if unhealthy {
-        format!("{} (half of the {} threshold, needed to clear)", millis(limit), millis(threshold))
+        format!(
+            "{} (half of the {} threshold, needed to clear)",
+            millis(limit),
+            millis(threshold)
+        )
     } else {
         format!("{} threshold", millis(limit))
     };
@@ -184,7 +188,9 @@ pub fn classify_latency(
 /// Whether a drive the watcher holds paused has been paused past `after` and should fail (see
 /// `DriveHealth::escalation_deadline` for what never escalates).
 pub fn escalation_due(record: &DriveHealth, now: u64, after: Duration) -> bool {
-    record.escalation_deadline(after).is_some_and(|at| now >= at)
+    record
+        .escalation_deadline(after)
+        .is_some_and(|at| now >= at)
 }
 
 /// The baseline an operator-requested recovery starts from: the device and mount are forgotten so
@@ -488,7 +494,9 @@ fn write_probe(root: &Path) -> Result<ProbeTimings, String> {
     let timings = result?;
     match removed {
         Ok(()) => Ok(timings),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound || is_resource_pressure(&e) => Ok(timings),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound || is_resource_pressure(&e) => {
+            Ok(timings)
+        }
         Err(e) => Err(io_fail("removing probe file", &path, &e)),
     }
 }
@@ -840,7 +848,10 @@ impl DriveWatch {
             .map_err(|p| format!("verification probe {} failed: {p}", attempt + 1))?;
             if let Some(problem) = classify_latency(&seen.timings, settings.latency_threshold, true)
             {
-                return Err(format!("verification probe {} too slow: {problem}", attempt + 1));
+                return Err(format!(
+                    "verification probe {} too slow: {problem}",
+                    attempt + 1
+                ));
             }
             expect.dev.get_or_insert(seen.dev);
             if expect.mount.is_none() {
@@ -1174,7 +1185,11 @@ mod tests {
     fn sustained_latency_pauses_and_clears_only_after_sustained_health() {
         let one_second = Duration::from_secs(1);
         let mut d = Debounce::default();
-        let probe = |ms: u64, unhealthy: bool| match classify_latency(&timings(ms), one_second, unhealthy) {
+        let probe = |ms: u64, unhealthy: bool| match classify_latency(
+            &timings(ms),
+            one_second,
+            unhealthy,
+        ) {
             Some(p) => Err(p),
             None => Ok(()),
         };
@@ -1263,7 +1278,9 @@ mod tests {
             volume_dirs: vec![dir.path().join("a")],
         };
         // The old baseline fails the drive for good...
-        assert!(probe(dir.path(), &stale).unwrap_err().contains("changed device"));
+        assert!(probe(dir.path(), &stale)
+            .unwrap_err()
+            .contains("changed device"));
         // ...a relearned one adopts what is mounted now, so it passes once it holds a volume.
         let fresh = relearned(&stale);
         assert!(fresh.dev.is_none() && fresh.mount.is_none());

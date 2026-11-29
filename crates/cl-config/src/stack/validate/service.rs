@@ -139,7 +139,10 @@ impl StackFile {
         cluster: &crate::cluster::ClusterConfig,
     ) -> Result<()> {
         let mut reserved: BTreeMap<u16, String> = BTreeMap::new();
-        reserved.insert(cluster.web.port, "the web/API listener (web.port)".to_string());
+        reserved.insert(
+            cluster.web.port,
+            "the web/API listener (web.port)".to_string(),
+        );
         reserved.insert(
             cluster.web.backend_port,
             "the proxy's loopback API listener (web.backend_port)".to_string(),
@@ -153,7 +156,10 @@ impl StackFile {
             "the proxy's https listener (proxy.https_port)".to_string(),
         );
         for (node, n) in &cluster.nodes {
-            reserved.insert(n.rpc_port, format!("node {node}'s raft/rpc listener (rpc_port)"));
+            reserved.insert(
+                n.rpc_port,
+                format!("node {node}'s raft/rpc listener (rpc_port)"),
+            );
             reserved.insert(
                 n.rpc_port.wrapping_add(1),
                 format!("node {node}'s drive sync listener (rpc_port + 1)"),
@@ -164,7 +170,9 @@ impl StackFile {
             );
         }
         for (name, svc) in &self.services {
-            let Some(ext) = &svc.x_clouduler else { continue };
+            let Some(ext) = &svc.x_clouduler else {
+                continue;
+            };
             for (idx, expose) in ext.expose.iter().enumerate() {
                 if expose.protocol != Protocol::Tcp {
                     continue;

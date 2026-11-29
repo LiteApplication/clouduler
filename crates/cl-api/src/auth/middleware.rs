@@ -74,7 +74,10 @@ fn check_csrf(
         return Ok(());
     };
     let origin = origin.to_str().map_err(|_| denied())?;
-    let origin_host = origin.split_once("://").map(|(_, h)| h).ok_or_else(denied)?;
+    let origin_host = origin
+        .split_once("://")
+        .map(|(_, h)| h)
+        .ok_or_else(denied)?;
     let host = headers
         .get(axum::http::header::HOST)
         .and_then(|h| h.to_str().ok())
@@ -147,11 +150,21 @@ mod tests {
             ])
         )
         .is_err());
-        let ok = headers(&[("origin", "https://cloud.example:8443"), ("host", "cloud.example:8443")]);
+        let ok = headers(&[
+            ("origin", "https://cloud.example:8443"),
+            ("host", "cloud.example:8443"),
+        ]);
         assert!(check_csrf(&post, &ok).is_ok());
-        let sibling = headers(&[("origin", "https://blog.example"), ("host", "cloud.example")]);
+        let sibling = headers(&[
+            ("origin", "https://blog.example"),
+            ("host", "cloud.example"),
+        ]);
         assert!(check_csrf(&post, &sibling).is_err());
-        assert!(check_csrf(&post, &headers(&[("origin", "null"), ("host", "cloud.example")])).is_err());
+        assert!(check_csrf(
+            &post,
+            &headers(&[("origin", "null"), ("host", "cloud.example")])
+        )
+        .is_err());
         assert!(check_csrf(&post, &headers(&[])).is_ok());
     }
 }

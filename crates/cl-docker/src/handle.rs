@@ -39,7 +39,8 @@ impl DockerHandle {
 
     /// Ends the restart itself; container exits stay expected for `grace` longer.
     pub fn finish_restart(&self, grace: Duration) {
-        *self.1.quiet_until.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now() + grace);
+        *self.1.quiet_until.lock().unwrap_or_else(|e| e.into_inner()) =
+            Some(Instant::now() + grace);
         self.1.active.store(false, Ordering::SeqCst);
     }
 

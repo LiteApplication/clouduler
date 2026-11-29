@@ -511,7 +511,10 @@ async fn internal_restart_daemon(
     Path(name): Path<String>,
 ) -> Result<StatusCode, ApiError> {
     if name != state.node_name {
-        return Err(ApiError::Conflict(format!("this node is {}, not {name}", state.node_name)));
+        return Err(ApiError::Conflict(format!(
+            "this node is {}, not {name}",
+            state.node_name
+        )));
     }
     schedule_daemon_shutdown(&state);
     Ok(StatusCode::ACCEPTED)
@@ -548,7 +551,10 @@ async fn internal_restart_docker(
     Path(name): Path<String>,
 ) -> Result<StatusCode, ApiError> {
     if name != state.node_name {
-        return Err(ApiError::Conflict(format!("this node is {}, not {name}", state.node_name)));
+        return Err(ApiError::Conflict(format!(
+            "this node is {}, not {name}",
+            state.node_name
+        )));
     }
     begin_docker_restart(&state)?;
     Ok(StatusCode::ACCEPTED)
@@ -564,7 +570,9 @@ fn begin_docker_restart(state: &AppState) -> Result<(), ApiError> {
     }
     let docker = state.docker.clone();
     if !docker.begin_restart() {
-        return Err(ApiError::Conflict("docker is already being restarted on this node".into()));
+        return Err(ApiError::Conflict(
+            "docker is already being restarted on this node".into(),
+        ));
     }
     tokio::spawn(async move {
         // Restarting the service is enough with socket activation: docker.socket stays up.
@@ -812,13 +820,27 @@ mod tests {
 
     #[test]
     fn restarting_a_manager_of_three_with_all_up_keeps_quorum() {
-        let s = cluster(&[("a", Role::Manager), ("b", Role::Manager), ("c", Role::Manager)], &[]);
+        let s = cluster(
+            &[
+                ("a", Role::Manager),
+                ("b", Role::Manager),
+                ("c", Role::Manager),
+            ],
+            &[],
+        );
         assert!(!restart_breaks_quorum(&s, "a"));
     }
 
     #[test]
     fn restarting_a_manager_of_three_with_one_down_breaks_quorum() {
-        let s = cluster(&[("a", Role::Manager), ("b", Role::Manager), ("c", Role::Manager)], &["c"]);
+        let s = cluster(
+            &[
+                ("a", Role::Manager),
+                ("b", Role::Manager),
+                ("c", Role::Manager),
+            ],
+            &["c"],
+        );
         assert!(restart_breaks_quorum(&s, "a"));
     }
 

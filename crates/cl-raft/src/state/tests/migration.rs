@@ -290,7 +290,11 @@ fn cancel_clears_the_record_before_the_switch_and_refuses_after() {
         instance: instance.clone(),
     };
 
-    assert!(state.apply(&cancel).error.unwrap().contains("not migrating"));
+    assert!(state
+        .apply(&cancel)
+        .error
+        .unwrap()
+        .contains("not migrating"));
 
     for path in [
         vec![],
@@ -368,10 +372,6 @@ fn cancel_is_refused_from_the_switch_on_and_for_a_failed_move() {
         instance: instance.clone(),
         phase: MigrationPhase::Failed { reason: "x".into() },
     });
-    assert!(state
-        .apply(&cancel)
-        .error
-        .unwrap()
-        .contains("already over"));
+    assert!(state.apply(&cancel).error.unwrap().contains("already over"));
     assert!(state.assignments[&instance].migration.is_some());
 }

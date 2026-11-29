@@ -25,7 +25,10 @@ pub fn router() -> Router<AppState> {
             "/api/drives/{drive}/nodes/{node}/override",
             post(set_drive_override).delete(clear_drive_override),
         )
-        .route("/api/drives/{drive}/nodes/{node}/recover", post(recover_drive))
+        .route(
+            "/api/drives/{drive}/nodes/{node}/recover",
+            post(recover_drive),
+        )
         // Node-to-node only, HMAC authenticated: what `recover_drive` forwards to the node holding the drive.
         .route(
             "/api/nodes/internal/{name}/drives/{drive}/recover",
@@ -291,7 +294,13 @@ async fn recover_drive(
     Path((drive, node)): Path<(String, String)>,
 ) -> Result<Json<RecoverOutcome>, ApiError> {
     let snapshot = state.cluster.snapshot().await;
-    if !state.cluster_config.read().await.drives.contains_key(&drive) {
+    if !state
+        .cluster_config
+        .read()
+        .await
+        .drives
+        .contains_key(&drive)
+    {
         return Err(ApiError::NotFound(format!("no drive {drive}")));
     }
     let Some(target) = snapshot.nodes.get(&node) else {

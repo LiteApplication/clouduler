@@ -126,7 +126,9 @@ pub fn check(
                     continue 'scan;
                 }
                 for grandchild in probe.subdirs(&child) {
-                    if probe.dev(&grandchild) != Some(root_dev) && reported.insert(grandchild.clone()) {
+                    if probe.dev(&grandchild) != Some(root_dev)
+                        && reported.insert(grandchild.clone())
+                    {
                         findings.push(nested(name, &grandchild, root));
                     }
                 }
@@ -228,7 +230,13 @@ pub fn spawn(
         let Some(state) = api else {
             return;
         };
-        report(&state, &node_name, roots.keys().cloned().collect(), group(findings)).await;
+        report(
+            &state,
+            &node_name,
+            roots.keys().cloned().collect(),
+            group(findings),
+        )
+        .await;
     });
 }
 
@@ -275,7 +283,11 @@ async fn report(
         .await;
     for drive in local.into_iter().chain(stale).collect::<BTreeSet<_>>() {
         if !by_drive.contains_key(&drive) {
-            retry_push(state, new_signal(EVENT, dedupe(&drive), SignalAction::Resolve)).await;
+            retry_push(
+                state,
+                new_signal(EVENT, dedupe(&drive), SignalAction::Resolve),
+            )
+            .await;
         }
     }
     for s in open_signals() {
@@ -328,7 +340,9 @@ mod tests {
     }
 
     fn drives(list: &[(&str, &str)]) -> BTreeMap<String, PathBuf> {
-        list.iter().map(|(n, p)| (n.to_string(), PathBuf::from(p))).collect()
+        list.iter()
+            .map(|(n, p)| (n.to_string(), PathBuf::from(p)))
+            .collect()
     }
 
     const MOUNTINFO: &str = "\
@@ -341,7 +355,12 @@ mod tests {
     #[test]
     fn a_clean_layout_has_no_findings() {
         let probe = Fake::new(&[("/", 1), ("/srv/fast", 1)], &[]);
-        let found = check(&drives(&[("fast", "/srv/fast")]), Path::new("/var/lib/clouduler"), "", &probe);
+        let found = check(
+            &drives(&[("fast", "/srv/fast")]),
+            Path::new("/var/lib/clouduler"),
+            "",
+            &probe,
+        );
         assert!(found.is_empty(), "{found:?}");
     }
 
@@ -362,32 +381,64 @@ mod tests {
     #[test]
     fn a_different_device_at_depth_one_or_two_is_a_nested_mount() {
         let probe = Fake::new(
-            &[("/", 1), ("/srv/fast", 1), ("/srv/fast/a", 2), ("/srv/fast/b/c", 3)],
+            &[
+                ("/", 1),
+                ("/srv/fast", 1),
+                ("/srv/fast/a", 2),
+                ("/srv/fast/b/c", 3),
+            ],
             &[
                 ("/srv/fast", &["/srv/fast/a", "/srv/fast/b"]),
                 ("/srv/fast/b", &["/srv/fast/b/c"]),
                 ("/srv/fast/a", &["/srv/fast/a/deep"]),
             ],
         );
-        let found = check(&drives(&[("fast", "/srv/fast")]), Path::new("/data"), "", &probe);
+        let found = check(
+            &drives(&[("fast", "/srv/fast")]),
+            Path::new("/data"),
+            "",
+            &probe,
+        );
         let paths: Vec<_> = found.iter().map(|f| f.path.clone()).collect();
-        assert_eq!(paths, vec![PathBuf::from("/srv/fast/a"), PathBuf::from("/srv/fast/b/c")]);
+        assert_eq!(
+            paths,
+            vec![PathBuf::from("/srv/fast/a"), PathBuf::from("/srv/fast/b/c")]
+        );
     }
 
     #[test]
     fn the_same_mount_is_not_reported_twice() {
         let probe = Fake::new(
             &[("/", 1), ("/srv/fast", 1), ("/srv/fast/stack/media", 4)],
-            &[("/srv/fast", &["/srv/fast/stack"]), ("/srv/fast/stack", &["/srv/fast/stack/media"])],
+            &[
+                ("/srv/fast", &["/srv/fast/stack"]),
+                ("/srv/fast/stack", &["/srv/fast/stack/media"]),
+            ],
         );
-        let found = check(&drives(&[("fast", "/srv/fast")]), Path::new("/data"), MOUNTINFO, &probe);
-        assert_eq!(found.iter().filter(|f| f.kind == FindingKind::NestedMount).count(), 1);
+        let found = check(
+            &drives(&[("fast", "/srv/fast")]),
+            Path::new("/data"),
+            MOUNTINFO,
+            &probe,
+        );
+        assert_eq!(
+            found
+                .iter()
+                .filter(|f| f.kind == FindingKind::NestedMount)
+                .count(),
+            1
+        );
     }
 
     #[test]
     fn a_drive_on_another_filesystem_than_the_data_dir_is_flagged() {
         let probe = Fake::new(&[("/", 1), ("/srv/fast", 2)], &[]);
-        let found = check(&drives(&[("fast", "/srv/fast")]), Path::new("/var/lib/clouduler"), "", &probe);
+        let found = check(
+            &drives(&[("fast", "/srv/fast")]),
+            Path::new("/var/lib/clouduler"),
+            "",
+            &probe,
+        );
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].kind, FindingKind::CrossFilesystem);
         assert_eq!(found[0].drive, "fast");
@@ -405,14 +456,22 @@ mod tests {
         let who: Vec<_> = found.iter().map(|f| (f.drive.as_str(), f.kind)).collect();
         assert_eq!(
             who,
-            vec![("a", FindingKind::OverlappingDrives), ("b", FindingKind::OverlappingDrives)]
+            vec![
+                ("a", FindingKind::OverlappingDrives),
+                ("b", FindingKind::OverlappingDrives)
+            ]
         );
     }
 
     #[test]
     fn identical_roots_overlap() {
         let probe = Fake::new(&[("/", 1)], &[]);
-        let found = check(&drives(&[("a", "/srv/x"), ("b", "/srv/x")]), Path::new("/data"), "", &probe);
+        let found = check(
+            &drives(&[("a", "/srv/x"), ("b", "/srv/x")]),
+            Path::new("/data"),
+            "",
+            &probe,
+        );
         assert_eq!(found.len(), 2);
     }
 

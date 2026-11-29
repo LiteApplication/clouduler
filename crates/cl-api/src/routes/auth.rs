@@ -77,7 +77,10 @@ async fn login_with_key(
         .ok_or_else(|| ApiError::Unauthenticated("invalid api key".into()))?;
 
     let session_ttl = state.cluster_config.read().await.auth.session_ttl;
-    let session_id = state.sessions.create_for_key(identity.clone(), session_ttl).await?;
+    let session_id = state
+        .sessions
+        .create_for_key(identity.clone(), session_ttl)
+        .await?;
     Ok((
         jar.add(session_cookie(session_id, session_ttl)),
         Json(identity),

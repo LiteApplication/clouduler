@@ -663,20 +663,24 @@ async fn a_cancelled_move_stops_promptly_and_leaves_the_source_authoritative() {
         tokio::time::sleep(std::time::Duration::from_millis(300)).await;
         let response = harness
             .node
-            .submit(Request::CancelMigration { instance: instance() })
+            .submit(Request::CancelMigration {
+                instance: instance(),
+            })
             .await
             .unwrap();
         assert!(response.error.is_none(), "{:?}", response.error);
     };
-    let (result, ()) = tokio::time::timeout(
-        std::time::Duration::from_secs(20),
-        async { tokio::join!(run(&harness.node, &job), cancel) },
-    )
+    let (result, ()) = tokio::time::timeout(std::time::Duration::from_secs(20), async {
+        tokio::join!(run(&harness.node, &job), cancel)
+    })
     .await
     .expect("a cancelled run returns promptly");
     result.expect("a cancel is not a failure");
 
-    assert_eq!(control.events(), vec!["stop:gitlab.web.0@source".to_string()]);
+    assert_eq!(
+        control.events(),
+        vec!["stop:gitlab.web.0@source".to_string()]
+    );
     let state = harness.node.state().await;
     let assignment = &state.assignments[&instance()];
     assert_eq!(assignment.node, "source");

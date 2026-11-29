@@ -275,14 +275,21 @@ async fn register(
         return Err(invalid_metadata("unsupported response_types"));
     }
     if !state.oauth.allow_registration() {
-        return Err(ApiError::TooManyRequests("too many client registrations, try again later".into()).into());
+        return Err(ApiError::TooManyRequests(
+            "too many client registrations, try again later".into(),
+        )
+        .into());
     }
     if body.redirect_uris.is_empty() || body.redirect_uris.len() > MAX_REDIRECT_URIS {
         return Err(invalid_metadata(format!(
             "between 1 and {MAX_REDIRECT_URIS} redirect_uris are required"
         )));
     }
-    if body.redirect_uris.iter().any(|u| u.len() > MAX_REGISTERED_REDIRECT_URI_LEN) {
+    if body
+        .redirect_uris
+        .iter()
+        .any(|u| u.len() > MAX_REGISTERED_REDIRECT_URI_LEN)
+    {
         return Err(OAuthError::new(
             "invalid_redirect_uri",
             format!("redirect uris are limited to {MAX_REGISTERED_REDIRECT_URI_LEN} characters"),

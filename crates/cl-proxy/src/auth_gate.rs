@@ -255,7 +255,11 @@ impl AuthGate {
 
     /// The "remember this address?" page, whose form carries a token only
     /// this node's cluster key could have produced for this client address.
-    fn confirm_remember(&self, settings: &ProxyAuthConfig, offer: &RememberOffer) -> Response<ProxyBody> {
+    fn confirm_remember(
+        &self,
+        settings: &ProxyAuthConfig,
+        offer: &RememberOffer,
+    ) -> Response<ProxyBody> {
         let Some(key) = self.key() else {
             return status_response(
                 StatusCode::SERVICE_UNAVAILABLE,
@@ -619,7 +623,13 @@ impl AuthGate {
                 }
                 let valid = self.key().is_some_and(|key| {
                     params.get("csrf").is_some_and(|t| {
-                        check_remember_token(&key, t, offer.ip, offer.callback.as_deref(), now_unix())
+                        check_remember_token(
+                            &key,
+                            t,
+                            offer.ip,
+                            offer.callback.as_deref(),
+                            now_unix(),
+                        )
                     })
                 });
                 if !valid {
@@ -1778,11 +1788,29 @@ mod tests {
         let cb = Some("https://app.example.com/x");
         let token = make_remember_token(&key, ip, cb, 1000).unwrap();
         assert!(check_remember_token(&key, &token, ip, cb, 1000));
-        assert!(check_remember_token(&key, &token, ip, cb, 1000 + REMEMBER_CONFIRM_TTL));
-        assert!(!check_remember_token(&key, &token, ip, cb, 1001 + REMEMBER_CONFIRM_TTL));
+        assert!(check_remember_token(
+            &key,
+            &token,
+            ip,
+            cb,
+            1000 + REMEMBER_CONFIRM_TTL
+        ));
+        assert!(!check_remember_token(
+            &key,
+            &token,
+            ip,
+            cb,
+            1001 + REMEMBER_CONFIRM_TTL
+        ));
         assert!(!check_remember_token(&key, &token, other, cb, 1000));
         assert!(!check_remember_token(&key, &token, ip, None, 1000));
-        assert!(!check_remember_token(&ClusterKey::generate(), &token, ip, cb, 1000));
+        assert!(!check_remember_token(
+            &ClusterKey::generate(),
+            &token,
+            ip,
+            cb,
+            1000
+        ));
         assert!(!check_remember_token(&key, "garbage", ip, cb, 1000));
     }
 
@@ -1790,9 +1818,15 @@ mod tests {
     fn post_must_come_from_the_portal() {
         let mut h = HeaderMap::new();
         assert!(same_origin_post(&h, "login.example.com"));
-        h.insert("origin", HeaderValue::from_static("https://login.example.com"));
+        h.insert(
+            "origin",
+            HeaderValue::from_static("https://login.example.com"),
+        );
         assert!(same_origin_post(&h, "login.example.com"));
-        h.insert("origin", HeaderValue::from_static("https://evil.example.net"));
+        h.insert(
+            "origin",
+            HeaderValue::from_static("https://evil.example.net"),
+        );
         assert!(!same_origin_post(&h, "login.example.com"));
         let mut h = HeaderMap::new();
         h.insert("sec-fetch-site", HeaderValue::from_static("cross-site"));

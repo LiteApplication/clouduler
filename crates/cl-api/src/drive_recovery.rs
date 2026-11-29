@@ -81,7 +81,10 @@ mod tests {
         assert_eq!(request.drive, "fast");
         request
             .reply
-            .send(RecoverOutcome::refused("still slow", DriveHealthState::Paused))
+            .send(RecoverOutcome::refused(
+                "still slow",
+                DriveHealthState::Paused,
+            ))
             .unwrap();
         let outcome = asked.await.unwrap().expect("answered");
         assert!(!outcome.recovered);
