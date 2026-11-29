@@ -30,8 +30,9 @@ pub async fn serve(data_dir: &Path, request: Request) -> Response {
         .unwrap_or_else(|_| (StatusCode::INTERNAL_SERVER_ERROR, "ui read failed").into_response())
 }
 
-/// Client routes (no file extension) fall back to `index.html`; a missing file
-/// that looks like an asset is a real 404 so a stale chunk URL does not get HTML.
+/// Client routes fall back to `index.html`; a missing file under `assets/` or with a
+/// known file type is a real 404 so a stale chunk URL does not get HTML. Instance names
+/// like `Authentik.postgresql.0` contain dots, so "has an extension" is not enough.
 pub(crate) fn serve_from(dir: Option<&Path>, request_path: &str) -> Response {
     let Some(dir) = dir else {
         return waiting();
@@ -47,7 +48,7 @@ pub(crate) fn serve_from(dir: Option<&Path>, request_path: &str) -> Response {
         if let Some(response) = file_response(dir, rel) {
             return response;
         }
-        if Path::new(rel).extension().is_some() {
+        if rel.starts_with("assets/") || mime_guess::from_path(rel).first().is_some() {
             return not_found();
         }
     }
@@ -142,6 +143,14 @@ mod tests {
     fn client_route_falls_back_to_index() {
         let d = staged();
         let r = serve_from(Some(d.path()), "/stacks/web");
+        assert_eq!(r.status(), StatusCode::OK);
+        assert_eq!(header_of(&r, header::CONTENT_TYPE), "text/html");
+    }
+
+    #[test]
+    fn dotted_instance_route_falls_back_to_index() {
+        let d = staged();
+        let r = serve_from(Some(d.path()), "/instances/Authentik.postgresql.0");
         assert_eq!(r.status(), StatusCode::OK);
         assert_eq!(header_of(&r, header::CONTENT_TYPE), "text/html");
     }
