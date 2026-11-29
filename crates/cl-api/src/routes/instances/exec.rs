@@ -168,6 +168,23 @@ pub(super) async fn internal_capture(
     Ok(ws.on_upgrade(move |socket| bridge_capture(socket, bridge, query.pcap, query.filter)))
 }
 
+/// Splits a BPF filter into argv tokens, refusing anything tcpdump could take as an option
+/// (`-z cmd`, `-w file`) or that is not valid BPF syntax.
+fn capture_filter_tokens(filter: &str) -> Result<Vec<&str>, String> {
+    let tokens: Vec<&str> = filter.split_whitespace().collect();
+    for token in &tokens {
+        if token.starts_with('-') {
+            return Err(format!("filter token {token:?} may not start with '-'"));
+        }
+        if let Some(c) = token.chars().find(|c| {
+            !(c.is_ascii_alphanumeric() || matches!(c, '.' | ':' | '/' | '_' | '(' | ')' | '[' | ']' | '&' | '|' | '!' | '<' | '>' | '=' | '+' | '*' | '%' | '^' | '~' | ','))
+        }) {
+            return Err(format!("filter contains the unsupported character {c:?}"));
+        }
+    }
+    Ok(tokens)
+}
+
 pub(super) async fn bridge_capture(
     mut socket: WebSocket,
     iface: String,
@@ -182,7 +199,18 @@ pub(super) async fn bridge_capture(
         cmd.arg("-l").arg("-U");
     }
     if let Some(filter) = &filter {
-        cmd.args(filter.split_whitespace());
+        let tokens = match capture_filter_tokens(filter) {
+            Ok(tokens) => tokens,
+            Err(e) => {
+                let _ = socket.send(Message::Text(format!("tcpdump: {e}").into())).await;
+                let _ = socket.send(Message::Close(None)).await;
+                return;
+            }
+        };
+        if !tokens.is_empty() {
+            // End of options, so nothing in the filter can be read as a tcpdump flag.
+            cmd.arg("--").args(tokens);
+        }
     }
     cmd.stdin(std::process::Stdio::null());
     cmd.stdout(std::process::Stdio::piped());
@@ -594,6 +622,18 @@ pub(super) async fn internal_exec_run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn capture_filter_rejects_option_injection() {
+        assert!(capture_filter_tokens("-z cmd -G 1 -w x").is_err());
+        assert!(capture_filter_tokens("port 80 -w x").is_err());
+        assert!(capture_filter_tokens("host 1.2.3.4; id").is_err());
+        assert!(capture_filter_tokens("host $(id)").is_err());
+        assert_eq!(
+            capture_filter_tokens("tcp port 80 and (host 10.0.0.1 or net 10.0.0.0/8)").unwrap(),
+            vec!["tcp", "port", "80", "and", "(host", "10.0.0.1", "or", "net", "10.0.0.0/8)"]
+        );
+    }
 
     #[test]
     fn capped_buf_keeps_the_prefix_and_flags_the_rest() {

@@ -46,6 +46,7 @@ impl StackFile {
         self.validate_drives_exist(cluster)?;
         self.validate_whole_drive_mounts(cluster)?;
         self.validate_proxy_expose_networks(cluster)?;
+        self.validate_expose_ports_free(cluster)?;
         self.validate_service_network_kinds(cluster)?;
         self.validate_allowed(cluster)?;
         self.validate_network_subnets(cluster)?;

@@ -77,6 +77,33 @@ fn cloudflare_proxy_is_public_networks_only() {
 }
 
 #[test]
+fn expose_published_port_may_not_be_a_node_listener() {
+    let cluster = ClusterConfig::parse(include_str!("../../../../../../examples/cluster.yaml"))
+        .expect("reference cluster is valid");
+    let spec = |port: u16| {
+        format!(
+            "services:\n  a:\n    image: x\n    x-clouduler:\n      expose:\n        - {{ port: 80, published: {port}, network: lan }}\n"
+        )
+    };
+    for port in [22, cluster.web.port, cluster.proxy.http_port, cluster.proxy.https_port] {
+        let err = StackFile::parse(&spec(port))
+            .unwrap()
+            .validate(&cluster)
+            .unwrap_err();
+        assert!(err.to_string().contains("pick another"), "{port}: {err}");
+    }
+    for node in cluster.nodes.values() {
+        for port in [node.rpc_port, node.rpc_port + 1, node.rpc_port + 2] {
+            assert!(StackFile::parse(&spec(port))
+                .unwrap()
+                .validate(&cluster)
+                .is_err());
+        }
+    }
+    StackFile::parse(&spec(2222)).unwrap().validate(&cluster).unwrap();
+}
+
+#[test]
 fn proxy_protocol_on_a_tcp_port_is_accepted() {
     let raw = r#"
 services:

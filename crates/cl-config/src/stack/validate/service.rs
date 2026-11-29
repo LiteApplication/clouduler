@@ -132,6 +132,58 @@ impl StackFile {
         Ok(())
     }
 
+    /// A published port is bound on every node and CLDR-IN then lets containers reach it, so one
+    /// equal to the daemon's own listeners would expose them (or shadow them) to every container.
+    pub(super) fn validate_expose_ports_free(
+        &self,
+        cluster: &crate::cluster::ClusterConfig,
+    ) -> Result<()> {
+        let mut reserved: BTreeMap<u16, String> = BTreeMap::new();
+        reserved.insert(22, "ssh".to_string());
+        reserved.insert(cluster.web.port, "the web/API listener (web.port)".to_string());
+        reserved.insert(
+            cluster.web.backend_port,
+            "the proxy's loopback API listener (web.backend_port)".to_string(),
+        );
+        reserved.insert(
+            cluster.proxy.http_port,
+            "the proxy's http listener (proxy.http_port)".to_string(),
+        );
+        reserved.insert(
+            cluster.proxy.https_port,
+            "the proxy's https listener (proxy.https_port)".to_string(),
+        );
+        for (node, n) in &cluster.nodes {
+            reserved.insert(n.rpc_port, format!("node {node}'s raft/rpc listener (rpc_port)"));
+            reserved.insert(
+                n.rpc_port.wrapping_add(1),
+                format!("node {node}'s drive sync listener (rpc_port + 1)"),
+            );
+            reserved.insert(
+                n.rpc_port.wrapping_add(2),
+                format!("node {node}'s container relay listener (rpc_port + 2)"),
+            );
+        }
+        for (name, svc) in &self.services {
+            let Some(ext) = &svc.x_clouduler else { continue };
+            for (idx, expose) in ext.expose.iter().enumerate() {
+                if expose.protocol != Protocol::Tcp {
+                    continue;
+                }
+                if let Some(what) = reserved.get(&expose.published) {
+                    return Err(ConfigError::invalid(
+                        format!("services.{name}.x-clouduler.expose[{idx}]"),
+                        format!(
+                            "published port {} is used by {what} on the nodes: pick another",
+                            expose.published
+                        ),
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn validate_no_duplicate_ports(&self) -> Result<()> {
         let mut seen: BTreeMap<(Protocol, u16), String> = BTreeMap::new();
 

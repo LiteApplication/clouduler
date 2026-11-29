@@ -433,16 +433,44 @@ pub async fn download_asset(
     if !response.status().is_success() {
         return Err(format!("{url} answered {}", response.status()));
     }
-    response
-        .bytes()
+    if let Some(len) = response.content_length() {
+        check_download_size(&asset.name, len)?;
+    }
+    let mut response = response;
+    let mut body = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
         .await
-        .map(|b| b.to_vec())
-        .map_err(|e| format!("reading {} body: {e}", asset.name))
+        .map_err(|e| format!("reading {} body: {e}", asset.name))?
+    {
+        check_download_size(&asset.name, (body.len() + chunk.len()) as u64)?;
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body)
+}
+
+/// Largest asset a node will buffer: a compromised or misbehaving server must not exhaust memory.
+const MAX_ASSET_BYTES: u64 = 512 * 1024 * 1024;
+
+fn check_download_size(name: &str, size: u64) -> Result<(), String> {
+    if size > MAX_ASSET_BYTES {
+        return Err(format!(
+            "{name} exceeds the {} MiB download limit",
+            MAX_ASSET_BYTES / (1024 * 1024)
+        ));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn download_size_cap_is_enforced() {
+        assert!(check_download_size("a", MAX_ASSET_BYTES).is_ok());
+        assert!(check_download_size("a", MAX_ASSET_BYTES + 1).is_err());
+    }
 
     #[test]
     fn missing_arches_lists_only_absent_ones() {
