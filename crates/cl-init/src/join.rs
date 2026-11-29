@@ -72,27 +72,48 @@ impl ServerCertVerifier for PinnedVerifier {
 
     fn verify_tls12_signature(
         &self,
-        _message: &[u8],
-        _cert: &CertificateDer<'_>,
-        _dss: &DigitallySignedStruct,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
     ) -> Result<HandshakeSignatureValid, rustls::Error> {
-        Ok(HandshakeSignatureValid::assertion())
+        // The pin only proves the certificate is the expected one; the handshake
+        // signature proves the peer holds its private key, so replaying the
+        // public certificate is not enough.
+        rustls::crypto::verify_tls12_signature(
+            message,
+            cert,
+            dss,
+            &crypto_provider().signature_verification_algorithms,
+        )
     }
 
     fn verify_tls13_signature(
         &self,
-        _message: &[u8],
-        _cert: &CertificateDer<'_>,
-        _dss: &DigitallySignedStruct,
+        message: &[u8],
+        cert: &CertificateDer<'_>,
+        dss: &DigitallySignedStruct,
     ) -> Result<HandshakeSignatureValid, rustls::Error> {
-        Ok(HandshakeSignatureValid::assertion())
+        rustls::crypto::verify_tls13_signature(
+            message,
+            cert,
+            dss,
+            &crypto_provider().signature_verification_algorithms,
+        )
     }
 
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        rustls::crypto::CryptoProvider::get_default()
-            .map(|p| p.signature_verification_algorithms.supported_schemes())
-            .unwrap_or_default()
+        crypto_provider()
+            .signature_verification_algorithms
+            .supported_schemes()
     }
+}
+
+/// The process wide crypto provider, or ring's when none is installed. The tls
+/// client and the verifier must agree on it.
+fn crypto_provider() -> Arc<rustls::crypto::CryptoProvider> {
+    rustls::crypto::CryptoProvider::get_default()
+        .cloned()
+        .unwrap_or_else(|| Arc::new(rustls::crypto::ring::default_provider()))
 }
 
 pub struct Peer {
@@ -116,9 +137,7 @@ impl Peer {
 
         // reqwest's rustls setup installs roots we deliberately do not want to
         // consult, so the whole client config is built here instead.
-        let provider = rustls::crypto::CryptoProvider::get_default()
-            .cloned()
-            .unwrap_or_else(|| Arc::new(rustls::crypto::ring::default_provider()));
+        let provider = crypto_provider();
         let tls = rustls::ClientConfig::builder_with_provider(provider)
             .with_safe_default_protocol_versions()
             .context("building the tls client")?
@@ -286,6 +305,7 @@ fn has_explicit_port(address: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rustls::internal::msgs::codec::{Codec, Reader};
 
     #[test]
     fn a_bare_host_gets_https_and_the_default_port() {
@@ -348,6 +368,23 @@ mod tests {
 
         assert!(good.is_ok());
         assert!(bad.is_err());
+    }
+
+    #[test]
+    fn the_verifier_checks_handshake_signatures_instead_of_asserting_them() {
+        let verifier = PinnedVerifier {
+            expected: None,
+            seen: Arc::new(Mutex::new(None)),
+        };
+        assert!(!verifier.supported_verify_schemes().is_empty());
+
+        // Not a certificate and not a signature: a real check must reject it.
+        // Wire form: scheme 0x0403 (ecdsa_secp256r1_sha256), u16 length, signature.
+        let wire = [0x04, 0x03, 0x00, 0x03, 1, 2, 3];
+        let dss = DigitallySignedStruct::read(&mut Reader::init(&wire)).unwrap();
+        let cert = CertificateDer::from(b"not a certificate".to_vec());
+        assert!(verifier.verify_tls13_signature(b"msg", &cert, &dss).is_err());
+        assert!(verifier.verify_tls12_signature(b"msg", &cert, &dss).is_err());
     }
 
     #[test]

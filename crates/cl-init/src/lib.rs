@@ -338,9 +338,10 @@ async fn join_cluster<R: BufRead, W: Write>(
     if let Some(seen) = peer.peer_fingerprint() {
         if args.tls_fingerprint.is_none() {
             prompt.say(&format!(
-                "the node presented certificate {seen}\n\
-                 it is self signed, so nothing vouches for it. Compare it against that node before trusting the ui,\n\
-                 and pass it as --tls-fingerprint on the next node you add"
+                "no --tls-fingerprint given: trusting the certificate on first use\n\
+                 accepted certificate SHA-256 fingerprint: {seen}\n\
+                 it is self signed, so nothing vouches for it. Compare it against that node now, and abort if it differs;\n\
+                 pass it as --tls-fingerprint on the next node you add"
             ))?;
         }
     }
