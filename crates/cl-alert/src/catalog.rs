@@ -48,463 +48,127 @@ pub struct EventDef {
     pub stack_scoped: bool,
 }
 
-const fn ev(
-    key: &'static str,
-    category: Category,
-    title: &'static str,
-    severity: Severity,
-    note: &'static str,
-    stateful: bool,
-    stack_scoped: bool,
-) -> EventDef {
-    EventDef {
-        key,
-        category,
-        title,
-        severity,
-        note,
-        stateful,
-        stack_scoped,
-    }
+/// One row per event, so each flag reads as a word instead of a bare
+/// `true`/`false` in a seven-argument call. A macro (not a fn) is what lets
+/// `stateful`/`oneshot` and `stack`/`global` be checked tokens that the
+/// compiler rejects when mistyped.
+macro_rules! events {
+    (@state stateful) => { true };
+    (@state oneshot) => { false };
+    (@scope stack) => { true };
+    (@scope global) => { false };
+    ($($key:literal, $cat:ident, $sev:ident, $state:ident, $scope:ident,
+       $title:literal, $note:literal;)*) => {
+        &[$(EventDef {
+            key: $key,
+            category: Category::$cat,
+            title: $title,
+            severity: Severity::$sev,
+            note: $note,
+            stateful: events!(@state $state),
+            stack_scoped: events!(@scope $scope),
+        }),*]
+    };
 }
 
-use Category::*;
-use Severity::*;
-
-pub const EVENTS: &[EventDef] = &[
-    ev(
-        "cluster.quorum_lost",
-        Cluster,
-        "Quorum lost",
-        Critical,
-        "Sent directly by the managers, since nothing can be written to raft without quorum",
-        true,
-        false,
-    ),
-    ev(
-        "cluster.emergency_mode",
-        Cluster,
-        "Emergency mode is on",
-        Critical,
-        "",
-        true,
-        false,
-    ),
-    ev(
-        "cluster.leader_changed",
-        Cluster,
-        "Raft leader changed",
-        Info,
-        "Warning if it happens more than 3 times in 10 minutes",
-        false,
-        false,
-    ),
-    ev(
-        "cluster.node_joined",
-        Cluster,
-        "Node joined",
-        Info,
-        "",
-        false,
-        false,
-    ),
-    ev(
-        "cluster.node_removed",
-        Cluster,
-        "Node removed",
-        Info,
-        "",
-        false,
-        false,
-    ),
-    ev(
-        "node.unreachable",
-        Nodes,
-        "Node unreachable",
-        Critical,
-        "Warning for a worker",
-        true,
-        false,
-    ),
-    ev(
-        "node.disk_low",
-        Nodes,
-        "Drive folder low on space",
-        Warning,
-        "Critical past the critical threshold",
-        true,
-        false,
-    ),
-    ev(
-        "node.drive_failed",
-        Nodes,
-        "Drive failed",
-        Critical,
-        "Raised when the node's health probe finds a drive dead (folder gone, I/O errors, read-only, volumes vanished); its instances move to the freshest healthy replica",
-        true,
-        false,
-    ),
-    ev(
-        "node.memory_pressure",
-        Nodes,
-        "Sustained memory pressure",
-        Warning,
-        "",
-        true,
-        false,
-    ),
-    ev(
-        "instance.crash_loop",
-        Workloads,
-        "Container is crash looping",
-        Critical,
-        "",
-        true,
-        true,
-    ),
-    ev(
-        "instance.oom_killed",
-        Workloads,
-        "Container killed for using too much memory",
-        Warning,
-        "Critical if it happens 3 times within an hour",
-        false,
-        true,
-    ),
-    ev(
-        "instance.exited",
-        Workloads,
-        "Container not in its desired state",
-        Warning,
-        "",
-        true,
-        true,
-    ),
-    ev(
-        "instance.unhealthy",
-        Workloads,
-        "Container failing its healthcheck",
-        Warning,
-        "",
-        true,
-        true,
-    ),
-    ev(
-        "instance.unplaceable",
-        Workloads,
-        "No node can run this container",
-        Warning,
-        "",
-        true,
-        true,
-    ),
-    ev(
-        "instance.unreachable_by_proxy",
-        Workloads,
-        "The proxy cannot reach a container",
-        Warning,
-        "",
-        true,
-        true,
-    ),
-    ev(
-        "instance.pin_drift",
-        Workloads,
-        "Container runs on another node than its pin",
-        Info,
-        "",
-        true,
-        true,
-    ),
-    ev(
-        "log.match",
-        Workloads,
-        "A watched line appeared in a container's logs",
-        Warning,
-        "Severity comes from the stack's log rule",
-        false,
-        true,
-    ),
-    ev(
-        "volume.sync_refused",
-        Storage,
-        "Sync refused because it would wipe data",
-        Critical,
-        "",
-        true,
-        true,
-    ),
-    ev(
-        "volume.migration_failed",
-        Storage,
-        "Volume migration failed",
-        Critical,
-        "",
-        true,
-        true,
-    ),
-    ev(
-        "volume.empty",
-        Storage,
-        "A volume that should hold data is empty",
-        Critical,
-        "",
-        true,
-        true,
-    ),
-    ev(
-        "volume.replica_error",
-        Storage,
-        "A replica has an error or is behind",
-        Warning,
-        "",
-        true,
-        true,
-    ),
-    ev(
-        "drive.served_conflict",
-        Storage,
-        "A served drive's two copies were both written and need resolving",
-        Critical,
-        "",
-        true,
-        true,
-    ),
-    ev(
-        "drive.failback_blocked",
-        Storage,
-        "A served drive could not go back to its preferred server",
-        Warning,
-        "",
-        true,
-        true,
-    ),
-    ev(
-        "volume.migration_completed",
-        Storage,
-        "Volume migration completed",
-        Info,
-        "",
-        false,
-        true,
-    ),
-    ev(
-        "restore.failed",
-        Backups,
-        "A restore failed",
-        Critical,
-        "",
-        true,
-        false,
-    ),
-    ev(
-        "backup.failed",
-        Backups,
-        "A backup failed",
-        Warning,
-        "Critical if it keeps failing past 24 hours",
-        true,
-        false,
-    ),
-    ev(
-        "backup.overdue",
-        Backups,
-        "No backup succeeded within twice its interval",
-        Warning,
-        "",
-        true,
-        false,
-    ),
-    ev(
-        "backup.succeeded_with_warning",
-        Backups,
-        "A backup succeeded with a warning",
-        Info,
-        "",
-        false,
-        false,
-    ),
-    ev(
-        "cert.expiring",
-        Edge,
-        "Certificate expires soon",
-        Warning,
-        "Critical close to expiry",
-        true,
-        false,
-    ),
-    ev(
-        "cert.issuance_failed",
-        Edge,
-        "Certificate issuance failing",
-        Warning,
-        "",
-        true,
-        false,
-    ),
-    ev(
-        "dns.reconcile_failed",
-        Edge,
-        "DNS records could not be updated",
-        Warning,
-        "",
-        true,
-        false,
-    ),
-    ev(
-        "network.container_router_missing",
-        Edge,
-        "Container network router is not deployed",
-        Warning,
-        "",
-        true,
-        false,
-    ),
-    ev(
-        "network.container_router_down",
-        Edge,
-        "Container network router is down",
-        Warning,
-        "",
-        true,
-        false,
-    ),
-    ev(
-        "self_update.rolled_back",
-        Deployments,
-        "A node went back to its previous binary",
-        Critical,
-        "It now runs a different version from the rest",
-        false,
-        false,
-    ),
-    ev(
-        "self_update.available",
-        Deployments,
-        "A new Clouduler release is available",
-        Info,
-        "",
-        true,
-        false,
-    ),
-    ev(
-        "self_update.completed",
-        Deployments,
-        "Clouduler updated on a node",
-        Info,
-        "",
-        false,
-        false,
-    ),
-    ev(
-        "update.failed",
-        Deployments,
-        "An image update failed",
-        Warning,
-        "",
-        true,
-        true,
-    ),
-    ev(
-        "update.stuck",
-        Deployments,
-        "An image update is stuck",
-        Warning,
-        "",
-        true,
-        true,
-    ),
-    ev(
-        "terraform.failed",
-        Deployments,
-        "A terraform apply failed",
-        Warning,
-        "Not retried until the module or its inputs change, or someone requests a run",
-        false,
-        true,
-    ),
-    ev(
-        "stack.prioritized",
-        Deployments,
-        "A stack is prioritized",
-        Warning,
-        "Open until `clouduler prioritize --reset` (or the alert's reset button)",
-        true,
-        true,
-    ),
-    ev(
-        "update.available",
-        Deployments,
-        "A newer image is available",
-        Info,
-        "",
-        false,
-        true,
-    ),
-    ev(
-        "update.completed",
-        Deployments,
-        "An image update completed",
-        Info,
-        "",
-        false,
-        true,
-    ),
-    ev(
-        "stack.deployed",
-        Deployments,
-        "Stack deployed",
-        Info,
-        "",
-        false,
-        true,
-    ),
-    ev(
-        "stack.removed",
-        Deployments,
-        "Stack removed",
-        Info,
-        "",
-        false,
-        true,
-    ),
-    ev(
-        "auth.api_key_created",
-        Security,
-        "API key created",
-        Info,
-        "",
-        false,
-        false,
-    ),
-    ev(
-        "auth.api_key_revoked",
-        Security,
-        "API key revoked",
-        Info,
-        "",
-        false,
-        false,
-    ),
-    ev(
-        "secret.rotated",
-        Security,
-        "A secret was overwritten",
-        Info,
-        "",
-        false,
-        false,
-    ),
-    ev(
-        "test",
-        Cluster,
-        "Test message",
-        Info,
-        "Sent from the Destinations tab",
-        false,
-        false,
-    ),
-];
+pub const EVENTS: &[EventDef] = events! {
+    "cluster.quorum_lost", Cluster, Critical, stateful, global,
+        "Quorum lost", "Sent directly by the managers, since nothing can be written to raft without quorum";
+    "cluster.emergency_mode", Cluster, Critical, stateful, global,
+        "Emergency mode is on", "";
+    "cluster.leader_changed", Cluster, Info, oneshot, global,
+        "Raft leader changed", "Warning if it happens more than 3 times in 10 minutes";
+    "cluster.node_joined", Cluster, Info, oneshot, global,
+        "Node joined", "";
+    "cluster.node_removed", Cluster, Info, oneshot, global,
+        "Node removed", "";
+    "node.unreachable", Nodes, Critical, stateful, global,
+        "Node unreachable", "Warning for a worker";
+    "node.disk_low", Nodes, Warning, stateful, global,
+        "Drive folder low on space", "Critical past the critical threshold";
+    "node.drive_failed", Nodes, Critical, stateful, global,
+        "Drive failed", "Raised when the node's health probe finds a drive dead (folder gone, I/O errors, read-only, volumes vanished); its instances move to the freshest healthy replica";
+    "node.memory_pressure", Nodes, Warning, stateful, global,
+        "Sustained memory pressure", "";
+    "instance.crash_loop", Workloads, Critical, stateful, stack,
+        "Container is crash looping", "";
+    "instance.oom_killed", Workloads, Warning, oneshot, stack,
+        "Container killed for using too much memory", "Critical if it happens 3 times within an hour";
+    "instance.exited", Workloads, Warning, stateful, stack,
+        "Container not in its desired state", "";
+    "instance.unhealthy", Workloads, Warning, stateful, stack,
+        "Container failing its healthcheck", "";
+    "instance.unplaceable", Workloads, Warning, stateful, stack,
+        "No node can run this container", "";
+    "instance.unreachable_by_proxy", Workloads, Warning, stateful, stack,
+        "The proxy cannot reach a container", "";
+    "instance.pin_drift", Workloads, Info, stateful, stack,
+        "Container runs on another node than its pin", "";
+    "log.match", Workloads, Warning, oneshot, stack,
+        "A watched line appeared in a container's logs", "Severity comes from the stack's log rule";
+    "volume.sync_refused", Storage, Critical, stateful, stack,
+        "Sync refused because it would wipe data", "";
+    "volume.migration_failed", Storage, Critical, stateful, stack,
+        "Volume migration failed", "";
+    "volume.empty", Storage, Critical, stateful, stack,
+        "A volume that should hold data is empty", "";
+    "volume.replica_error", Storage, Warning, stateful, stack,
+        "A replica has an error or is behind", "";
+    "drive.served_conflict", Storage, Critical, stateful, stack,
+        "A served drive's two copies were both written and need resolving", "";
+    "drive.failback_blocked", Storage, Warning, stateful, stack,
+        "A served drive could not go back to its preferred server", "";
+    "volume.migration_completed", Storage, Info, oneshot, stack,
+        "Volume migration completed", "";
+    "restore.failed", Backups, Critical, stateful, global,
+        "A restore failed", "";
+    "backup.failed", Backups, Warning, stateful, global,
+        "A backup failed", "Critical if it keeps failing past 24 hours";
+    "backup.overdue", Backups, Warning, stateful, global,
+        "No backup succeeded within twice its interval", "";
+    "backup.succeeded_with_warning", Backups, Info, oneshot, global,
+        "A backup succeeded with a warning", "";
+    "cert.expiring", Edge, Warning, stateful, global,
+        "Certificate expires soon", "Critical close to expiry";
+    "cert.issuance_failed", Edge, Warning, stateful, global,
+        "Certificate issuance failing", "";
+    "dns.reconcile_failed", Edge, Warning, stateful, global,
+        "DNS records could not be updated", "";
+    "network.container_router_missing", Edge, Warning, stateful, global,
+        "Container network router is not deployed", "";
+    "network.container_router_down", Edge, Warning, stateful, global,
+        "Container network router is down", "";
+    "self_update.rolled_back", Deployments, Critical, oneshot, global,
+        "A node went back to its previous binary", "It now runs a different version from the rest";
+    "self_update.available", Deployments, Info, stateful, global,
+        "A new Clouduler release is available", "";
+    "self_update.completed", Deployments, Info, oneshot, global,
+        "Clouduler updated on a node", "";
+    "update.failed", Deployments, Warning, stateful, stack,
+        "An image update failed", "";
+    "update.stuck", Deployments, Warning, stateful, stack,
+        "An image update is stuck", "";
+    "terraform.failed", Deployments, Warning, oneshot, stack,
+        "A terraform apply failed", "Not retried until the module or its inputs change, or someone requests a run";
+    "stack.prioritized", Deployments, Warning, stateful, stack,
+        "A stack is prioritized", "Open until `clouduler prioritize --reset` (or the alert's reset button)";
+    "update.available", Deployments, Info, oneshot, stack,
+        "A newer image is available", "";
+    "update.completed", Deployments, Info, oneshot, stack,
+        "An image update completed", "";
+    "stack.deployed", Deployments, Info, oneshot, stack,
+        "Stack deployed", "";
+    "stack.removed", Deployments, Info, oneshot, stack,
+        "Stack removed", "";
+    "auth.api_key_created", Security, Info, oneshot, global,
+        "API key created", "";
+    "auth.api_key_revoked", Security, Info, oneshot, global,
+        "API key revoked", "";
+    "secret.rotated", Security, Info, oneshot, global,
+        "A secret was overwritten", "";
+    "test", Cluster, Info, oneshot, global,
+        "Test message", "Sent from the Destinations tab";
+};
 
 pub fn find(key: &str) -> Option<&'static EventDef> {
     EVENTS.iter().find(|e| e.key == key)
