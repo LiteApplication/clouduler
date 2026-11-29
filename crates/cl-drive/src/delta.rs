@@ -348,9 +348,10 @@ impl DeltaEngine {
                 if meta.size == 0 {
                     continue;
                 }
-                let full = src.join(path);
+                let root = src.to_path_buf();
+                let rel = path.clone();
                 let hashed = off_runtime("hashing a rename candidate", move || {
-                    Ok(scan::hash_file(&full).ok())
+                    Ok(scan::hash_file_beneath(&root, &rel).ok())
                 })
                 .await?;
                 let Some(hash) = hashed else { continue };
@@ -474,13 +475,12 @@ impl DeltaEngine {
         stats.bytes_sent += meta.size;
         if meta.size <= transport::WHOLE_FILE_CHUNK as u64 {
             let full = src.join(path);
+            let root = src.to_path_buf();
+            let rel = path.to_string();
             let data = off_runtime("reading a file to send", move || {
-                // Replaced by a directory or symlink since the scan: skip, the next
-                // pass sees the new type.
-                if !is_regular_file(&full) {
-                    return Ok(None);
-                }
-                match crate::transport::read_capped(&full, transport::WHOLE_FILE_CHUNK as u64) {
+                // Replaced by a directory or symlink since the scan (refused as
+                // NotFound by the no-follow open): skip, the next pass sees the new type.
+                match crate::transport::read_capped(&root, &rel, transport::WHOLE_FILE_CHUNK as u64) {
                     Ok(Some(data)) => Ok(Some(data)),
                     // Grew past one frame since the scan: next pass streams it.
                     Ok(None) => Ok(None),
@@ -514,11 +514,12 @@ impl DeltaEngine {
         // `WHOLE_FILE_CHUNK` for why one frame can't hold it.
         let full_path = src.join(path);
         let opened = full_path.clone();
+        let open_root = src.to_path_buf();
+        let open_rel = path.to_string();
         let file = off_runtime(
             "opening a file to send",
-            move || match std::fs::File::open(&opened) {
-                Ok(file) if file.metadata().map(|m| m.is_file()).unwrap_or(false) => Ok(Some(file)),
-                Ok(_) => Ok(None),
+            move || match scan::open_regular_beneath(&open_root, &open_rel) {
+                Ok(file) => Ok(Some(file)),
                 Err(e) if scan::vanished(Some(&e)) => Ok(None),
                 Err(source) => Err(DriveError::Io {
                     path: opened,
@@ -609,6 +610,7 @@ impl DeltaEngine {
             }
         };
         let full = src.join(path);
+        let root = src.to_path_buf();
         let named = path.to_string();
         let delta = off_runtime("computing a delta", move || {
             let signature = Signature::deserialize(sig_data).map_err(|e| DriveError::Transfer {
@@ -616,7 +618,7 @@ impl DeltaEngine {
             })?;
             let indexed = signature.index();
 
-            let local_data = match transport::read_capped(&full, MAX_DELTA_FILE) {
+            let local_data = match transport::read_capped(&root, &named, MAX_DELTA_FILE) {
                 Ok(Some(data)) => data,
                 // Grew past the delta limit since the scan: the next pass sends it whole.
                 Ok(None) => return Ok(None),

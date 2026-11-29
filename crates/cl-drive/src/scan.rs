@@ -180,15 +180,65 @@ impl Manifest {
     }
 }
 
-/// Read size for [`hash_file`].
+/// Open the regular file `rel` below `root` without following a symlink in ANY
+/// component. The sender reads volume files as root while containers can swap a
+/// file or a parent directory for a symlink at any time, so every read goes
+/// through here: each directory is opened with `O_NOFOLLOW|O_DIRECTORY` relative
+/// to its parent's fd, the final file with `O_NOFOLLOW`, and the opened fd must
+/// be a regular file. `root` itself is trusted (it may be a link to another
+/// disk). A refused symlink is reported as `NotFound`, like a file that
+/// vanished: the next scan sees the new type.
+pub fn open_regular_beneath(root: &Path, rel: &str) -> std::io::Result<std::fs::File> {
+    use nix::errno::Errno;
+    use nix::fcntl::{openat, OFlag};
+    use nix::sys::stat::Mode;
+    use std::io::{Error, ErrorKind};
+    use std::os::fd::OwnedFd;
+
+    let parts: Vec<&str> = rel
+        .split('/')
+        .filter(|c| !c.is_empty() && *c != ".")
+        .collect();
+    if parts.is_empty() || parts.contains(&"..") {
+        return Err(Error::new(ErrorKind::InvalidInput, "not a path below the volume"));
+    }
+    let mut dir: OwnedFd = std::fs::File::open(root)?.into();
+    for (i, part) in parts.iter().enumerate() {
+        let last = i + 1 == parts.len();
+        let flags = if last {
+            // NONBLOCK so a swapped-in fifo can't hang the open.
+            OFlag::O_RDONLY | OFlag::O_NOFOLLOW | OFlag::O_NONBLOCK | OFlag::O_CLOEXEC
+        } else {
+            OFlag::O_RDONLY | OFlag::O_NOFOLLOW | OFlag::O_DIRECTORY | OFlag::O_CLOEXEC
+        };
+        let fd = openat(&dir, *part, flags, Mode::empty()).map_err(|errno| {
+            if matches!(errno, Errno::ELOOP | Errno::ENOTDIR) {
+                Error::new(ErrorKind::NotFound, "refusing to follow a symlink")
+            } else {
+                Error::from(errno)
+            }
+        })?;
+        if last {
+            let file = std::fs::File::from(fd);
+            if !file.metadata()?.is_file() {
+                return Err(Error::new(ErrorKind::NotFound, "not a regular file"));
+            }
+            return Ok(file);
+        }
+        dir = fd;
+    }
+    unreachable!("parts is non-empty")
+}
+
+/// Read size for [`hash_file_beneath`].
 const HASH_CHUNK: usize = 1024 * 1024;
 
 /// Streaming blake3 of a file. Reading whole files would need them resident:
 /// a multi-gigabyte database relation or core dump OOM-kills an 8GB node.
-pub fn hash_file(path: &Path) -> std::io::Result<[u8; 32]> {
+pub fn hash_file_beneath(root: &Path, rel: &str) -> std::io::Result<[u8; 32]> {
     use std::io::Read;
 
-    let mut file = std::fs::File::open(path)?;
+    let mut file = open_regular_beneath(root, rel)?;
     let mut hasher = blake3::Hasher::new();
     let mut buf = vec![0u8; HASH_CHUNK];
     loop {
@@ -344,7 +394,7 @@ pub fn scan_where(root: &Path, want_hash: impl Fn(&str) -> bool) -> Result<Manif
         }
 
         let hash = if want_hash(&rel) {
-            match hash_file(path) {
+            match hash_file_beneath(root, &rel) {
                 Ok(hash) => Some(hash),
                 Err(e) if vanished(Some(&e)) => continue,
                 Err(source) => {
@@ -392,6 +442,29 @@ mod tests {
             mode: 0o644,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn open_regular_beneath_refuses_symlinks_in_any_component() {
+        use std::os::unix::fs::symlink;
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("vol");
+        let outside = tmp.path().join("outside");
+        fs::create_dir_all(root.join("real")).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        fs::write(outside.join("secret"), b"secret").unwrap();
+        fs::write(root.join("real/ok"), b"ok").unwrap();
+        symlink(&outside, root.join("dirlink")).unwrap();
+        symlink(outside.join("secret"), root.join("filelink")).unwrap();
+        symlink(&outside, root.join("real/nested")).unwrap();
+
+        assert!(open_regular_beneath(&root, "real/ok").is_ok());
+        for rel in ["dirlink/secret", "filelink", "real/nested/secret", "real", "../outside/secret"] {
+            assert!(open_regular_beneath(&root, rel).is_err(), "{rel} must be refused");
+            assert!(hash_file_beneath(&root, rel).is_err(), "{rel} must not hash");
+        }
+        let err = open_regular_beneath(&root, "dirlink/secret").unwrap_err();
+        assert!(vanished(Some(&err)));
     }
 
     #[test]

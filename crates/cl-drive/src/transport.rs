@@ -292,10 +292,10 @@ pub fn chunk_header(len: usize) -> [u8; CHUNK_HEADER_LEN] {
     head
 }
 
-/// Read a regular-file-or-whatever `path` opens to, refusing (`Ok(None)`) anything
+/// Read the regular file `rel` below `root` (no symlink followed in any component), refusing (`Ok(None)`) anything
 /// longer than `cap` bytes rather than holding it in memory.
-pub fn read_capped(path: &Path, cap: u64) -> io::Result<Option<Vec<u8>>> {
-    let file = std::fs::File::open(path)?;
+pub fn read_capped(root: &Path, rel: &str, cap: u64) -> io::Result<Option<Vec<u8>>> {
+    let file = scan::open_regular_beneath(root, rel)?;
     read_capped_file(file, cap)
 }
 
@@ -672,19 +672,14 @@ pub async fn receive(stream: TcpStream, registry: &DriveRegistry) -> Result<()> 
                     .map_err(io_err)?;
             }
             Some(Message::HashRequest(path)) => {
-                let target = resolve_no_follow(&root, &path)?;
+                resolve_no_follow(&root, &path)?;
                 // Streamed, not `fs::read`: hashes are requested for every file the
                 // sender dropped, whatever the size. A symlink has no content to hash
                 // and must not be read through.
+                let hash_root = root.clone();
+                let hash_rel = path.clone();
                 let hash = off_runtime("hashing a file", move || {
-                    let is_link = std::fs::symlink_metadata(&target)
-                        .map(|m| m.file_type().is_symlink())
-                        .unwrap_or(false);
-                    Ok(if is_link {
-                        None
-                    } else {
-                        scan::hash_file(&target).ok()
-                    })
+                    Ok(scan::hash_file_beneath(&hash_root, &hash_rel).ok())
                 })
                 .await?;
                 send(&mut conn, &Message::Hash { path, hash })
