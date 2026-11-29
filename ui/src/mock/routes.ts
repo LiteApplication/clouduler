@@ -123,6 +123,7 @@ function nodeDetail(db: MockDb, name: string): NodeDetail {
     uptime_seconds: 0,
     version: n.version,
     drives: [],
+    docker_connected: reachable,
   };
   return {
     name,
@@ -132,8 +133,20 @@ function nodeDetail(db: MockDb, name: string): NodeDetail {
     drives: Object.keys(n.drives),
     container_count: Object.values(db.state.assignments).filter((a) => a.node === name).length,
     usage,
+    restart_breaks_quorum: restartBreaksQuorum(db, name),
   };
 }
+
+/** Same rule as the server: other reachable managers must still be a majority of all managers. */
+function restartBreaksQuorum(db: MockDb, name: string): boolean {
+  const managers = Object.values(db.state.nodes).filter((n) => n.role === 'manager');
+  if (!managers.some((n) => n.name === name) || db.state.unreachable.includes(name)) return false;
+  const othersUp = managers.filter((n) => n.name !== name && !db.state.unreachable.includes(n.name)).length;
+  return othersUp < Math.floor(managers.length / 2) + 1;
+}
+
+/** How long the mock keeps a restarting node down, so the ui's progress shows. */
+const MOCK_RESTART_MS = 2500;
 
 function nodeMetrics(db: MockDb): NodeMetrics {
   return Object.keys(db.state.nodes)
@@ -639,6 +652,30 @@ export function buildHttpRoutes(): HttpRoute[] {
       db.state.removed.push(params.name);
       db.state.unreachable = db.state.unreachable.filter((n) => n !== params.name);
       commit(db);
+    }),
+
+    route('POST', '/api/nodes/:name/restart', ({ db, params }) => {
+      need(db.state.nodes[params.name], `node ${params.name}`);
+      const name = params.name;
+      if (!db.state.unreachable.includes(name)) db.state.unreachable.push(name);
+      const node = db.state.nodes[name];
+      commit(db);
+      setTimeout(() => {
+        db.state.unreachable = db.state.unreachable.filter((n) => n !== name);
+        if (node) node.started_at = Math.floor(Date.now() / 1000);
+        commit(db);
+      }, MOCK_RESTART_MS);
+    }),
+    route('POST', '/api/nodes/:name/restart-docker', ({ db, params }) => {
+      need(db.state.nodes[params.name], `node ${params.name}`);
+      const name = params.name;
+      const usage = db.usage[name];
+      if (usage) usage.docker_connected = false;
+      commit(db);
+      setTimeout(() => {
+        if (usage) usage.docker_connected = true;
+        commit(db);
+      }, MOCK_RESTART_MS);
     }),
 
     // ---- stacks

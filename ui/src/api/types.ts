@@ -219,6 +219,8 @@ export interface ResourceUsage {
   /** Binary version of the node. Absent on an older daemon. */
   version?: string;
   drives?: DriveUsage[];
+  /** Whether the node's daemon has a live docker connection. False while a requested docker restart runs. Absent on an older daemon. */
+  docker_connected?: boolean;
 }
 
 /** One row of GET /api/nodes/metrics; unreachable nodes are skipped. */
@@ -246,6 +248,8 @@ export interface NodeDetail {
   drives: string[];
   container_count: number;
   usage: ResourceUsage;
+  /** True when restarting this node's daemon would leave too few reachable managers for a raft majority. */
+  restart_breaks_quorum: boolean;
 }
 
 /** One node's own report. `reported` is false when the node could not be

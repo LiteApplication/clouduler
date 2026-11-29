@@ -1051,10 +1051,12 @@
     ],
     "name": "n0",
     "reachable": true,
+    "restart_breaks_quorum": true,
     "role": "manager",
     "usage": {
       "cpu_count": 0,
       "cpu_percent": 0,
+      "docker_connected": true,
       "drives": [
         {
           "drive": "fast",
@@ -1078,6 +1080,7 @@
       "usage": {
         "cpu_count": 0,
         "cpu_percent": 0,
+        "docker_connected": true,
         "drives": [
           {
             "drive": "fast",

@@ -64,6 +64,15 @@ What happens: on the next scheduling pass (within 10 seconds) each instance on t
 
 Instances that mount volumes are moved with the same pipeline as **Move** (stop, final sync, verify, switch, start), so no writes since the last periodic sync are lost. One migration at a time runs per instance; if a migration fails the instance stays on the drained node until you retry or dismiss it on its page. Instances without volumes, and instances on a node that is already unreachable, are simply re-assigned.
 
+## Restart the daemon or docker
+
+On the node page, **Restart clouduler** restarts the daemon and **Restart docker** restarts the container engine. Both are admin only and both ask first.
+
+- **Restart clouduler** stops the daemon cleanly and the service manager (`Restart=always`) starts it again. Running containers are not touched. If the other managers still reachable would no longer be a majority of all managers while this one is down (always the case for a single-manager cluster), the dialog shows a red warning that the cluster loses quorum during the restart. You can still go ahead. Restarting a worker never warns.
+- **Restart docker** runs `systemctl restart docker` on the node. There is no drain: every container on it stops and starts again with the engine, and stays on the same node. The restarts this causes (and those in the 2 minutes after) are not counted toward [crash-loop rescheduling](#crash-loop-rescheduling). It needs systemd on the node; otherwise it answers 409.
+
+After you confirm, the page shows the node as restarting and polls every 2 seconds until the daemon is reachable again with a newer start time (or docker has reconnected), then shows a success toast. It gives up after 3 minutes (daemon) or 2 minutes (docker) with an error toast. If the node serving the UI is the one restarting, the page keeps polling through the dropped connection.
+
 ## Remove a node
 
 <UiCli>
@@ -119,7 +128,7 @@ It skips instances pinned to a node, global services, instances in a colocate gr
 
 ## Crash-loop rescheduling
 
-An instance restarted 3 times within 120 seconds on one node is a crash loop. Instead of restarting forever, Clouduler moves it to the least-loaded eligible node it has not been moved away from in the last 30 minutes, through the same move pipeline. Log: `instance keeps restarting here, moving it to another node`.
+An instance restarted 3 times within 120 seconds on one node is a crash loop. Instead of restarting forever, Clouduler moves it to the least-loaded eligible node it has not been moved away from in the last 30 minutes, through the same move pipeline. Log: `instance keeps restarting here, moving it to another node`. Restarts caused by an operator restarting docker on the node are ignored.
 
 If it cannot be moved (pinned, global, in a colocate group, or every node already tried), it restarts in place with a delay that starts at 30 seconds, doubles, and caps at 10 minutes (`keeps restarting here but cannot be safely moved (pinned, global, or colocated), restarting in place`). Redeploying with a changed spec gives every node another try.
 

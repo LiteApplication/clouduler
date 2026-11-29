@@ -1,4 +1,5 @@
 import { render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import { ConfirmProvider, ToastProvider } from '../../ds';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -86,6 +87,8 @@ const getNode = vi.fn();
 const getConfiguration = vi.fn();
 const validateConfiguration = vi.fn();
 const applyConfiguration = vi.fn();
+const restartNode = vi.fn();
+const restartNodeDocker = vi.fn();
 
 vi.mock('../../api/client', () => ({
   api: {
@@ -93,6 +96,8 @@ vi.mock('../../api/client', () => ({
     getConfiguration: (...args: unknown[]) => getConfiguration(...args),
     validateConfiguration: (...args: unknown[]) => validateConfiguration(...args),
     applyConfiguration: (...args: unknown[]) => applyConfiguration(...args),
+    restartNode: (...args: unknown[]) => restartNode(...args),
+    restartNodeDocker: (...args: unknown[]) => restartNodeDocker(...args),
     setAvailability: vi.fn(),
     removeNode: vi.fn(),
   },
@@ -177,5 +182,84 @@ describe('NodeDetail configuration section', () => {
     const link = await screen.findByRole('link', { name: /edit/i });
     expect(link).toHaveAttribute('href', '/settings/nodes/n1');
     expect(screen.queryByLabelText(/rpc port/i)).not.toBeInTheDocument();
+  });
+});
+
+describe('NodeDetail restart buttons', () => {
+  const detail = (over: Record<string, unknown> = {}, usage: Record<string, unknown> = {}) => ({
+    name: 'n1',
+    role: 'manager',
+    availability: 'active',
+    reachable: true,
+    drives: ['fast'],
+    container_count: 0,
+    restart_breaks_quorum: false,
+    usage: { local: true, cpu_count: 0, load_1m: 0, memory_total_bytes: 0, memory_used_bytes: 0, uptime_seconds: 0, docker_connected: true, ...usage },
+    ...over,
+  });
+
+  beforeEach(() => {
+    isAdmin = true;
+    restartNode.mockReset().mockResolvedValue(undefined);
+    restartNodeDocker.mockReset().mockResolvedValue(undefined);
+    getConfiguration.mockResolvedValue(clusterConfig);
+    getNode.mockReset().mockResolvedValue(detail());
+  });
+
+  it('hides both buttons from a viewer', async () => {
+    isAdmin = false;
+    renderNodeDetail();
+    await waitFor(() => expect(screen.getByText('manager')).toBeInTheDocument());
+    expect(screen.queryByRole('button', { name: 'Restart docker' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Restart clouduler' })).not.toBeInTheDocument();
+  });
+
+  it('restarts the daemon after a plain confirm when quorum is safe', async () => {
+    renderNodeDetail();
+    await userEvent.click(await screen.findByRole('button', { name: 'Restart clouduler' }));
+    expect(screen.queryByText(/loses quorum/i)).not.toBeInTheDocument();
+    await userEvent.click(await screen.findByRole('button', { name: 'Restart clouduler on n1' }));
+    await waitFor(() => expect(restartNode).toHaveBeenCalledWith('n1'));
+    expect(await screen.findByText('Restarting clouduler on n1')).toBeInTheDocument();
+  });
+
+  it('warns strongly but still allows the restart when it would lose quorum', async () => {
+    getNode.mockResolvedValue(detail({ restart_breaks_quorum: true }));
+    renderNodeDetail();
+    await waitFor(() => expect(getNode).toHaveBeenCalled());
+    await userEvent.click(await screen.findByRole('button', { name: 'Restart clouduler' }));
+    expect(await screen.findByText(/loses quorum during this restart/i)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Restart n1 anyway' }));
+    await waitFor(() => expect(restartNode).toHaveBeenCalledWith('n1'));
+  });
+
+  it('does not call the api when the confirm is cancelled', async () => {
+    renderNodeDetail();
+    await userEvent.click(await screen.findByRole('button', { name: 'Restart docker' }));
+    await userEvent.click(await screen.findByRole('button', { name: /cancel/i }));
+    expect(restartNodeDocker).not.toHaveBeenCalled();
+  });
+
+  it('shows progress after a docker restart, then reports success once docker reconnects', async () => {
+    renderNodeDetail();
+    await userEvent.click(await screen.findByRole('button', { name: 'Restart docker' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Restart docker on n1' }));
+    await waitFor(() => expect(restartNodeDocker).toHaveBeenCalledWith('n1'));
+    expect(await screen.findByText('Restarting docker on n1')).toBeInTheDocument();
+    // First poll sees docker down, a later one sees it back.
+    getNode.mockResolvedValue(detail({}, { docker_connected: false }));
+    await new Promise((r) => setTimeout(r, 2300));
+    getNode.mockResolvedValue(detail());
+    expect(await screen.findByText('Docker on n1 is back.', {}, { timeout: 8000 })).toBeInTheDocument();
+    expect(screen.queryByText('Restarting docker on n1')).not.toBeInTheDocument();
+  }, 20_000);
+
+  it('shows the error and no progress when the restart request fails', async () => {
+    restartNodeDocker.mockRejectedValue(new Error('no systemd'));
+    renderNodeDetail();
+    await userEvent.click(await screen.findByRole('button', { name: 'Restart docker' }));
+    await userEvent.click(await screen.findByRole('button', { name: 'Restart docker on n1' }));
+    await waitFor(() => expect(restartNodeDocker).toHaveBeenCalled());
+    expect(screen.queryByText('Restarting docker on n1')).not.toBeInTheDocument();
   });
 });

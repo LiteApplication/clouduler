@@ -31,6 +31,8 @@ pub fn router() -> Router<AppState> {
         .route("/api/nodes/{name}/metrics/history", get(metrics_history))
         .route("/api/nodes/{name}/logs", get(logs))
         .route("/api/nodes/{name}/interfaces", get(interfaces))
+        .route("/api/nodes/{name}/restart", post(restart_daemon))
+        .route("/api/nodes/{name}/restart-docker", post(restart_docker))
         // Node-to-node only, HMAC authenticated: what `detail`/`interfaces` forward to for another node.
         .route("/api/nodes/internal/{name}/usage", get(internal_usage))
         .route(
@@ -38,6 +40,14 @@ pub fn router() -> Router<AppState> {
             get(internal_metrics_history),
         )
         .route("/api/nodes/internal/{name}/logs", get(internal_logs))
+        .route(
+            "/api/nodes/internal/{name}/restart",
+            post(internal_restart_daemon),
+        )
+        .route(
+            "/api/nodes/internal/{name}/restart-docker",
+            post(internal_restart_docker),
+        )
         .route(
             "/api/nodes/internal/{name}/log-tail",
             get(internal_log_tail),
@@ -105,6 +115,10 @@ pub(crate) struct ResourceUsage {
     pub(crate) drives: Vec<DriveSpace>,
     /// False for the zeroed default returned when neither a local read nor forwarding succeeded.
     pub(crate) local: bool,
+    /// Whether the node's daemon has a live docker connection; false while an operator-requested
+    /// docker restart is running.
+    #[serde(default)]
+    pub(crate) docker_connected: bool,
 }
 
 #[derive(Deserialize)]
@@ -203,7 +217,7 @@ async fn metrics(_identity: Identity, State(state): State<AppState>) -> Json<Vec
             let cluster_state = &cluster_state;
             async move {
                 let usage = if node.name == state.node_name {
-                    local_resource_usage(&node.drives)
+                    local_usage(state, &node.drives).await
                 } else {
                     internal_peer::fetch_json_within::<ResourceUsage>(
                         state,
@@ -271,6 +285,9 @@ pub(crate) struct NodeDetail {
     pub(crate) drives: Vec<String>,
     pub(crate) container_count: usize,
     pub(crate) usage: ResourceUsage,
+    /// Whether restarting this node's daemon would leave fewer reachable managers than a raft
+    /// majority needs, so the cluster would be briefly without quorum.
+    pub(crate) restart_breaks_quorum: bool,
 }
 
 async fn detail(
@@ -300,11 +317,12 @@ pub(crate) async fn node_detail(state: &AppState, name: String) -> Result<NodeDe
             drives: Vec::new(),
             container_count: 0,
             usage: ResourceUsage::default(),
+            restart_breaks_quorum: false,
         });
     };
 
     let usage = if name == state.node_name {
-        local_resource_usage(&node.drives)
+        local_usage(state, &node.drives).await
     } else if cluster_state.unreachable.contains(&name) {
         // Already known down: skip the round trip instead of paying its timeout on every poll.
         ResourceUsage::default()
@@ -325,7 +343,27 @@ pub(crate) async fn node_detail(state: &AppState, name: String) -> Result<NodeDe
         drives: node.drives.keys().cloned().collect(),
         container_count: cluster_state.assignments_on(&name).count(),
         usage,
+        restart_breaks_quorum: restart_breaks_quorum(&cluster_state, &name),
     })
+}
+
+/// Managers are the raft voters. Restarting `node` takes it away for a moment, so this is whether
+/// the other managers still reachable are fewer than a majority of all of them.
+pub(crate) fn restart_breaks_quorum(state: &cl_raft::state::ClusterState, node: &str) -> bool {
+    let managers = || {
+        state
+            .nodes
+            .values()
+            .filter(|n| matches!(n.role, cl_raft::state::Role::Manager))
+    };
+    if !managers().any(|n| n.name == node) || state.unreachable.contains(node) {
+        return false;
+    }
+    let needed = managers().count() / 2 + 1;
+    let others_up = managers()
+        .filter(|n| n.name != node && !state.unreachable.contains(&n.name))
+        .count();
+    others_up < needed
 }
 
 fn internal_usage_path(name: &str) -> String {
@@ -340,7 +378,17 @@ async fn internal_usage(_auth: InternalAuth, State(state): State<AppState>) -> J
         .get(&state.node_name)
         .map(|n| n.drives.clone())
         .unwrap_or_default();
-    Json(local_resource_usage(&drives))
+    Json(local_usage(&state, &drives).await)
+}
+
+/// `local_resource_usage` plus what only the daemon's own state knows.
+async fn local_usage(
+    state: &AppState,
+    drives: &std::collections::BTreeMap<String, std::path::PathBuf>,
+) -> ResourceUsage {
+    let mut usage = local_resource_usage(drives);
+    usage.docker_connected = state.docker.is_connected().await && !state.docker.is_restarting();
+    usage
 }
 
 pub(crate) fn local_resource_usage(
@@ -359,6 +407,7 @@ pub(crate) fn local_resource_usage(
         version: cl_config::version().to_string(),
         drives: node_metrics::drive_space(drives),
         local: true,
+        docker_connected: false,
     }
 }
 
@@ -423,6 +472,133 @@ async fn internal_interfaces(
 ) -> Json<Vec<String>> {
     Json(local_interfaces())
 }
+
+fn internal_restart_path(name: &str) -> String {
+    format!("/api/nodes/internal/{name}/restart")
+}
+
+fn internal_restart_docker_path(name: &str) -> String {
+    format!("/api/nodes/internal/{name}/restart-docker")
+}
+
+async fn require_known_node(state: &AppState, name: &str) -> Result<(), ApiError> {
+    if state.cluster.snapshot().await.nodes.contains_key(name) {
+        Ok(())
+    } else {
+        Err(ApiError::NotFound(format!("no node {name}")))
+    }
+}
+
+/// Restarts the clouduler daemon on a node: the node's own clean shutdown, relaunched by the
+/// unit's `Restart=always`. Answers 202 before the process goes down.
+async fn restart_daemon(
+    _admin: RequireAdmin,
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    require_known_node(&state, &name).await?;
+    if name == state.node_name {
+        schedule_daemon_shutdown(&state);
+    } else {
+        internal_peer::post_empty(&state, &name, &internal_restart_path(&name)).await?;
+    }
+    Ok(StatusCode::ACCEPTED)
+}
+
+async fn internal_restart_daemon(
+    _auth: InternalAuth,
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    if name != state.node_name {
+        return Err(ApiError::Conflict(format!("this node is {}, not {name}", state.node_name)));
+    }
+    schedule_daemon_shutdown(&state);
+    Ok(StatusCode::ACCEPTED)
+}
+
+/// Shuts down only after the response has left: the caller may be this very process.
+fn schedule_daemon_shutdown(state: &AppState) {
+    let shutdown = state.shutdown.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+        let _ = shutdown.send(());
+    });
+}
+
+/// Restarts the docker engine on a node. Containers stay assigned to it and come back when the
+/// engine does; the restart is not counted toward the crash-loop reschedule threshold.
+async fn restart_docker(
+    _admin: RequireAdmin,
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    require_known_node(&state, &name).await?;
+    if name == state.node_name {
+        begin_docker_restart(&state)?;
+    } else {
+        internal_peer::post_empty(&state, &name, &internal_restart_docker_path(&name)).await?;
+    }
+    Ok(StatusCode::ACCEPTED)
+}
+
+async fn internal_restart_docker(
+    _auth: InternalAuth,
+    State(state): State<AppState>,
+    Path(name): Path<String>,
+) -> Result<StatusCode, ApiError> {
+    if name != state.node_name {
+        return Err(ApiError::Conflict(format!("this node is {}, not {name}", state.node_name)));
+    }
+    begin_docker_restart(&state)?;
+    Ok(StatusCode::ACCEPTED)
+}
+
+/// Checks the preconditions, then runs `systemctl restart docker` in the background. Never
+/// restart the daemon's own unit from here: the daemon would kill itself mid-command.
+fn begin_docker_restart(state: &AppState) -> Result<(), ApiError> {
+    if !std::path::Path::new("/run/systemd/system").exists() {
+        return Err(ApiError::Conflict(
+            "this node does not run systemd, so docker cannot be restarted from here".into(),
+        ));
+    }
+    let docker = state.docker.clone();
+    if !docker.begin_restart() {
+        return Err(ApiError::Conflict("docker is already being restarted on this node".into()));
+    }
+    tokio::spawn(async move {
+        // Restarting the service is enough with socket activation: docker.socket stays up.
+        let run = tokio::process::Command::new("systemctl")
+            .args(["restart", "docker"])
+            .output();
+        match tokio::time::timeout(DOCKER_RESTART_TIMEOUT, run).await {
+            Ok(Ok(out)) if out.status.success() => {}
+            Ok(Ok(out)) => warn!(
+                status = %out.status,
+                stderr = %String::from_utf8_lossy(&out.stderr).trim(),
+                "systemctl restart docker failed"
+            ),
+            Ok(Err(e)) => warn!(error = %e, "could not run systemctl restart docker"),
+            Err(_) => warn!("systemctl restart docker timed out"),
+        }
+        // Reconnect now instead of waiting for the periodic reconnect loop.
+        for _ in 0..30 {
+            if let Ok(client) = cl_docker::Docker::connect() {
+                if client.ping().await.is_ok() {
+                    docker.set(Some(client)).await;
+                    break;
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        }
+        // Containers can still be coming back for a while after the engine answers.
+        docker.finish_restart(DOCKER_RESTART_GRACE);
+    });
+    Ok(())
+}
+
+const DOCKER_RESTART_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(180);
+const DOCKER_RESTART_GRACE: std::time::Duration = std::time::Duration::from_secs(120);
 
 #[derive(Deserialize)]
 struct AddNodeRequest {
@@ -614,4 +790,47 @@ async fn submit(state: &AppState, request: ClusterRequest) -> Result<(), ApiErro
         return Err(ApiError::Conflict(msg));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cl_raft::state::{ClusterState, NodeState, Role};
+
+    fn cluster(roles: &[(&str, Role)], down: &[&str]) -> ClusterState {
+        let mut state = ClusterState::default();
+        for (i, (name, role)) in roles.iter().enumerate() {
+            let addr = std::net::SocketAddr::from(([10, 0, 0, i as u8 + 1], 7373));
+            state.nodes.insert(
+                name.to_string(),
+                NodeState::new(*name, uuid::Uuid::from_u128(i as u128 + 1), *role, addr),
+            );
+        }
+        state.unreachable = down.iter().map(|n| n.to_string()).collect();
+        state
+    }
+
+    #[test]
+    fn restarting_a_manager_of_three_with_all_up_keeps_quorum() {
+        let s = cluster(&[("a", Role::Manager), ("b", Role::Manager), ("c", Role::Manager)], &[]);
+        assert!(!restart_breaks_quorum(&s, "a"));
+    }
+
+    #[test]
+    fn restarting_a_manager_of_three_with_one_down_breaks_quorum() {
+        let s = cluster(&[("a", Role::Manager), ("b", Role::Manager), ("c", Role::Manager)], &["c"]);
+        assert!(restart_breaks_quorum(&s, "a"));
+    }
+
+    #[test]
+    fn restarting_the_only_manager_breaks_quorum() {
+        let s = cluster(&[("a", Role::Manager)], &[]);
+        assert!(restart_breaks_quorum(&s, "a"));
+    }
+
+    #[test]
+    fn restarting_a_worker_never_breaks_quorum() {
+        let s = cluster(&[("a", Role::Manager), ("w", Role::Worker)], &[]);
+        assert!(!restart_breaks_quorum(&s, "w"));
+    }
 }

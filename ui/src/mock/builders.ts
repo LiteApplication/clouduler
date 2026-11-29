@@ -191,6 +191,7 @@ export class ScenarioBuilder {
           memory_total_bytes: total,
           memory_used_bytes: Math.round(total * ((n.memUsedPercent ?? 38 + i * 6) / 100)),
           uptime_seconds: 86400 * (12 + i * 3) + 3600,
+          docker_connected: true,
           version: n.version ?? '0.9.10',
           drives: Object.entries(drives).map(([drive, path]) => ({
             drive,

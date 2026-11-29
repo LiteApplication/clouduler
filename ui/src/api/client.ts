@@ -260,6 +260,10 @@ export const api = {
   setAvailability: (name: string, availability: 'active' | 'drain') =>
     patch<void>(`/api/nodes/${encodeURIComponent(name)}`, { availability }),
   removeNode: (name: string) => del<void>(`/api/nodes/${encodeURIComponent(name)}`),
+  /** Restart the clouduler daemon on a node; the node comes back by itself. */
+  restartNode: (name: string) => post<void>(`/api/nodes/${encodeURIComponent(name)}/restart`),
+  /** Restart the docker engine on a node; its containers stay assigned to it. */
+  restartNodeDocker: (name: string) => post<void>(`/api/nodes/${encodeURIComponent(name)}/restart-docker`),
 
   // stacks
   getStack: (name: string) => get<StackDetailResponse>(`/api/stacks/${encodeURIComponent(name)}`),

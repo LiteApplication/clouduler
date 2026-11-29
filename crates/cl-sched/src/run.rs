@@ -715,7 +715,12 @@ impl Scheduler {
 
     /// Records this sweep's restart of `id` and reports whether it has now
     /// happened `CRASH_LOOP_THRESHOLD` times within `CRASH_LOOP_WINDOW`.
+    /// Restarts during a deliberate docker restart (and its grace) are not recorded.
     async fn note_restart_and_check_crash_loop(&self, id: &InstanceId) -> bool {
+        // An operator restarting docker kills every container on purpose: not a crash loop.
+        if self.docker.restart_expected() {
+            return false;
+        }
         let now = Instant::now();
         let mut restarts = self.restarts.write().await;
         let deque = restarts.entry(id.clone()).or_default();

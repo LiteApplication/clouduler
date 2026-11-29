@@ -128,13 +128,15 @@ curl -N -H "Authorization: Bearer $KEY" \
 | GET | `/api/nodes` | user | none | `[{name, role, availability, reachable, container_count}]` | |
 | POST | `/api/nodes` | admin | `{name, role, rpc_addr, drives, labels}` | 201 | `role` is `manager` or `worker`; `rpc_addr` is `ip:port`. Upserts the node. |
 | GET | `/api/nodes/metrics` | user | none | `[{name, container_count, usage}]` | Unreachable nodes skipped. |
-| GET | `/api/nodes/{name}` | user | none | `{name, role, availability, reachable, drives, container_count, usage}` | |
+| GET | `/api/nodes/{name}` | user | none | `{name, role, availability, reachable, drives, container_count, usage, restart_breaks_quorum}` | `usage.docker_connected` is whether that node's daemon has a docker connection (false while a docker restart runs). `restart_breaks_quorum` is true when restarting the node's daemon would leave fewer reachable managers than a raft majority. |
 | PATCH | `/api/nodes/{name}` | admin | `{"availability": "active"}` or `"drain"` | empty on success | |
 | DELETE | `/api/nodes/{name}` | admin | none | empty on success | Removes the node from the config and validates the result. |
 | POST | `/api/nodes/join-command` | admin | `{name, role?, address?}` | `{command, key_id, address, fingerprint}` | Mints a key named `join <name>`, shown in the command once. |
 | GET | `/api/nodes/{name}/metrics/history` | user | none | `[{at, cpu_percent, memory_used_bytes}]` | Last 120 samples, 5 s apart. |
 | GET | `/api/nodes/{name}/interfaces` | user | none | `["eth0", ...]` | |
 | GET | `/api/nodes/{name}/logs` | admin | none | SSE `log` | Daemon logs. |
+| POST | `/api/nodes/{name}/restart` | admin | none | 202 | Restarts the clouduler daemon on that node (forwarded to it if it is another node): a clean shutdown half a second after the answer, then the service manager starts it again. Never blocked for quorum; use `restart_breaks_quorum` to warn first. 404 for an unknown node, 503 if the node cannot be reached. |
+| POST | `/api/nodes/{name}/restart-docker` | admin | none | 202 | Runs `systemctl restart docker` on that node in the background. Containers stay assigned to the node, and their exits during the restart (and 2 minutes after) do not count toward crash-loop rescheduling. 409 when the node has no systemd or a docker restart is already running. |
 
 ### Stacks
 

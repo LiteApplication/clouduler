@@ -1,7 +1,7 @@
 // /nodes/:name: one node's health, resources, config and logs, plus the
 // drain / activate / retire actions.
 
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { api, ApiError, nodeLogsUrl } from '../../api/client';
 import type { NodeAddress, NodeDetail as NodeDetailT, NodeLogLine } from '../../api/types';
@@ -15,6 +15,13 @@ import { useInstances } from '../../state/instancesStore';
 import { useClusterState } from '../../state/store';
 import { useConfigDraft } from '../config/draft';
 
+type RestartKind = 'daemon' | 'docker';
+
+const RESTART_POLL_MS = 2000;
+const RESTART_TIMEOUT_MS: Record<RestartKind, number> = { daemon: 180_000, docker: 120_000 };
+/** Without a start time or a down reading to wait for, a node that answers this long after the request counts as back. */
+const RESTART_SETTLE_MS = 20_000;
+
 export function NodeDetail() {
   const { name = '' } = useParams();
   const navigate = useNavigate();
@@ -25,7 +32,18 @@ export function NodeDetail() {
   const toast = useToast();
   const [detail, setDetail] = useState<NodeDetailT | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [restarting, setRestarting] = useState<RestartKind | null>(null);
   const { draft } = useConfigDraft();
+  // The restart watcher outlives renders: it reads the freshest cluster state and stops on unmount.
+  const clusterRef = useRef(cluster);
+  clusterRef.current = cluster;
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -76,6 +94,89 @@ export function NodeDetail() {
     }
   };
 
+  /** Polls until the node is back (daemon: reachable with a newer start time, docker: reconnected), or gives up. */
+  const watchRestart = async (kind: RestartKind, baseStartedAt: number) => {
+    const began = Date.now();
+    let sawDown = false;
+    while (mounted.current && Date.now() - began < RESTART_TIMEOUT_MS[kind]) {
+      await new Promise((r) => setTimeout(r, RESTART_POLL_MS));
+      if (!mounted.current) return;
+      let d: NodeDetailT;
+      try {
+        d = await api.getNode(name);
+      } catch {
+        // The node serving this page is the one restarting: the connection drops, keep asking.
+        sawDown = true;
+        continue;
+      }
+      if (!mounted.current) return;
+      setDetail(d);
+      const elapsed = Date.now() - began;
+      let back: boolean;
+      if (kind === 'docker') {
+        if (d.usage.docker_connected === false) sawDown = true;
+        back = d.usage.docker_connected === true && (sawDown || elapsed >= RESTART_SETTLE_MS);
+      } else {
+        if (!d.reachable) sawDown = true;
+        const startedAt = clusterRef.current?.nodes[name]?.started_at ?? 0;
+        const restarted = baseStartedAt > 0 ? startedAt > baseStartedAt : elapsed >= RESTART_SETTLE_MS;
+        back = d.reachable && (sawDown || restarted);
+      }
+      if (back) {
+        setRestarting(null);
+        toast(kind === 'daemon' ? `${name} is back.` : `Docker on ${name} is back.`);
+        return;
+      }
+    }
+    if (!mounted.current) return;
+    setRestarting(null);
+    toast(
+      kind === 'daemon'
+        ? `${name} did not come back in time. Check its service logs.`
+        : `Docker on ${name} did not reconnect in time. Check \`systemctl status docker\` on the node.`,
+      { tone: 'danger' },
+    );
+  };
+
+  const restart = async (kind: RestartKind) => {
+    const breaksQuorum = kind === 'daemon' && !!detail?.restart_breaks_quorum;
+    const ok = await confirm(
+      kind === 'daemon'
+        ? {
+            title: `Restart clouduler on ${name}?`,
+            body: (
+              <>
+                {breaksQuorum && (
+                  <Banner tone="danger" title="The cluster loses quorum during this restart">
+                    Too few other managers are reachable to keep a majority while {name} is down. Nothing can be scheduled or changed
+                    until it is back, and if it does not come back the cluster stays stuck. Containers already running keep running.
+                  </Banner>
+                )}
+                <p>The daemon stops and the service manager starts it again, usually within a few seconds. Running containers are not touched.</p>
+              </>
+            ),
+            confirmLabel: breaksQuorum ? `Restart ${name} anyway` : `Restart clouduler on ${name}`,
+            confirmVariant: breaksQuorum ? 'danger' : 'primary',
+          }
+        : {
+            title: `Restart docker on ${name}?`,
+            body: 'Every container on this node stops and starts again with the engine. They stay on this node, and the restart does not count as a crash loop.',
+            confirmLabel: `Restart docker on ${name}`,
+            confirmVariant: 'danger',
+          },
+    );
+    if (!ok) return;
+    const base = clusterRef.current?.nodes[name]?.started_at ?? 0;
+    try {
+      await (kind === 'daemon' ? api.restartNode(name) : api.restartNodeDocker(name));
+    } catch (e) {
+      toast(e instanceof ApiError ? e.message : 'Could not restart.', { tone: 'danger' });
+      return;
+    }
+    setRestarting(kind);
+    void watchRestart(kind, base);
+  };
+
   const retire = async () => {
     const ok = await confirm({
       title: `Remove ${name}?`,
@@ -110,11 +211,19 @@ export function NodeDetail() {
         sub={<code>{node?.rpc_addr ?? 'not yet reachable'}</code>}
         actions={
           isAdmin && node && (
-            node.availability === 'active' ? (
-              <Button icon="pause" onClick={() => void setAvailability('drain')}>Drain {name}</Button>
-            ) : (
-              <Button variant="primary" icon="play" onClick={() => void setAvailability('active')}>Activate {name}</Button>
-            )
+            <>
+              <Button icon="restart" loading={restarting === 'docker'} disabled={restarting !== null} onClick={() => void restart('docker')}>
+                Restart docker
+              </Button>
+              <Button icon="restart" loading={restarting === 'daemon'} disabled={restarting !== null} onClick={() => void restart('daemon')}>
+                Restart clouduler
+              </Button>
+              {node.availability === 'active' ? (
+                <Button icon="pause" onClick={() => void setAvailability('drain')}>Drain {name}</Button>
+              ) : (
+                <Button variant="primary" icon="play" onClick={() => void setAvailability('active')}>Activate {name}</Button>
+              )}
+            </>
           )
         }
       />
@@ -125,7 +234,14 @@ export function NodeDetail() {
       </div>
 
       <div className="stack">
-        {error && <Banner tone="warn">{error}</Banner>}
+        {restarting && (
+          <Banner tone="info" title={restarting === 'daemon' ? `Restarting clouduler on ${name}` : `Restarting docker on ${name}`}>
+            {restarting === 'daemon'
+              ? 'Waiting for the node to come back. This page keeps polling, even if the node serving it is the one restarting.'
+              : 'Waiting for docker to answer again. Containers on this node restart with it.'}
+          </Banner>
+        )}
+        {error && !restarting && <Banner tone="warn">{error}</Banner>}
         {diskOver && (
           <Banner tone="danger" title="Disk almost full">
             {diskOver.drive} has {formatBytes(diskOver.free_bytes)} left. Free some space or move volumes elsewhere.
