@@ -68,6 +68,9 @@ pub fn redirect_https(host: &str, path_and_query: &str) -> http::response::Build
 /// Strips `prefix` from the front of `path`. Leaves the path untouched if it
 /// doesn't start with the prefix, and always leaves a leading `/`.
 pub fn strip_prefix(path: &str, prefix: &str) -> String {
+    if !crate::route::prefix_matches(prefix, path) {
+        return path.to_string();
+    }
     match path.strip_prefix(prefix) {
         Some("") => "/".to_string(),
         Some(rest) if rest.starts_with('/') => rest.to_string(),
@@ -221,6 +224,7 @@ mod tests {
         assert_eq!(strip_prefix("/api/v1/things", "/api"), "/v1/things");
         assert_eq!(strip_prefix("/api", "/api"), "/");
         assert_eq!(strip_prefix("/other", "/api"), "/other");
+        assert_eq!(strip_prefix("/apix", "/api"), "/apix");
     }
 
     fn cors_policy(origins: &[&str]) -> CorsPolicy {

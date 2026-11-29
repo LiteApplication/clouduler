@@ -383,6 +383,36 @@ fn merge_cookie_headers(headers: &mut hyper::HeaderMap) {
     }
 }
 
+/// Refuses paths with dot segments or encoded slashes (400) and rewrites
+/// repeated slashes to one, so routing, the gates and the backend all see the
+/// same path.
+fn canonicalize_request_path(req: &mut Request<Incoming>) -> Option<Response<ProxyBody>> {
+    if let Err(e) = crate::route::check_path(req.uri().path()) {
+        let why = match e {
+            crate::route::PathReject::DotSegment => "path contains dot segments",
+            crate::route::PathReject::EncodedSlash => "path contains an encoded slash",
+        };
+        return Some(status_response(StatusCode::BAD_REQUEST, why));
+    }
+    let collapsed = crate::route::collapse_slashes(req.uri().path());
+    if let std::borrow::Cow::Owned(new_path) = collapsed {
+        let pq = match req.uri().query() {
+            Some(q) => format!("{new_path}?{q}"),
+            None => new_path,
+        };
+        let Ok(pq) = pq.parse::<http::uri::PathAndQuery>() else {
+            return Some(status_response(StatusCode::BAD_REQUEST, "invalid path"));
+        };
+        let mut parts = req.uri().clone().into_parts();
+        parts.path_and_query = Some(pq);
+        match http::Uri::from_parts(parts) {
+            Ok(uri) => *req.uri_mut() = uri,
+            Err(_) => return Some(status_response(StatusCode::BAD_REQUEST, "invalid path")),
+        }
+    }
+    None
+}
+
 fn route_for(routes: &RouteTable, req: &Request<Incoming>) -> Option<Arc<Route>> {
     let host = req.headers().get(HOST).and_then(|v| v.to_str().ok())?;
     routes.lookup(host, req.uri().path())
@@ -584,6 +614,11 @@ async fn handle_http(
         return Ok(gate.handle_portal(&req, &routes, "http", peer.ip()).await);
     }
 
+    if let Some(resp) = canonicalize_request_path(&mut req) {
+        return Ok(resp);
+    }
+    let path = req.uri().path().to_string();
+
     let Some(route) = route_for(&routes, &req) else {
         return Ok(not_found(&host, &path));
     };
@@ -650,7 +685,6 @@ async fn handle_https(
         .and_then(|v| v.to_str().ok())
         .unwrap_or("")
         .to_string();
-    let path = req.uri().path().to_string();
 
     if let Some(gate) = backends
         .auth_gate
@@ -659,6 +693,11 @@ async fn handle_https(
     {
         return Ok(gate.handle_portal(&req, &routes, "https", peer.ip()).await);
     }
+
+    if let Some(resp) = canonicalize_request_path(&mut req) {
+        return Ok(resp);
+    }
+    let path = req.uri().path().to_string();
 
     let Some(route) = route_for(&routes, &req) else {
         return Ok(not_found(&host, &path));
@@ -1196,3 +1235,4 @@ mod tests {
         assert!(wants_trailers(&h));
     }
 }
+

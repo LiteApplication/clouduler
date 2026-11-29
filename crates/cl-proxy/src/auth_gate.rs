@@ -83,6 +83,9 @@ pub const PORTAL_COOKIE_NAME: &str = "cl_proxy_portal";
 pub const LOGIN_COOKIE_NAME: &str = "cl_proxy_login";
 const LOGIN_COOKIE_PATH: &str = "/callback";
 const LOGIN_SEAL_CONTEXT: &str = "proxy-login";
+const REMEMBER_SEAL_CONTEXT: &str = "proxy-remember-confirm";
+/// How long the confirmation page's token stays valid.
+const REMEMBER_CONFIRM_TTL: u64 = 10 * 60;
 const METADATA_TTL: Duration = Duration::from_secs(3600);
 const LOGIN_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 /// How long a portal-to-app token may wait to be spent. It only has to
@@ -248,6 +251,23 @@ impl AuthGate {
             .as_ref()
             .is_some_and(|a| a.remembers_ip(net))
             .then(|| net.to_string())
+    }
+
+    /// The "remember this address?" page, whose form carries a token only
+    /// this node's cluster key could have produced for this client address.
+    fn confirm_remember(&self, settings: &ProxyAuthConfig, offer: &RememberOffer) -> Response<ProxyBody> {
+        let Some(key) = self.key() else {
+            return status_response(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "this node holds no cluster key",
+            );
+        };
+        let Some(token) =
+            make_remember_token(&key, offer.ip, offer.callback.as_deref(), now_unix())
+        else {
+            return bad_gateway("cannot seal confirmation");
+        };
+        confirm_remember_page(settings, offer, &token)
     }
 
     fn remember_offer(
@@ -567,21 +587,57 @@ impl AuthGate {
             }
             (&Method::GET | &Method::HEAD, "/start") => {
                 let wants = params.get("remember").is_some_and(|v| v == "1");
-                let confirmed = params.get("confirm").is_some_and(|v| v == "1");
                 // The checkbox is only a request: whether this address may be
-                // saved is decided again here, from the socket peer.
+                // saved is decided again here, from the socket peer, and a GET
+                // can only ever show the confirmation page. Saving needs the
+                // POST that page carries.
                 match offer.as_ref().filter(|_| wants) {
-                    Some(offer) if !confirmed => confirm_remember_page(&settings, offer),
-                    remember => {
+                    Some(offer) => self.confirm_remember(&settings, offer),
+                    None => {
                         self.start_login(
                             &settings,
                             &portal,
                             safe_callback.as_ref().map(|c| c.url.clone()),
-                            remember.map(|o| o.ip.to_string()),
+                            None,
                         )
                         .await
                     }
                 }
+            }
+            (&Method::POST, "/start") => {
+                let Some(offer) = offer.as_ref() else {
+                    return status_response(StatusCode::NOT_FOUND, "not found");
+                };
+                if !same_origin_post(req.headers(), &portal) {
+                    return message_page(
+                        StatusCode::FORBIDDEN,
+                        &settings,
+                        "Request refused",
+                        "This request did not come from the confirmation page.",
+                        None,
+                    );
+                }
+                let valid = self.key().is_some_and(|key| {
+                    params.get("csrf").is_some_and(|t| {
+                        check_remember_token(&key, t, offer.ip, offer.callback.as_deref(), now_unix())
+                    })
+                });
+                if !valid {
+                    return message_page(
+                        StatusCode::FORBIDDEN,
+                        &settings,
+                        "Confirmation expired",
+                        "This confirmation is no longer valid. Go back and sign in again.",
+                        None,
+                    );
+                }
+                self.start_login(
+                    &settings,
+                    &portal,
+                    safe_callback.as_ref().map(|c| c.url.clone()),
+                    Some(offer.ip.to_string()),
+                )
+                .await
             }
             (&Method::GET | &Method::HEAD, "/callback") => {
                 self.finish_login(req, routes, &settings, &portal, &network, peer)
@@ -1021,6 +1077,9 @@ fn parse_callback(raw: &str, routes: &RouteTable, network: &str) -> Option<Callb
         return None;
     }
     let uri: Uri = raw.parse().ok()?;
+    if crate::route::check_path(uri.path()).is_err() {
+        return None;
+    }
     let scheme = uri.scheme_str()?;
     if scheme != "https" && scheme != "http" {
         return None;
@@ -1036,6 +1095,11 @@ fn parse_callback(raw: &str, routes: &RouteTable, network: &str) -> Option<Callb
     let host = authority.as_str().to_ascii_lowercase();
     let route = routes.lookup(&host, uri.path())?;
     if route.options.network.as_deref() != Some(network) {
+        return None;
+    }
+    // The one-time token and the session cookie travel to this address, so
+    // plain http is only for a route the operator published without TLS.
+    if scheme == "http" && route.tls {
         return None;
     }
     route
@@ -1376,6 +1440,9 @@ fn on_color(hex: &str) -> &'static str {
 /// Shell shared by every gate page; `{{NAME}}` tokens are filled in by `page`.
 const PAGE_TEMPLATE: &str = include_str!("auth_gate_page.html");
 
+/// Body of the "remember this IP address?" confirmation page.
+const CONFIRM_TEMPLATE: &str = include_str!("auth_gate_confirm.html");
+
 fn page(
     status: StatusCode,
     settings: &ProxyAuthConfig,
@@ -1461,31 +1528,91 @@ fn callback_input(callback: Option<&str>) -> String {
         .unwrap_or_default()
 }
 
-fn confirm_remember_page(settings: &ProxyAuthConfig, offer: &RememberOffer) -> Response<ProxyBody> {
+fn confirm_remember_page(
+    settings: &ProxyAuthConfig,
+    offer: &RememberOffer,
+    token: &str,
+) -> Response<ProxyBody> {
     let skip = match &offer.callback {
         Some(cb) => format!("/start?callback={}", urlencode(cb)),
         None => "/start".to_string(),
     };
-    page(
-        StatusCode::OK,
-        settings,
-        "Remember this IP address?",
-        &format!(
-            "<p>Anyone using <code>{ip}</code> on the {network} network will open protected apps \
-             as you, without signing in, for {lasts}. Only do this on a connection you trust, \
-             not a shared or public one. Signing out here forgets it.</p>\
-             <form method=\"get\" action=\"/start\">{cb}\
-             <input type=\"hidden\" name=\"remember\" value=\"1\">\
-             <input type=\"hidden\" name=\"confirm\" value=\"1\">\
-             <button class=\"btn\" type=\"submit\">Remember it and continue</button></form>\
-             <p class=\"note\"><a href=\"{skip}\">Continue without remembering</a></p>",
-            ip = offer.ip,
-            network = html_escape(&offer.network),
-            lasts = html_escape(&offer.lasts),
-            cb = callback_input(offer.callback.as_deref()),
-            skip = html_escape(&skip),
-        ),
-    )
+    // A POST whose parameters ride in the query string, so the portal needs
+    // no request body parser. `token` is URL-safe base64.
+    let action = match &offer.callback {
+        Some(cb) => format!("/start?remember=1&csrf={token}&callback={}", urlencode(cb)),
+        None => format!("/start?remember=1&csrf={token}"),
+    };
+    // Caller-influenced values go in last, so nothing in them is mistaken
+    // for a placeholder.
+    let body = CONFIRM_TEMPLATE
+        .replace("{{IP}}", &offer.ip.to_string())
+        .replace("{{NETWORK}}", &html_escape(&offer.network))
+        .replace("{{LASTS}}", &html_escape(&offer.lasts))
+        .replace("{{ACTION}}", &html_escape(&action))
+        .replace("{{SKIP}}", &html_escape(&skip));
+    page(StatusCode::OK, settings, "Remember this IP address?", &body)
+}
+
+/// Token the confirmation page's form carries: the client address, callback
+/// and issue time, sealed under the cluster key. Only the portal can mint
+/// one, and it is only useful from the address it was issued to, so a link
+/// crafted by someone else cannot produce a valid submission.
+fn make_remember_token(
+    key: &ClusterKey,
+    ip: IpAddr,
+    callback: Option<&str>,
+    now: u64,
+) -> Option<String> {
+    let payload = serde_json::to_vec(&serde_json::json!({
+        "ip": ip.to_canonical().to_string(),
+        "cb": callback.unwrap_or(""),
+        "ts": now,
+    }))
+    .ok()?;
+    let sealed = Sealed::seal(key, REMEMBER_SEAL_CONTEXT, &payload).ok()?;
+    let raw = base64::engine::general_purpose::STANDARD
+        .decode(sealed.blob)
+        .ok()?;
+    Some(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(raw))
+}
+
+fn check_remember_token(
+    key: &ClusterKey,
+    token: &str,
+    ip: IpAddr,
+    callback: Option<&str>,
+    now: u64,
+) -> bool {
+    let Ok(raw) = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(token) else {
+        return false;
+    };
+    let blob = base64::engine::general_purpose::STANDARD.encode(raw);
+    let Ok(plain) = Sealed::from_blob(blob).open(key, REMEMBER_SEAL_CONTEXT) else {
+        return false;
+    };
+    let Ok(v) = serde_json::from_slice::<serde_json::Value>(&plain) else {
+        return false;
+    };
+    let ts = v.get("ts").and_then(|t| t.as_u64()).unwrap_or(0);
+    v.get("ip").and_then(|s| s.as_str()) == Some(ip.to_canonical().to_string().as_str())
+        && v.get("cb").and_then(|s| s.as_str()) == Some(callback.unwrap_or(""))
+        && ts <= now
+        && now - ts <= REMEMBER_CONFIRM_TTL
+}
+
+/// A browser form submission from the portal itself: `Origin`, when sent,
+/// names the portal, and `Sec-Fetch-Site`, when sent, says same-origin.
+fn same_origin_post(headers: &HeaderMap, portal: &str) -> bool {
+    if let Some(site) = headers.get("sec-fetch-site").and_then(|v| v.to_str().ok()) {
+        if site != "same-origin" {
+            return false;
+        }
+    }
+    match headers.get("origin").and_then(|v| v.to_str().ok()) {
+        Some(origin) => origin.eq_ignore_ascii_case(&format!("https://{portal}")),
+        None => true,
+    }
 }
 
 fn signed_in_page(settings: &ProxyAuthConfig, username: &str) -> Response<ProxyBody> {
@@ -1603,6 +1730,73 @@ mod tests {
         ] {
             assert!(parse_callback(bad, &routes, "public").is_none(), "{bad}");
         }
+    }
+
+    #[test]
+    fn http_callback_only_for_routes_without_tls() {
+        let plain = Route::new(
+            "plain.example.com",
+            None,
+            false,
+            vec![cl_config::Middleware::Authenticated(
+                Authenticated::default(),
+            )],
+            false,
+            "t",
+            vec![],
+        );
+        let mut plain = plain;
+        plain.options.network = Some("public".into());
+        let mut with_plain = vec![plain];
+        with_plain.push({
+            let mut r = Route::new(
+                "app.example.com",
+                None,
+                true,
+                vec![cl_config::Middleware::Authenticated(
+                    Authenticated::default(),
+                )],
+                false,
+                "t",
+                vec![],
+            );
+            r.options.network = Some("public".into());
+            r
+        });
+        let routes = RouteTable::new(with_plain);
+        assert!(parse_callback("http://app.example.com/", &routes, "public").is_none());
+        assert!(parse_callback("https://app.example.com/", &routes, "public").is_some());
+        assert!(parse_callback("http://plain.example.com/", &routes, "public").is_some());
+        assert!(parse_callback("https://app.example.com/a/../b", &routes, "public").is_none());
+    }
+
+    #[test]
+    fn remember_token_is_bound_to_address_callback_and_time() {
+        let key = ClusterKey::generate();
+        let ip: IpAddr = "192.168.1.5".parse().unwrap();
+        let other: IpAddr = "192.168.1.6".parse().unwrap();
+        let cb = Some("https://app.example.com/x");
+        let token = make_remember_token(&key, ip, cb, 1000).unwrap();
+        assert!(check_remember_token(&key, &token, ip, cb, 1000));
+        assert!(check_remember_token(&key, &token, ip, cb, 1000 + REMEMBER_CONFIRM_TTL));
+        assert!(!check_remember_token(&key, &token, ip, cb, 1001 + REMEMBER_CONFIRM_TTL));
+        assert!(!check_remember_token(&key, &token, other, cb, 1000));
+        assert!(!check_remember_token(&key, &token, ip, None, 1000));
+        assert!(!check_remember_token(&ClusterKey::generate(), &token, ip, cb, 1000));
+        assert!(!check_remember_token(&key, "garbage", ip, cb, 1000));
+    }
+
+    #[test]
+    fn post_must_come_from_the_portal() {
+        let mut h = HeaderMap::new();
+        assert!(same_origin_post(&h, "login.example.com"));
+        h.insert("origin", HeaderValue::from_static("https://login.example.com"));
+        assert!(same_origin_post(&h, "login.example.com"));
+        h.insert("origin", HeaderValue::from_static("https://evil.example.net"));
+        assert!(!same_origin_post(&h, "login.example.com"));
+        let mut h = HeaderMap::new();
+        h.insert("sec-fetch-site", HeaderValue::from_static("cross-site"));
+        assert!(!same_origin_post(&h, "login.example.com"));
     }
 
     #[test]

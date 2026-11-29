@@ -177,7 +177,7 @@ impl Route {
 
     fn matches_path(&self, path: &str) -> bool {
         match &self.path_prefix {
-            Some(prefix) => path.starts_with(prefix.as_str()),
+            Some(prefix) => prefix_matches(prefix, path),
             None => true,
         }
     }
@@ -311,6 +311,10 @@ impl RouteTable {
     pub fn lookup(&self, host: &str, path: &str) -> Option<Arc<Route>> {
         let snap = self.snapshot.load();
         let host = host.split(':').next().unwrap_or(host);
+        // Match on the same collapsed path the server forwards, so a route
+        // cannot be picked by one spelling and served under another.
+        let collapsed = collapse_slashes(path);
+        let path = collapsed.as_ref();
 
         if let Some(candidates) = snap.exact.get(host) {
             if let Some(r) = best_path_match(candidates, path) {
@@ -334,6 +338,92 @@ impl RouteTable {
         }
         best
     }
+}
+
+/// True when `prefix` covers `path` on a segment boundary: `/admin` matches
+/// `/admin`, `/admin/` and `/admin/x` but not `/adminx`. A prefix that ends in
+/// `/` matches by plain string prefix.
+pub(crate) fn prefix_matches(prefix: &str, path: &str) -> bool {
+    match path.strip_prefix(prefix) {
+        Some(rest) => prefix.ends_with('/') || rest.is_empty() || rest.starts_with('/'),
+        None => false,
+    }
+}
+
+/// Collapses runs of `/` into one.
+pub fn collapse_slashes(path: &str) -> std::borrow::Cow<'_, str> {
+    if !path.contains("//") {
+        return std::borrow::Cow::Borrowed(path);
+    }
+    let mut out = String::with_capacity(path.len());
+    let mut prev_slash = false;
+    for c in path.chars() {
+        if c == '/' {
+            if prev_slash {
+                continue;
+            }
+            prev_slash = true;
+        } else {
+            prev_slash = false;
+        }
+        out.push(c);
+    }
+    std::borrow::Cow::Owned(out)
+}
+
+fn hex_val(b: u8) -> Option<u8> {
+    match b {
+        b'0'..=b'9' => Some(b - b'0'),
+        b'a'..=b'f' => Some(b - b'a' + 10),
+        b'A'..=b'F' => Some(b - b'A' + 10),
+        _ => None,
+    }
+}
+
+fn percent_decode_lossy(s: &str) -> Vec<u8> {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            if let (Some(h), Some(l)) = (hex_val(b[i + 1]), hex_val(b[i + 2])) {
+                out.push(h * 16 + l);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    out
+}
+
+/// Why a request path is refused before routing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PathReject {
+    /// A `.` or `..` segment, literal or percent-encoded.
+    DotSegment,
+    /// An encoded slash (`%2f`, `%5c`) or a raw backslash.
+    EncodedSlash,
+}
+
+/// Checks a request path for ambiguity that a backend might resolve
+/// differently from the proxy: dot segments and encoded slashes are refused.
+pub fn check_path(path: &str) -> std::result::Result<(), PathReject> {
+    if path.contains('\\') {
+        return Err(PathReject::EncodedSlash);
+    }
+    let lower = path.to_ascii_lowercase();
+    if lower.contains("%2f") || lower.contains("%5c") {
+        return Err(PathReject::EncodedSlash);
+    }
+    for seg in path.split('/') {
+        let decoded = percent_decode_lossy(seg);
+        if decoded == b"." || decoded == b".." {
+            return Err(PathReject::DotSegment);
+        }
+    }
+    Ok(())
 }
 
 fn best_path_match(candidates: &[Arc<Route>], path: &str) -> Option<Arc<Route>> {
@@ -393,6 +483,41 @@ mod tests {
             "test",
             backends,
         )
+    }
+
+    #[test]
+    fn prefix_matches_on_segment_boundaries() {
+        assert!(prefix_matches("/admin", "/admin"));
+        assert!(prefix_matches("/admin", "/admin/"));
+        assert!(prefix_matches("/admin", "/admin/x"));
+        assert!(!prefix_matches("/admin", "/adminpanel"));
+        assert!(prefix_matches("/admin/", "/admin/x"));
+        assert!(!prefix_matches("/admin/", "/admin"));
+    }
+
+    #[test]
+    fn lookup_collapses_slashes_and_respects_boundaries() {
+        let table = RouteTable::new(vec![
+            route("app.example.com", None, vec![addr(1)]),
+            route("app.example.com", Some("/admin"), vec![addr(2)]),
+        ]);
+        let backend = |p: &str| table.lookup("app.example.com", p).unwrap().backends()[0].port();
+        assert_eq!(backend("//admin"), 2);
+        assert_eq!(backend("/admin//x"), 2);
+        assert_eq!(backend("/adminpanel"), 1);
+    }
+
+    #[test]
+    fn check_path_rejects_dot_segments_and_encoded_slashes() {
+        assert!(check_path("/a/b").is_ok());
+        assert!(check_path("/a.b/..c/.d").is_ok());
+        assert_eq!(check_path("/x/../admin"), Err(PathReject::DotSegment));
+        assert_eq!(check_path("/./admin"), Err(PathReject::DotSegment));
+        assert_eq!(check_path("/%2e%2e/admin"), Err(PathReject::DotSegment));
+        assert_eq!(check_path("/%2E/admin"), Err(PathReject::DotSegment));
+        assert_eq!(check_path("/.%2e/admin"), Err(PathReject::DotSegment));
+        assert_eq!(check_path("/a%2Fb"), Err(PathReject::EncodedSlash));
+        assert_eq!(check_path("/a%5cb"), Err(PathReject::EncodedSlash));
     }
 
     #[test]
