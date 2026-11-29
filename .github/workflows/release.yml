@@ -5,7 +5,8 @@ name: release
 # a tag ref restore caches saved from the default branch, never from another
 # tag, so master saves the cache; tag runs restore it and do not save. The
 # debug and release profiles use separate target dirs, so master's cache does
-# not warm the release build, but dependencies compiled by sccache still hit.
+# not warm the release build; warm-release-cache.yml saves a release-profile
+# cache from master for the tag runs to restore.
 # Pre-release assets keep the release asset names, so a pinned pre-release url
 # still resolves; they are just unoptimized binaries.
 #
@@ -83,9 +84,41 @@ jobs:
           cat plan.txt
           cat plan.txt >> "$GITHUB_OUTPUT"
 
-  build:
+  # A tag is pushed together with its release commit, which touches Cargo.lock
+  # and so starts warm-release-cache.yml on master for the same sha. Wait for
+  # that run to finish saving the release cache before the tag run restores it.
+  # Never fails the release: no run found, or a failed one, just means a cold
+  # build.
+  wait-cache:
     needs: plan
-    if: needs.plan.outputs.build_backend == 'true'
+    if: github.ref_type == 'tag' && needs.plan.outputs.build_backend == 'true'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    permissions:
+      actions: read
+      contents: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: wait for the master cache warm-up
+        run: |
+          id=""
+          # the run can take a little while to appear after the push
+          for _ in $(seq 12); do
+            id=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow warm-release-cache.yml \
+              --commit "$GITHUB_SHA" --json databaseId --jq '.[0].databaseId // empty')
+            [ -n "$id" ] && break
+            sleep 10
+          done
+          if [ -z "$id" ]; then echo "no warm-up run for $GITHUB_SHA, building cold"; exit 0; fi
+          echo "waiting for run $id"
+          gh run watch "$id" --repo "$GITHUB_REPOSITORY" --interval 20 >/dev/null || true
+          gh run view "$id" --repo "$GITHUB_REPOSITORY" --json conclusion --jq .conclusion
+
+  build:
+    needs: [plan, wait-cache]
+    # wait-cache is skipped on master runs
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.build_backend == 'true' }}
     runs-on: ${{ matrix.runner }}
     strategy:
       matrix:
@@ -102,9 +135,12 @@ jobs:
         with:
           targets: ${{ matrix.target }}
 
+      # Tags restore the release-profile cache that warm-release-cache.yml
+      # saves from master (tags cannot read each other's caches); master keeps
+      # its own debug cache.
       - uses: Swatinem/rust-cache@v2
         with:
-          key: ${{ matrix.target }}
+          shared-key: ${{ github.ref_type == 'tag' && 'release-' || 'debug-' }}${{ matrix.target }}
           save-if: ${{ github.ref_type == 'branch' }}
 
       - uses: mozilla-actions/sccache-action@v0.0.7

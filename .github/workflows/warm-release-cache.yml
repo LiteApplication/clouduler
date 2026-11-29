@@ -1,0 +1,39 @@
+name: warm-release-cache
+
+# Tag runs cannot save a cache a later tag could restore (GitHub scopes tag
+# caches to the tag itself), but they can restore ones saved from master. This
+# builds the release profile on master and saves it under the key release.yml's
+# tag runs restore. It reruns when dependencies change, weekly to stay inside
+# GitHub's 7-day cache eviction, and on demand.
+on:
+  push:
+    branches: [master]
+    paths: [Cargo.lock]
+  schedule:
+    - cron: "0 3 * * 1,5"
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+  SCCACHE_GHA_ENABLED: "true"
+
+jobs:
+  warm:
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            runner: ubuntu-26.04
+          - target: aarch64-unknown-linux-gnu
+            runner: ubuntu-26.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: release-${{ matrix.target }}
+      - uses: mozilla-actions/sccache-action@v0.0.7
+      - run: cargo build --release --target ${{ matrix.target }} -p clouduler
