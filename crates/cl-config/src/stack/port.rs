@@ -1,7 +1,6 @@
 //! Port publishing: `"8080:80"`, `"127.0.0.1:8080:80/tcp"`, `"8080-8090:80-90"`
 //! and the compose long form.
 
-use std::fmt;
 use std::net::IpAddr;
 
 use serde::{Deserialize, Serialize};
@@ -18,14 +17,7 @@ pub enum Protocol {
     Udp,
 }
 
-impl fmt::Display for Protocol {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Protocol::Tcp => f.write_str("tcp"),
-            Protocol::Udp => f.write_str("udp"),
-        }
-    }
-}
+str_enum!(pub Protocol { Tcp => "tcp", Udp => "udp" });
 
 impl Protocol {
     pub(super) fn parse(s: &str) -> Result<Self, String> {

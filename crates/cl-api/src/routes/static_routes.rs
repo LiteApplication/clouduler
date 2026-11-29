@@ -37,13 +37,13 @@ struct StaticRouteBody {
     backend: String,
     #[serde(default)]
     path_prefix: Option<String>,
-    #[serde(default = "default_true")]
+    #[serde(default = "cl_config::default_true")]
     tls: bool,
     #[serde(default)]
     middlewares: Vec<Middleware>,
     #[serde(default)]
     max_body_size: Option<ByteSize>,
-    #[serde(default = "default_true")]
+    #[serde(default = "cl_config::default_true")]
     websockets: bool,
     #[serde(default)]
     preserve_host: bool,
@@ -51,10 +51,6 @@ struct StaticRouteBody {
     response_timeout: Option<Duration>,
     #[serde(default)]
     cloudflare_proxy: bool,
-}
-
-fn default_true() -> bool {
-    true
 }
 
 async fn create(

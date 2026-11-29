@@ -2,7 +2,6 @@ use super::*;
 use crate::stack::Protocol;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 
@@ -394,14 +393,7 @@ impl Node {
     }
 }
 
-impl fmt::Display for NodeRole {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            NodeRole::Manager => f.write_str("manager"),
-            NodeRole::Worker => f.write_str("worker"),
-        }
-    }
-}
+str_enum!(pub NodeRole { Manager => "manager", Worker => "worker" });
 
 impl ClusterConfig {
     pub fn node(&self, name: &str) -> Option<&Node> {

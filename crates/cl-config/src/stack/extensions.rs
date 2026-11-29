@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+use crate::serde_helpers::{default_true, is_false, is_true};
 use crate::stack::bytesize::ByteSize;
 use crate::stack::port::Protocol;
 
@@ -237,14 +238,6 @@ fn is_default_cors_methods(methods: &[String]) -> bool {
     methods == default_cors_methods().as_slice()
 }
 
-fn is_false(b: &bool) -> bool {
-    !*b
-}
-
-fn is_true(b: &bool) -> bool {
-    *b
-}
-
 /// Header rewriting in both directions.
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
@@ -347,10 +340,6 @@ pub struct ProxyRoute {
     /// for a hostname once any route behind it sets this false.
     #[serde(default = "default_true", skip_serializing_if = "is_true")]
     pub private_shortcut: bool,
-}
-
-fn default_true() -> bool {
-    true
 }
 
 /// A non HTTP port routed over the overlay rather than the reverse proxy.

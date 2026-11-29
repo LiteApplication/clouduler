@@ -1,16 +1,40 @@
 //! Cluster configuration: the single file that describes the network topology,
 //! the nodes, and the drives available cluster wide.
 
+/// Generates `as_str` and `Display` for a unit-variant enum from one variant/name
+/// table; a macro because the match arms would otherwise be written out twice per
+/// enum and drift apart.
+macro_rules! str_enum {
+    ($vis:vis $ty:ident { $($variant:ident => $s:literal),+ $(,)? }) => {
+        impl $ty {
+            $vis fn as_str(self) -> &'static str {
+                match self {
+                    $($ty::$variant => $s,)+
+                }
+            }
+        }
+
+        impl ::std::fmt::Display for $ty {
+            fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+                f.write_str(self.as_str())
+            }
+        }
+    };
+}
+
 mod bundle;
 mod cluster;
 mod error;
 mod names;
 mod netalloc;
+mod serde_helpers;
 mod stack;
 mod terraform;
 mod validate;
 mod version;
 
+#[doc(hidden)]
+pub use serde_helpers::default_true;
 pub use terraform::validate_module;
 pub use version::{set_version, version};
 

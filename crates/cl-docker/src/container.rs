@@ -54,14 +54,7 @@ pub enum PortProtocol {
     Udp,
 }
 
-impl PortProtocol {
-    fn as_str(self) -> &'static str {
-        match self {
-            PortProtocol::Tcp => "tcp",
-            PortProtocol::Udp => "udp",
-        }
-    }
-}
+str_enum!(PortProtocol { Tcp => "tcp", Udp => "udp" });
 
 /// A published port. Leave `host_port` unset to let docker pick an ephemeral port.
 #[derive(Debug, Clone)]
@@ -428,38 +421,33 @@ pub enum RunState {
     Dead,
 }
 
-impl From<ContainerStateStatusEnum> for RunState {
-    fn from(value: ContainerStateStatusEnum) -> Self {
-        match value {
-            ContainerStateStatusEnum::CREATED => RunState::Created,
-            ContainerStateStatusEnum::RUNNING => RunState::Running,
-            ContainerStateStatusEnum::PAUSED => RunState::Paused,
-            ContainerStateStatusEnum::RESTARTING => RunState::Restarting,
-            ContainerStateStatusEnum::STOPPING => RunState::Stopping,
-            ContainerStateStatusEnum::REMOVING => RunState::Removing,
-            ContainerStateStatusEnum::EXITED => RunState::Exited,
-            ContainerStateStatusEnum::DEAD => RunState::Dead,
-            ContainerStateStatusEnum::EMPTY => RunState::Unknown,
+/// Both bollard state enums name the same docker statuses with the same variants but
+/// are distinct types, so one table is expanded for each.
+macro_rules! run_state_from {
+    ($($src:ty),+ $(,)?) => {$(
+        impl From<$src> for RunState {
+            fn from(value: $src) -> Self {
+                type S = $src;
+                match value {
+                    S::CREATED => RunState::Created,
+                    S::RUNNING => RunState::Running,
+                    S::PAUSED => RunState::Paused,
+                    S::RESTARTING => RunState::Restarting,
+                    S::STOPPING => RunState::Stopping,
+                    S::REMOVING => RunState::Removing,
+                    S::EXITED => RunState::Exited,
+                    S::DEAD => RunState::Dead,
+                    S::EMPTY => RunState::Unknown,
+                }
+            }
         }
-    }
+    )+};
 }
 
-impl From<bollard::models::ContainerSummaryStateEnum> for RunState {
-    fn from(value: bollard::models::ContainerSummaryStateEnum) -> Self {
-        use bollard::models::ContainerSummaryStateEnum as S;
-        match value {
-            S::CREATED => RunState::Created,
-            S::RUNNING => RunState::Running,
-            S::PAUSED => RunState::Paused,
-            S::RESTARTING => RunState::Restarting,
-            S::STOPPING => RunState::Stopping,
-            S::REMOVING => RunState::Removing,
-            S::EXITED => RunState::Exited,
-            S::DEAD => RunState::Dead,
-            S::EMPTY => RunState::Unknown,
-        }
-    }
-}
+run_state_from!(
+    ContainerStateStatusEnum,
+    bollard::models::ContainerSummaryStateEnum
+);
 
 /// A snapshot of a container's state, owned so callers need not hold bollard types.
 #[derive(Debug, Clone, Default)]

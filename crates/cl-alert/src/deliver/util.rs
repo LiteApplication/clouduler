@@ -78,11 +78,7 @@ pub fn human_duration(secs: i64) -> String {
 }
 
 pub fn severity_word(s: Severity) -> &'static str {
-    match s {
-        Severity::Info => "info",
-        Severity::Warning => "warning",
-        Severity::Critical => "critical",
-    }
+    s.as_str()
 }
 
 /// `Resolved: x`, `Escalated to critical: x`, or just the title.

@@ -1,6 +1,27 @@
 //! Docker engine access: bollard wrapped with clouduler's container spec/state
 //! types and the ownership labels that tell its containers from the user's.
 
+/// Generates `as_str` and `Display` for a unit-variant enum from one variant/name
+/// table; a macro because the match arms would otherwise be written out twice per
+/// enum and drift apart.
+macro_rules! str_enum {
+    ($vis:vis $ty:ident { $($variant:ident => $s:literal),+ $(,)? }) => {
+        impl $ty {
+            $vis fn as_str(self) -> &'static str {
+                match self {
+                    $($ty::$variant => $s,)+
+                }
+            }
+        }
+
+        impl ::std::fmt::Display for $ty {
+            fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+                f.write_str(self.as_str())
+            }
+        }
+    };
+}
+
 mod action;
 mod client;
 mod container;

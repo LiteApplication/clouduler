@@ -29,6 +29,8 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+use crate::serde_helpers::{default_true, is_false, is_true};
+
 /// Mirrors `cl_alert::Severity`; `cl-config` stays free of that crate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
@@ -152,15 +154,6 @@ impl From<StackAlerts> for RawAlerts {
     }
 }
 
-fn default_true() -> bool {
-    true
-}
-fn is_true(b: &bool) -> bool {
-    *b
-}
-fn is_false(b: &bool) -> bool {
-    !*b
-}
 fn default_log_severity() -> AlertSeverity {
     AlertSeverity::Warning
 }

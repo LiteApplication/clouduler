@@ -199,159 +199,126 @@ fn spec<P: JsonSchema + 'static>(
     }
 }
 
-pub fn catalog() -> &'static [ToolSpec] {
-    static CATALOG: OnceLock<Vec<ToolSpec>> = OnceLock::new();
-    CATALOG.get_or_init(|| {
-        vec![
-            spec::<stack::FocusStackArgs>(
-                "focus_stack",
-                false,
-                "Set the stack you are working on for this session. The stack need not exist yet, so \
+/// A macro because each tool is one row in four places (catalog entry, admin flag, argument schema, dispatch arm)
+/// that must never drift apart, and the arms differ only in how the handler is called, which a function cannot abstract.
+/// Kinds: `args<T>` parses the arguments as `T` and awaits, `plain<NoArgs>` awaits with no arguments, `sync<NoArgs>` calls a non-async handler.
+macro_rules! tool_table {
+    ($($name:literal, $admin:literal, $kind:ident<$args:ty>, $handler:path, $desc:literal;)*) => {
+        pub fn catalog() -> &'static [ToolSpec] {
+            static CATALOG: OnceLock<Vec<ToolSpec>> = OnceLock::new();
+            CATALOG.get_or_init(|| vec![$(spec::<$args>($name, $admin, $desc)),*])
+        }
+
+        async fn dispatch(ctx: &Ctx, name: &str, args: JsonObject) -> ToolResult {
+            match name {
+                $($name => tool_table!(@call $kind, $handler, ctx, args),)*
+                other => Err(format!("unknown tool {other:?}")),
+            }
+        }
+    };
+    (@call args, $handler:path, $ctx:ident, $args:ident) => { $handler($ctx, parse($args)?).await };
+    (@call plain, $handler:path, $ctx:ident, $args:ident) => {{ let _ = $args; $handler($ctx).await }};
+    (@call sync, $handler:path, $ctx:ident, $args:ident) => {{ let _ = $args; $handler($ctx) }};
+}
+
+tool_table! {
+    "focus_stack", false, args<stack::FocusStackArgs>, stack::focus_stack,
+        "Set the stack you are working on for this session. The stack need not exist yet, so \
                  use this before creating a new one. Focus scopes reports (list_problems, \
                  cluster_overview, list_instances show full detail only for the focused stack) and is \
                  REQUIRED for every write, exec and read_file. Returns the stack's spec summary and \
-                 health.",
-            ),
-            spec::<NoArgs>("get_focus", false, "Show which stack is focused in this session."),
-            spec::<NoArgs>(
-                "clear_focus",
-                false,
-                "Stop focusing a stack. Reports then cover the whole cluster; writes and exec are refused until you focus again.",
-            ),
-            spec::<NoArgs>(
-                "cluster_overview",
-                false,
-                "Cluster health at a glance: leader and quorum, nodes (availability, instance counts), \
+                 health.";
+    "get_focus", false, sync<NoArgs>, stack::get_focus,
+        "Show which stack is focused in this session.";
+    "clear_focus", false, sync<NoArgs>, stack::clear_focus,
+        "Stop focusing a stack. Reports then cover the whole cluster; writes and exec are refused until you focus again.";
+    "cluster_overview", false, plain<NoArgs>, read::cluster_overview,
+        "Cluster health at a glance: leader and quorum, nodes (availability, instance counts), \
                  stack and instance counts, and faults (certificates, DNS, backups, updates). With a \
-                 stack focused, shows that stack in detail plus a count of problems in other stacks.",
-            ),
-            spec::<NoArgs>(
-                "list_problems",
-                false,
-                "Everything wrong right now: unhealthy, crashed, restart-looping or unreachable \
+                 stack focused, shows that stack in detail plus a count of problems in other stacks.";
+    "list_problems", false, plain<NoArgs>, read::list_problems,
+        "Everything wrong right now: unhealthy, crashed, restart-looping or unreachable \
                  instances, instances that cannot be placed (with the reason), failed or stuck \
                  updates, proxy health-check failures, failed backups, certificate and DNS errors. \
                  Filtered to the focused stack, with a one-line count for problems elsewhere. Start \
-                 here when something is not working.",
-            ),
-            spec::<NoArgs>("list_stacks", false, "List deployed stacks with their revision and instance counts."),
-            spec::<stack::GetStackArgs>(
-                "get_stack",
-                false,
-                "A stack's spec (YAML), revision, requirements, the configs and secrets it uses, and \
-                 the state of each instance. Defaults to the focused stack.",
-            ),
-            spec::<stack::ListInstancesArgs>(
-                "list_instances",
-                false,
-                "List instances with node, desired/actual state, health, image, and why one is pending \
+                 here when something is not working.";
+    "list_stacks", false, plain<NoArgs>, read::list_stacks,
+        "List deployed stacks with their revision and instance counts.";
+    "get_stack", false, args<stack::GetStackArgs>, stack::get_stack,
+        "A stack's spec (YAML), revision, requirements, the configs and secrets it uses, and \
+                 the state of each instance. Defaults to the focused stack.";
+    "list_instances", false, args<stack::ListInstancesArgs>, stack::list_instances,
+        "List instances with node, desired/actual state, health, image, and why one is pending \
                  or failing. With a stack focused and no `stack` argument, lists the focused stack and \
-                 counts the rest.",
-            ),
-            spec::<stack::GetInstanceArgs>("get_instance", false, "Full detail for one instance (state, health, node, image digests, placement error, proxy health)."),
-            spec::<exec::GetLogsArgs>(
-                "get_logs",
-                false,
-                "Recent container logs (stdout and stderr, oldest first) of an instance, or of every \
+                 counts the rest.";
+    "get_instance", false, args<stack::GetInstanceArgs>, stack::get_instance,
+        "Full detail for one instance (state, health, node, image digests, placement error, proxy health).";
+    "get_logs", false, args<exec::GetLogsArgs>, exec::get_logs,
+        "Recent container logs (stdout and stderr, oldest first) of an instance, or of every \
                  replica of a service in the focused stack. Secrets are redacted. Use `grep` to \
-                 narrow output, `since_seconds` to skip old lines.",
-            ),
-            spec::<NoArgs>("list_nodes", false, "Nodes with role, availability, reachability, drives, networks, open ports and instance counts. Needed to write valid placement constraints."),
-            spec::<NoArgs>(
-                "get_cluster_config",
-                false,
-                "The cluster configuration: networks (kind, subnet, domain), drives, domains and the web/proxy settings. Read this before writing a stack so networks, drives and hostnames are valid.",
-            ),
-            spec::<NoArgs>("list_configs", false, "List cluster configs (name, size, revision, owning stack)."),
-            spec::<secrets::NameArgs>("get_config", false, "Read a cluster config's content as text. Secret values embedded in it are redacted."),
-            spec::<NoArgs>("list_secrets", false, "List secret names with revision and owner. Never returns values."),
-            spec::<secrets::NameArgs>(
-                "inspect_secret",
-                false,
-                "Facts about a secret WITHOUT its value: exists, revision, owner, which stacks/services \
+                 narrow output, `since_seconds` to skip old lines.";
+    "list_nodes", false, plain<NoArgs>, read::list_nodes,
+        "Nodes with role, availability, reachability, drives, networks, open ports and instance counts. Needed to write valid placement constraints.";
+    "get_cluster_config", false, plain<NoArgs>, read::get_cluster_config,
+        "The cluster configuration: networks (kind, subnet, domain), drives, domains and the web/proxy settings. Read this before writing a stack so networks, drives and hostnames are valid.";
+    "list_configs", false, plain<NoArgs>, secrets::list_configs,
+        "List cluster configs (name, size, revision, owning stack).";
+    "get_config", false, args<secrets::NameArgs>, secrets::get_config,
+        "Read a cluster config's content as text. Secret values embedded in it are redacted.";
+    "list_secrets", false, plain<NoArgs>, secrets::list_secrets,
+        "List secret names with revision and owner. Never returns values.";
+    "inspect_secret", false, args<secrets::NameArgs>, secrets::inspect_secret,
+        "Facts about a secret WITHOUT its value: exists, revision, owner, which stacks/services \
                  use it and as which env var or file, byte and character length, valid UTF-8, \
                  leading/trailing whitespace or newline, character classes present. Use it to check a \
-                 secret is shaped the way a service expects (e.g. no trailing newline).",
-            ),
-            spec::<stack::ValidateArgs>(
-                "validate_stack",
-                false,
-                "Check a stack spec against the cluster (networks, drives, constraints) without deploying. Returns errors with their location, or the requirements the stack would place on the cluster. Always run this before deploy_stack.",
-            ),
-            spec::<stack::DeployArgs>(
-                "deploy_stack",
-                true,
-                "Deploy (create or update) the FOCUSED stack from a YAML spec, with optional config \
+                 secret is shaped the way a service expects (e.g. no trailing newline).";
+    "validate_stack", false, args<stack::ValidateArgs>, stack::validate_stack,
+        "Check a stack spec against the cluster (networks, drives, constraints) without deploying. Returns errors with their location, or the requirements the stack would place on the cluster. Always run this before deploy_stack.";
+    "deploy_stack", true, args<stack::DeployArgs>, stack::deploy_stack,
+        "Deploy (create or update) the FOCUSED stack from a YAML spec, with optional config \
                  files and OpenTofu modules (`terraform`). There is deliberately no way to pass secrets: reference a secret that already \
                  exists, or create it first with generate_secret. Refuses specs/configs that contain \
                  a secret's plaintext. After deploying, waits up to wait_seconds and reports instance \
-                 states; follow up with list_problems and get_logs.",
-            ),
-            spec::<stack::TerraformRunArgs>(
-                "terraform_run",
-                true,
-                "Request a terraform plan or apply of one service's module in the FOCUSED stack. The runner picks it up once the service is healthy; read the outcome and log from get_stack. Needs a `terraform:` section in the cluster config.",
-            ),
-            spec::<stack::RemoveStackArgs>("remove_stack", true, "Remove the focused stack and stop all its instances. `confirm` must equal the focused stack's name."),
-            spec::<stack::InstanceArgs>("restart_instance", true, "Restart an instance of the focused stack (the scheduler re-places it, possibly on another node)."),
-            spec::<stack::InstanceArgs>("update_instance", true, "Pull the instance's image again and recreate its container, for an instance of the focused stack."),
-            spec::<NoArgs>(
-                "refresh_updates",
-                true,
-                "Ask the image registries again whether any deployed image has a newer digest, then list the instances that are behind (cluster-wide). Can take several seconds. Follow with update_behind.",
-            ),
-            spec::<updates::UpdateBehindArgs>(
-                "update_behind",
-                true,
-                "Pull and recreate the instances of the FOCUSED stack that are behind their image (all of them, or narrowed with `service` and/or `instances`), per the last registry check (run refresh_updates first for fresh data). Rolls one restart per node at a time and stops at the first failure, rolling that instance back. Returns once scheduled; check list_problems.",
-            ),
-            spec::<secrets::PutConfigArgs>(
-                "put_config",
-                true,
-                "Create or replace a cluster config (text) so a stack can mount it. Requires a \
-                 focused stack. Refuses reserved names and configs owned by another stack.",
-            ),
-            spec::<secrets::GenerateSecretArgs>(
-                "generate_secret",
-                true,
-                "Generate a random secret on the server, seal and store it, and return only its \
+                 states; follow up with list_problems and get_logs.";
+    "terraform_run", true, args<stack::TerraformRunArgs>, stack::terraform_run,
+        "Request a terraform plan or apply of one service's module in the FOCUSED stack. The runner picks it up once the service is healthy; read the outcome and log from get_stack. Needs a `terraform:` section in the cluster config.";
+    "remove_stack", true, args<stack::RemoveStackArgs>, stack::remove_stack,
+        "Remove the focused stack and stop all its instances. `confirm` must equal the focused stack's name.";
+    "restart_instance", true, args<stack::InstanceArgs>, stack::restart_instance,
+        "Restart an instance of the focused stack (the scheduler re-places it, possibly on another node).";
+    "update_instance", true, args<stack::InstanceArgs>, stack::update_instance,
+        "Pull the instance's image again and recreate its container, for an instance of the focused stack.";
+    "refresh_updates", true, args<NoArgs>, updates::refresh_updates,
+        "Ask the image registries again whether any deployed image has a newer digest, then list the instances that are behind (cluster-wide). Can take several seconds. Follow with update_behind.";
+    "update_behind", true, args<updates::UpdateBehindArgs>, updates::update_behind,
+        "Pull and recreate the instances of the FOCUSED stack that are behind their image (all of them, or narrowed with `service` and/or `instances`), per the last registry check (run refresh_updates first for fresh data). Rolls one restart per node at a time and stops at the first failure, rolling that instance back. Returns once scheduled; check list_problems.";
+    "put_config", true, args<secrets::PutConfigArgs>, secrets::put_config,
+        "Create or replace a cluster config (text) so a stack can mount it. Requires a \
+                 focused stack. Refuses reserved names and configs owned by another stack.";
+    "generate_secret", true, args<secrets::GenerateSecretArgs>, secrets::generate_secret,
+        "Generate a random secret on the server, seal and store it, and return only its \
                  facts (never the value). Use this instead of asking the user for a password. \
                  Refuses to replace an existing secret unless overwrite=true, because rotating a \
-                 live database password breaks the service using it.",
-            ),
-            spec::<volume::FreezeVolumeArgs>(
-                "freeze_volume",
-                true,
-                "Pause replication of a volume (`drive/volume`) so it can be edited on one node \
+                 live database password breaks the service using it.";
+    "freeze_volume", true, args<volume::FreezeVolumeArgs>, volume::freeze_volume,
+        "Pause replication of a volume (`drive/volume`) so it can be edited on one node \
                  without a sync from another node overwriting or deleting the edits. Fails if \
                  containers on other nodes use the volume, unless force=true stops them. Call \
-                 unfreeze_volume when done.",
-            ),
-            spec::<volume::UnfreezeVolumeArgs>(
-                "unfreeze_volume",
-                true,
-                "Resume replication of a frozen volume: the edited copy becomes the primary and is \
+                 unfreeze_volume when done.";
+    "unfreeze_volume", true, args<volume::UnfreezeVolumeArgs>, volume::unfreeze_volume,
+        "Resume replication of a frozen volume: the edited copy becomes the primary and is \
                  pushed to the other nodes right away, then the containers freeze_volume stopped \
-                 are started again (unless start_containers=false).",
-            ),
-            spec::<exec::ExecArgs>(
-                "exec",
-                true,
-                "Run a command inside a container of the FOCUSED stack, without a tty. `target` is an \
+                 are started again (unless start_containers=false).";
+    "exec", true, args<exec::ExecArgs>, exec::exec,
+        "Run a command inside a container of the FOCUSED stack, without a tty. `target` is an \
                  instance id or a service name (uses its first running replica). `cmd` is an argv \
                  array, not a shell string: use [\"sh\",\"-c\",\"...\"] for pipes. stdout and stderr \
                  are returned separately (each capped at 64 KiB) with the exit code. Output is \
-                 redacted of secret values.",
-            ),
-            spec::<exec::ReadFileArgs>(
-                "read_file",
-                true,
-                "Read a file or list a directory in a container of the FOCUSED stack. Works in \
+                 redacted of secret values.";
+    "read_file", true, args<exec::ReadFileArgs>, exec::read_file,
+        "Read a file or list a directory in a container of the FOCUSED stack. Works in \
                  images with no shell. Binary files report size and type only. Refuses secret mount \
-                 paths and /run/secrets.",
-            ),
-        ]
-    })
+                 paths and /run/secrets.";
 }
 
 pub fn is_admin_tool(name: &str) -> Option<bool> {
@@ -374,39 +341,7 @@ pub async fn call(ctx: &Ctx, name: &str, args: JsonObject) -> ToolResult {
              the admin grant to use it."
         ));
     }
-    match name {
-        "focus_stack" => stack::focus_stack(ctx, parse(args)?).await,
-        "get_focus" => stack::get_focus(ctx),
-        "clear_focus" => stack::clear_focus(ctx),
-        "cluster_overview" => read::cluster_overview(ctx).await,
-        "list_problems" => read::list_problems(ctx).await,
-        "list_stacks" => read::list_stacks(ctx).await,
-        "get_stack" => stack::get_stack(ctx, parse(args)?).await,
-        "list_instances" => stack::list_instances(ctx, parse(args)?).await,
-        "get_instance" => stack::get_instance(ctx, parse(args)?).await,
-        "get_logs" => exec::get_logs(ctx, parse(args)?).await,
-        "list_nodes" => read::list_nodes(ctx).await,
-        "get_cluster_config" => read::get_cluster_config(ctx).await,
-        "list_configs" => secrets::list_configs(ctx).await,
-        "get_config" => secrets::get_config(ctx, parse(args)?).await,
-        "list_secrets" => secrets::list_secrets(ctx).await,
-        "inspect_secret" => secrets::inspect_secret(ctx, parse(args)?).await,
-        "validate_stack" => stack::validate_stack(ctx, parse(args)?).await,
-        "deploy_stack" => stack::deploy_stack(ctx, parse(args)?).await,
-        "terraform_run" => stack::terraform_run(ctx, parse(args)?).await,
-        "remove_stack" => stack::remove_stack(ctx, parse(args)?).await,
-        "restart_instance" => stack::restart_instance(ctx, parse(args)?).await,
-        "update_instance" => stack::update_instance(ctx, parse(args)?).await,
-        "refresh_updates" => updates::refresh_updates(ctx, parse(args)?).await,
-        "update_behind" => updates::update_behind(ctx, parse(args)?).await,
-        "put_config" => secrets::put_config(ctx, parse(args)?).await,
-        "generate_secret" => secrets::generate_secret(ctx, parse(args)?).await,
-        "freeze_volume" => volume::freeze_volume(ctx, parse(args)?).await,
-        "unfreeze_volume" => volume::unfreeze_volume(ctx, parse(args)?).await,
-        "exec" => exec::exec(ctx, parse(args)?).await,
-        "read_file" => exec::read_file(ctx, parse(args)?).await,
-        other => Err(format!("unknown tool {other:?}")),
-    }
+    dispatch(ctx, name, args).await
 }
 
 pub fn audit_target(name: &str, args: &JsonObject) -> String {

@@ -36,15 +36,7 @@ pub enum Severity {
     Critical,
 }
 
-impl Severity {
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Severity::Info => "info",
-            Severity::Warning => "warning",
-            Severity::Critical => "critical",
-        }
-    }
-}
+str_enum!(pub Severity { Info => "info", Warning => "warning", Critical => "critical" });
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
@@ -357,50 +349,32 @@ impl Default for Thresholds {
     }
 }
 
-fn default_true() -> bool {
-    true
+/// Serde `default = "..."` needs a path to a fn, so each default value is one tiny fn; a
+/// macro keeps the table to one line per default.
+macro_rules! defaults {
+    ($($name:ident -> $ty:ty = $val:expr;)+) => {
+        $(fn $name() -> $ty { $val })+
+    };
 }
-fn default_debounce() -> Duration {
-    Duration::from_secs(5 * 60)
-}
-fn default_digest_at() -> String {
-    "09:00".to_string()
-}
-fn default_retention() -> Duration {
-    Duration::from_secs(30 * 24 * 3600)
+
+defaults! {
+    default_true -> bool = true;
+    default_debounce -> Duration = Duration::from_secs(5 * 60);
+    default_digest_at -> String = "09:00".to_string();
+    default_retention -> Duration = Duration::from_secs(30 * 24 * 3600);
+    default_smtp_port -> u16 = 587;
+    ping -> DiscordNotify = DiscordNotify::Ping;
+    normal -> DiscordNotify = DiscordNotify::Normal;
+    silent -> DiscordNotify = DiscordNotify::Silent;
+    default_disk_warn -> u8 = 90;
+    default_disk_crit -> u8 = 95;
+    default_mem -> u8 = 92;
+    default_mem_for -> Duration = Duration::from_secs(10 * 60);
+    default_cert_warn -> u32 = 14;
+    default_cert_crit -> u32 = 7;
 }
 fn default_severities() -> BTreeSet<Severity> {
     BTreeSet::from([Severity::Critical, Severity::Warning])
-}
-fn default_smtp_port() -> u16 {
-    587
-}
-fn ping() -> DiscordNotify {
-    DiscordNotify::Ping
-}
-fn normal() -> DiscordNotify {
-    DiscordNotify::Normal
-}
-fn silent() -> DiscordNotify {
-    DiscordNotify::Silent
-}
-fn default_disk_warn() -> u8 {
-    90
-}
-fn default_disk_crit() -> u8 {
-    95
-}
-fn default_mem() -> u8 {
-    92
-}
-fn default_mem_for() -> Duration {
-    Duration::from_secs(10 * 60)
-}
-fn default_cert_warn() -> u32 {
-    14
-}
-fn default_cert_crit() -> u32 {
-    7
 }
 
 #[cfg(test)]

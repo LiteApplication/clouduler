@@ -3,7 +3,6 @@ use crate::stack::Protocol;
 use ipnet::{IpNet, Ipv4Net};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt;
 use std::net::{IpAddr, Ipv4Addr};
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
@@ -314,19 +313,15 @@ pub fn qualify(name: &str, domain: Option<&str>) -> String {
     qualified.to_ascii_lowercase()
 }
 
-impl fmt::Display for NetworkKind {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            NetworkKind::Internal => f.write_str("internal"),
-            NetworkKind::Private => f.write_str("private"),
-            NetworkKind::Public => f.write_str("public"),
-            NetworkKind::Egress => f.write_str("egress"),
-            NetworkKind::Wireguard => f.write_str("wireguard"),
-            NetworkKind::Nat => f.write_str("nat"),
-            NetworkKind::Container => f.write_str("container"),
-        }
-    }
-}
+str_enum!(pub NetworkKind {
+    Internal => "internal",
+    Private => "private",
+    Public => "public",
+    Egress => "egress",
+    Wireguard => "wireguard",
+    Nat => "nat",
+    Container => "container",
+});
 
 impl ClusterConfig {
     /// The `access` list of network `name`; empty when absent or unknown.

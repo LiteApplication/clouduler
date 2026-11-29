@@ -28,13 +28,13 @@ pub struct StaticRouteRule {
     pub backend: String,
     #[serde(default)]
     pub path_prefix: Option<String>,
-    #[serde(default = "default_true")]
+    #[serde(default = "cl_config::default_true")]
     pub tls: bool,
     #[serde(default)]
     pub middlewares: Vec<Middleware>,
     #[serde(default)]
     pub max_body_size: Option<ByteSize>,
-    #[serde(default = "default_true")]
+    #[serde(default = "cl_config::default_true")]
     pub websockets: bool,
     #[serde(default)]
     pub preserve_host: bool,
@@ -43,10 +43,6 @@ pub struct StaticRouteRule {
     pub response_timeout: Option<Duration>,
     #[serde(default)]
     pub cloudflare_proxy: bool,
-}
-
-fn default_true() -> bool {
-    true
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
