@@ -47,7 +47,12 @@ pub const PENDING_TTL: Duration = Duration::from_secs(10 * 60);
 pub const CODE_TTL: Duration = Duration::from_secs(60);
 const UNAPPROVED_CLIENT_TTL_SECS: i64 = 24 * 3600;
 /// Registration is unauthenticated, so the never-approved records it can leave in raft are capped.
-pub const MAX_UNAPPROVED_CLIENTS: usize = 100;
+pub const MAX_UNAPPROVED_CLIENTS: usize = 20;
+/// Registration is unauthenticated and every one rewrites the whole client store through raft, so the whole endpoint is rate
+/// limited: at most this many registrations per window, across all callers (the client address is not known on a request
+/// relayed from a follower).
+pub const MAX_REGISTRATIONS_PER_WINDOW: usize = 10;
+pub const REGISTRATION_WINDOW: Duration = Duration::from_secs(60);
 const MAX_IN_MEMORY: usize = 1000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -143,6 +148,24 @@ impl McpClientStore {
             .retain(|c| c.approved_by.is_some() || now - c.created_at < UNAPPROVED_CLIENT_TTL_SECS);
     }
 
+    /// Drops the oldest never-approved clients until at most `keep` remain.
+    pub fn evict_oldest_unapproved(&mut self, keep: usize) {
+        let excess = self.unapproved().saturating_sub(keep);
+        if excess == 0 {
+            return;
+        }
+        let mut ages: Vec<(i64, String)> = self
+            .clients
+            .iter()
+            .filter(|c| c.approved_by.is_none())
+            .map(|c| (c.created_at, c.client_id.clone()))
+            .collect();
+        ages.sort();
+        let drop: std::collections::HashSet<String> =
+            ages.into_iter().take(excess).map(|(_, id)| id).collect();
+        self.clients.retain(|c| !drop.contains(&c.client_id));
+    }
+
     pub fn unapproved(&self) -> usize {
         self.clients
             .iter()
@@ -179,6 +202,7 @@ pub struct OAuthMemory {
     pending: StdMutex<HashMap<String, PendingRequest>>,
     codes: StdMutex<HashMap<String, AuthCode>>,
     pub write_lock: tokio::sync::Mutex<()>,
+    registrations: StdMutex<std::collections::VecDeque<Instant>>,
 }
 
 fn lock<T>(m: &StdMutex<T>) -> parking_lot::MutexGuard<'_, T> {
@@ -186,6 +210,23 @@ fn lock<T>(m: &StdMutex<T>) -> parking_lot::MutexGuard<'_, T> {
 }
 
 impl OAuthMemory {
+    /// Records a registration attempt; false when the window is already full.
+    pub fn allow_registration(&self) -> bool {
+        let mut times = lock(&self.registrations);
+        let now = Instant::now();
+        while times
+            .front()
+            .is_some_and(|t| now.duration_since(*t) >= REGISTRATION_WINDOW)
+        {
+            times.pop_front();
+        }
+        if times.len() >= MAX_REGISTRATIONS_PER_WINDOW {
+            return false;
+        }
+        times.push_back(now);
+        true
+    }
+
     pub fn add_pending(
         &self,
         client: &McpClient,
@@ -561,6 +602,35 @@ mod tests {
             pkce_challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"),
             "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
         );
+    }
+
+    #[test]
+    fn registration_is_rate_limited() {
+        let mem = OAuthMemory::default();
+        for _ in 0..MAX_REGISTRATIONS_PER_WINDOW {
+            assert!(mem.allow_registration());
+        }
+        assert!(!mem.allow_registration());
+    }
+
+    #[test]
+    fn eviction_drops_the_oldest_unapproved_only() {
+        let mut store = McpClientStore::default();
+        for i in 0..5 {
+            let mut c = client();
+            c.client_id = format!("c{i}");
+            c.created_at = i;
+            c.approved_by = None;
+            store.clients.push(c);
+        }
+        let mut approved = client();
+        approved.client_id = "approved".into();
+        approved.created_at = -10;
+        approved.approved_by = Some("admin".into());
+        store.clients.push(approved);
+        store.evict_oldest_unapproved(2);
+        let ids: Vec<_> = store.clients.iter().map(|c| c.client_id.as_str()).collect();
+        assert_eq!(ids, ["c3", "c4", "approved"]);
     }
 
     #[test]

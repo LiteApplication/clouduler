@@ -184,7 +184,7 @@ Such a node refuses every tool except `get_focus` and `clear_focus`, because it 
   {key: 'mcp.enabled', type: 'bool', default: 'true (false in clusters written by clouduler init)', reload: 'live', description: 'Serves /mcp, the OAuth endpoints and the consent API. When off they answer 404.'},
 ]} />
 
-Token lifetimes are fixed: access token 1 hour, refresh token 30 days, authorization code 60 seconds (single use), pending consent 10 minutes. Client registration accepts `https` redirects, `http` only to `localhost`, `127.0.0.1` or `[::1]`, and app schemes such as `cursor://` and `vscode://`. Up to 100 never-approved clients are kept, and unapproved ones expire after 24 hours (more returns 429 `too many unapproved clients registered`).
+Token lifetimes are fixed: access token 1 hour, refresh token 30 days, authorization code 60 seconds (single use), pending consent 10 minutes. Client registration accepts `https` redirects, `http` only to `localhost`, `127.0.0.1` or `[::1]`, and app schemes such as `cursor://` and `vscode://`. Registration is unauthenticated and limited: at most 10 registrations per minute across all callers (more returns 429 `too many client registrations, try again later`), 1 to 5 redirect URIs of at most 512 characters each, and client names are cut to 64 characters. Up to 20 never-approved clients are kept: the oldest is dropped to make room for a new one, and unapproved ones expire after 24 hours.
 
 ## Quirks and gotchas
 

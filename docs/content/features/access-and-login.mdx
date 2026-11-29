@@ -58,7 +58,7 @@ curl -sS -H 'Authorization: Bearer clk_EXAMPLEid12_EXAMPLEsecretEXAMPLEsecretEXA
 
 ## API keys
 
-A key looks like `clk_` + 12 characters + `_` + 32 characters. Keys are shown **once**, have no scopes and no expiry, and are always admin. Deleting the key is the only way to revoke it. Only a hash is stored.
+A key looks like `clk_` + 12 characters + `_` + 32 characters. Keys are shown **once**, have no scopes and no expiry, and are always admin. Deleting the key is the only way to revoke it, and it also ends every browser session that was signed in with that key (sessions created before this check existed are not affected and last until `session_ttl`). Only a hash is stored.
 
 <UiCli>
 <UiCli.Ui>

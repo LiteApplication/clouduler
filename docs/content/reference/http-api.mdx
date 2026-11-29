@@ -103,7 +103,7 @@ curl -N -H "Authorization: Bearer $KEY" \
 | GET | `/auth/oidc/callback?code&state` | none | none | 303 to the return path, sets cookie | |
 | GET | `/api/keys` | user | none | `[{id, name, created_at}]` | Never secrets. |
 | POST | `/api/keys` | admin | `{"name"?: string}` | `{id, key}` | `key` is shown once. |
-| DELETE | `/api/keys/{id}` | admin | none | 204 | 404 `no key <id>`. |
+| DELETE | `/api/keys/{id}` | admin | none | 204 | 404 `no key <id>`. Sessions signed in with the key stop working too. |
 
 ### Cluster
 

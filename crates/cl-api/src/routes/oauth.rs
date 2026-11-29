@@ -26,6 +26,10 @@ use crate::auth::{Identity, RequireAdmin};
 use crate::error::ApiError;
 use crate::server::AppState;
 
+const MAX_REDIRECT_URIS: usize = 5;
+const MAX_REGISTERED_REDIRECT_URI_LEN: usize = 512;
+const MAX_CLIENT_NAME_LEN: usize = 64;
+
 pub fn router() -> Router<AppState> {
     Router::new()
         .route(
@@ -270,9 +274,18 @@ async fn register(
     {
         return Err(invalid_metadata("unsupported response_types"));
     }
-    if body.redirect_uris.is_empty() || body.redirect_uris.len() > 10 {
-        return Err(invalid_metadata(
-            "between 1 and 10 redirect_uris are required",
+    if !state.oauth.allow_registration() {
+        return Err(ApiError::TooManyRequests("too many client registrations, try again later".into()).into());
+    }
+    if body.redirect_uris.is_empty() || body.redirect_uris.len() > MAX_REDIRECT_URIS {
+        return Err(invalid_metadata(format!(
+            "between 1 and {MAX_REDIRECT_URIS} redirect_uris are required"
+        )));
+    }
+    if body.redirect_uris.iter().any(|u| u.len() > MAX_REGISTERED_REDIRECT_URI_LEN) {
+        return Err(OAuthError::new(
+            "invalid_redirect_uri",
+            format!("redirect uris are limited to {MAX_REGISTERED_REDIRECT_URI_LEN} characters"),
         ));
     }
     for uri in &body.redirect_uris {
@@ -291,18 +304,14 @@ async fn register(
         .unwrap_or("Unnamed MCP client")
         .chars()
         .filter(|c| !c.is_control())
-        .take(100)
+        .take(MAX_CLIENT_NAME_LEN)
         .collect();
 
     let _guard = state.oauth.write_lock.lock().await;
     let mut store = load_store(&state).await;
     let now = now_secs();
     store.prune_unapproved(now);
-    if store.unapproved() >= MAX_UNAPPROVED_CLIENTS {
-        return Err(
-            ApiError::TooManyRequests("too many unapproved clients registered".into()).into(),
-        );
-    }
+    store.evict_oldest_unapproved(MAX_UNAPPROVED_CLIENTS - 1);
     let client = McpClient {
         client_id: format!("mcp_{}", random_token(24)),
         client_name: name,

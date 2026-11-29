@@ -12,11 +12,16 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use cl_raft::{ClusterNode, Request, SessionRecord};
 use sha2::{Digest, Sha256};
 
+use super::keys::ApiKeyStore;
 use super::{Identity, Role};
 use crate::error::ApiError;
 
 const SESSION_ID_LEN: usize = 32;
 pub const COOKIE_NAME: &str = "cl_session";
+
+/// Stored in front of the subject of a session minted from an api key, so `get` can tell it apart from an OIDC session and
+/// recheck that the key still exists. Not part of the public `Identity::subject`.
+const KEY_SUBJECT_PREFIX: &str = "apikey:";
 
 pub struct SessionStore {
     cluster: Arc<ClusterNode>,
@@ -28,12 +33,34 @@ impl SessionStore {
     }
 
     pub async fn create(&self, identity: Identity, ttl: Duration) -> Result<String, ApiError> {
+        self.create_record(identity, false, ttl).await
+    }
+
+    /// A session for an api key login: it stops working as soon as the key is deleted.
+    pub async fn create_for_key(
+        &self,
+        identity: Identity,
+        ttl: Duration,
+    ) -> Result<String, ApiError> {
+        self.create_record(identity, true, ttl).await
+    }
+
+    async fn create_record(
+        &self,
+        identity: Identity,
+        from_key: bool,
+        ttl: Duration,
+    ) -> Result<String, ApiError> {
         let id = random_id();
         let now = unix_now();
         let request = Request::PutSession {
             key: hash_id(&id),
             session: SessionRecord {
-                subject: identity.subject,
+                subject: if from_key {
+                    format!("{KEY_SUBJECT_PREFIX}{}", identity.subject)
+                } else {
+                    identity.subject
+                },
                 username: identity.username,
                 admin: identity.role.is_admin(),
                 expires_at: now.saturating_add(ttl.as_secs().min(i64::MAX as u64) as i64),
@@ -60,7 +87,20 @@ impl SessionStore {
         self.cluster
             .read(|state| {
                 let session = state.sessions.get(&key)?;
-                (session.expires_at > now).then(|| Identity {
+                if session.expires_at <= now {
+                    return None;
+                }
+                if let Some(key_id) = session.subject.strip_prefix(KEY_SUBJECT_PREFIX) {
+                    // A revoked key takes its sessions with it; the role is the key's current one (every key is admin).
+                    let store = ApiKeyStore::load(state);
+                    let record = store.find(key_id)?;
+                    return Some(Identity {
+                        subject: record.id.clone(),
+                        username: record.name.clone().unwrap_or_else(|| record.id.clone()),
+                        role: Role::Admin,
+                    });
+                }
+                Some(Identity {
                     subject: session.subject.clone(),
                     username: session.username.clone(),
                     role: if session.admin {
