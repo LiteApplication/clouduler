@@ -373,6 +373,12 @@ pub struct ExposePort {
     /// address instead of the node's address on the client's network.
     #[serde(default = "default_true", skip_serializing_if = "is_true")]
     pub private_shortcut: bool,
+    /// Bind the port on every node (the default), each forwarding to
+    /// whichever node runs the container. False binds it only on the nodes
+    /// currently running the container, so it is not listened on, opened to
+    /// containers or published in DNS anywhere else.
+    #[serde(default = "default_true", skip_serializing_if = "is_true")]
+    pub all_nodes: bool,
 }
 
 fn is_default_protocol(p: &Protocol) -> bool {

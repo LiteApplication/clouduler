@@ -219,7 +219,8 @@ Clouduler picks the stack's **overlay network** (the one that provides DNS and a
   {"key": "services.SVC.x-clouduler.expose[].published", "type": "u16", "reload": "n/a", "required": true, "description": "Port bound on every node.", "quirks": "TCP ports may not equal `web.port`, `web.backend_port`, `proxy.http_port`, `proxy.https_port`, or any node's `rpc_port`, `rpc_port + 1` or `rpc_port + 2`. Unique within a stack. On a node where another process (sshd on 22, say) already listens on a TCP port, the daemon cannot bind it, so containers on that node are not let through to it; a warning naming the stack and port is logged. The daemon's own listener on the port does not count. Across stacks the first by name wins and the other is ignored with a warning."},
   {"key": "services.SVC.x-clouduler.expose[].proxy_protocol", "type": "bool", "default": "false", "reload": "n/a", "description": "Send a PROXY v2 header with the real client address. TCP only."},
   {"key": "services.SVC.x-clouduler.expose[].host", "type": "hostname", "reload": "live", "description": "Publish a DNS name for the port on the expose network (needs a domain), for every node. DNS only: no TLS and no proxy routing."},
-  {"key": "services.SVC.x-clouduler.expose[].private_shortcut", "type": "bool", "default": "true", "reload": "live", "description": "false makes the client DNS server answer every client with the expose network's own address for `host` instead of the node's address on the client's network."}
+  {"key": "services.SVC.x-clouduler.expose[].private_shortcut", "type": "bool", "default": "true", "reload": "live", "description": "false makes the client DNS server answer every client with the expose network's own address for `host` instead of the node's address on the client's network."},
+  {"key": "services.SVC.x-clouduler.expose[].all_nodes", "type": "bool", "default": "true", "reload": "live", "description": "false binds the port only on nodes currently running the container, so it is not listened on, opened to containers or published in DNS elsewhere. A stack on another node that reaches it via `hostname:` in `allowed` goes through its own node's forwarder, so it will not find it."}
 ]} />
 
 Stack networks must exist in the cluster, and some node must implement each one (except nat and container). Add the node's address first, then deploy. The CLI says `no network named NET declared in the cluster` or `no node implements network NET, this service could never be placed`. The web UI does not check this at deploy time; the same problem shows up on the stack's Placement tab (see [Placement](/docs/features/placement)).
@@ -271,7 +272,7 @@ services:
 ```
 
 <Quirk title="expose opens the port on every node, whatever the network" severity="warn">
-`expose` binds `0.0.0.0:PUBLISHED` on every node. The `network:` only controls placement and validation. Even for an `internal` or `egress` network the port is open on all of each node's host addresses. Firewall it yourself if it should not be reachable.
+`expose` binds `0.0.0.0:PUBLISHED` on every node (set `all_nodes: false` to bind it only on the nodes running the container). The `network:` only controls placement and validation. Even for an `internal` or `egress` network the port is open on all of each node's host addresses. Firewall it yourself if it should not be reachable.
 {/* TODO verify: code confirms `expose` binds 0.0.0.0 on every node regardless of network; ask the owner whether that is intended. */}
 </Quirk>
 

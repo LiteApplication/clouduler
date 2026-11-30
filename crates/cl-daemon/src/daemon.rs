@@ -332,7 +332,7 @@ pub async fn run(
     let wan = crate::wan::WanFirewall::new();
     let internal_dns = crate::internal_dns::start(&cfg, &cluster, &node_name, wan.clone());
     let client_dns = crate::client_dns::start(&cfg, &cluster, &node_name);
-    let exposed = crate::expose::start(&cfg, &cluster, relay.dialer.clone());
+    let exposed = crate::expose::start(&cfg, &cluster, &node_name, relay.dialer.clone());
 
     // Worth waiting for: on a node that has just booted, dockerd is often a
     // second or two behind us, and a node that gave up on docker for the life

@@ -288,7 +288,7 @@ async fn ensure_container_input(
     node_name: &str,
     restricted: &[Restriction],
 ) -> Result<()> {
-    let published = open_published_ports(state, cfg).await;
+    let published = open_published_ports(state, cfg, node_name).await;
     let services = HostServices {
         proxy_ports: if cfg.proxy.enabled {
             vec![cfg.proxy.http_port, cfg.proxy.https_port]
@@ -319,8 +319,9 @@ static WARNED_BLOCKED: std::sync::Mutex<BTreeSet<u16>> = std::sync::Mutex::new(B
 async fn open_published_ports(
     state: &cl_raft::state::ClusterState,
     cfg: &ClusterConfig,
+    node_name: &str,
 ) -> Vec<(Protocol, u16)> {
-    let published = crate::expose::published_ports(state, cfg);
+    let published = crate::expose::published_ports(state, cfg, node_name);
     if !published.iter().any(|(p, _)| *p == Protocol::Tcp) {
         return published;
     }
@@ -332,7 +333,7 @@ async fn open_published_ports(
         }
         Err(_) => return published,
     };
-    let stacks = crate::expose::published_stacks(state, cfg);
+    let stacks = crate::expose::published_stacks(state, cfg, node_name);
     let mut blocked_now = BTreeSet::new();
     let open = published
         .into_iter()

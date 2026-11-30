@@ -33,14 +33,16 @@ const BIND_RETRY: Duration = Duration::from_secs(30);
 pub fn start(
     cfg: &ClusterConfig,
     cluster: &Arc<ClusterNode>,
+    node_name: &str,
     dialer: Dialer,
 ) -> tokio::task::JoinHandle<()> {
     let cfg = cfg.clone();
     let cluster = cluster.clone();
-    tokio::spawn(async move { run(cluster, cfg, dialer).await })
+    let node_name = node_name.to_string();
+    tokio::spawn(async move { run(cluster, cfg, node_name, dialer).await })
 }
 
-async fn run(cluster: Arc<ClusterNode>, boot_cfg: ClusterConfig, dialer: Dialer) {
+async fn run(cluster: Arc<ClusterNode>, boot_cfg: ClusterConfig, node_name: String, dialer: Dialer) {
     let routes = Routes::new();
     // Keyed by port, protocol *and* proxy-protocol setting: see the loop body.
     let mut listening: BTreeMap<(u16, Protocol, bool), tokio::task::JoinHandle<()>> =
@@ -51,7 +53,7 @@ async fn run(cluster: Arc<ClusterNode>, boot_cfg: ClusterConfig, dialer: Dialer)
         ticker.tick().await;
         let state = cluster.snapshot().await;
         let live = crate::daemon::live_config(&state, &boot_cfg);
-        let desired = desired(&state, &live);
+        let desired = desired(&state, &live, &node_name);
 
         for ((published, protocol), publish) in &desired {
             routes.set(*published, publish.backend);
@@ -128,8 +130,12 @@ async fn run(cluster: Arc<ClusterNode>, boot_cfg: ClusterConfig, dialer: Dialer)
 }
 
 /// Every port this node forwards; the host firewall allows containers to reach exactly these.
-pub(crate) fn published_ports(state: &ClusterState, cfg: &ClusterConfig) -> Vec<(Protocol, u16)> {
-    desired(state, cfg)
+pub(crate) fn published_ports(
+    state: &ClusterState,
+    cfg: &ClusterConfig,
+    local_node: &str,
+) -> Vec<(Protocol, u16)> {
+    desired(state, cfg, local_node)
         .keys()
         .map(|(port, protocol)| (*protocol, *port))
         .collect()
@@ -139,10 +145,15 @@ pub(crate) fn published_ports(state: &ClusterState, cfg: &ClusterConfig) -> Vec<
 pub(crate) fn published_stacks(
     state: &ClusterState,
     cfg: &ClusterConfig,
+    local_node: &str,
 ) -> BTreeMap<(u16, Protocol), String> {
     let mut out = BTreeMap::new();
     for placement in crate::placement::service_placements(state, cfg) {
+        let local = binds_here(state, &placement, local_node);
         for entry in &placement.extensions.expose {
+            if !entry.all_nodes && !local {
+                continue;
+            }
             out.entry((entry.published, entry.protocol))
                 .or_insert_with(|| placement.stack.to_string());
         }
@@ -165,11 +176,22 @@ struct Publish {
 /// spread, and picking the lowest instance keeps every node choosing the same
 /// one. `None` means the port is published but nothing is running behind it,
 /// which the forwarder answers by refusing the connection rather than hanging.
-fn desired(state: &ClusterState, cfg: &ClusterConfig) -> BTreeMap<(u16, Protocol), Publish> {
+///
+/// An entry with `all_nodes: false` is left out unless `local_node` runs the
+/// service, so only those nodes bind it.
+fn desired(
+    state: &ClusterState,
+    cfg: &ClusterConfig,
+    local_node: &str,
+) -> BTreeMap<(u16, Protocol), Publish> {
     let mut out: BTreeMap<(u16, Protocol), Publish> = BTreeMap::new();
 
     for placement in crate::placement::service_placements(state, cfg) {
+        let local = binds_here(state, &placement, local_node);
         for entry in &placement.extensions.expose {
+            if !entry.all_nodes && !local {
+                continue;
+            }
             let key = (entry.published, entry.protocol);
             let backend = Publish {
                 backend: placement
@@ -202,6 +224,12 @@ fn desired(state: &ClusterState, cfg: &ClusterConfig) -> BTreeMap<(u16, Protocol
     out
 }
 
+/// Whether `local_node` currently runs the service, which is what an
+/// `all_nodes: false` entry needs to be bound here.
+fn binds_here(state: &ClusterState, placement: &crate::placement::ServicePlacement, local_node: &str) -> bool {
+    crate::placement::service_nodes(state, &placement.stack, &placement.service).contains(local_node)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -210,7 +238,7 @@ mod tests {
 
     #[test]
     fn an_exposed_port_forwards_to_the_container_port() {
-        let desired = desired(&state_with(SPEC, 1), &cluster_config());
+        let desired = desired(&state_with(SPEC, 1), &cluster_config(), "n1");
         let backend = desired[&(2222, Protocol::Tcp)].backend.expect("a backend");
         assert_eq!(backend.port(), 22);
     }
@@ -222,7 +250,7 @@ mod tests {
         let mut state = state_with(SPEC, 1);
         state.assignments.remove(&InstanceId::new("blog", "web", 0));
 
-        let desired = desired(&state, &cluster_config());
+        let desired = desired(&state, &cluster_config(), "n1");
         assert!(desired.contains_key(&(2222, Protocol::Tcp)));
         assert_eq!(desired[&(2222, Protocol::Tcp)].backend, None);
     }
@@ -232,13 +260,21 @@ mod tests {
     #[test]
     fn replicas_are_picked_deterministically() {
         let state = state_with(SPEC, 3);
-        let first = desired(&state, &cluster_config());
-        assert_eq!(first, desired(&state, &cluster_config()));
+        let first = desired(&state, &cluster_config(), "n1");
+        assert_eq!(first, desired(&state, &cluster_config(), "n1"));
+    }
+
+    #[test]
+    fn an_all_nodes_false_port_binds_only_where_the_container_runs() {
+        let spec = SPEC.replace("published: 2222", "published: 2222\n          all_nodes: false");
+        let state = state_with(&spec, 1);
+        assert!(desired(&state, &cluster_config(), "n1").contains_key(&(2222, Protocol::Tcp)));
+        assert!(desired(&state, &cluster_config(), "n2").is_empty());
     }
 
     #[test]
     fn a_stack_exposing_nothing_publishes_nothing() {
         let spec = "networks:\n  default: {}\nservices:\n  web:\n    image: nginx\n";
-        assert!(desired(&state_with(spec, 1), &cluster_config()).is_empty());
+        assert!(desired(&state_with(spec, 1), &cluster_config(), "n1").is_empty());
     }
 }

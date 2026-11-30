@@ -1326,13 +1326,15 @@ pub fn desired_dns_hosts(
                 .or_default()
                 .extend(nodes);
         }
-        // An expose port is bound on every node (or, on a managed network,
-        // reached through the nodes holding a healthy container), so its
-        // hostname names those whatever `proxy.dns_publish` says.
+        // An expose port is bound on every node (or only the nodes running it
+        // with `all_nodes: false`, or, on a managed network, reached through
+        // the nodes holding a healthy container), so its hostname names those whatever `proxy.dns_publish` says.
         for expose in &placement.extensions.expose {
             let Some(host) = &expose.host else { continue };
             let nodes = if cfg.is_managed_network(&expose.network) {
                 healthy.clone()
+            } else if !expose.all_nodes {
+                owners.clone()
             } else {
                 all_nodes.clone()
             };
