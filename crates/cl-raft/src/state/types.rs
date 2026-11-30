@@ -839,6 +839,10 @@ pub struct ClusterState {
     /// Nodes the leader has stopped hearing from; observed, so kept apart from the operator-set `availability`.
     #[serde(default)]
     pub unreachable: BTreeSet<String>,
+    /// Nodes whose own daemon reports its container engine (docker) as down. The leader treats one
+    /// that stays down past `failover.node_timeout` like an unreachable node.
+    #[serde(default)]
+    pub docker_down: BTreeSet<String>,
     /// Drives with something to say, by node then drive: the node's own health watcher found them
     /// paused (slow or flaky) or failed (root gone, I/O errors, volumes vanished), and/or an operator
     /// overrode the verdict. A failed copy is never a placement target nor a sync source nor a "current

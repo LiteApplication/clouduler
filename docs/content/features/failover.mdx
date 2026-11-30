@@ -28,7 +28,7 @@ Workers do not change these numbers. Use **three managers** as the minimum for t
 ## How it works: two halves
 
 - **Fencing** (every node, about itself). A node that has had no quorum for `fence_timeout` stops the containers it runs.
-- **Rescheduling** (the raft leader, about other nodes). The leader pings every node each `probe_interval`. A node silent for longer than `node_timeout` is marked **unreachable**, and the scheduler assigns its instances to other eligible nodes.
+- **Rescheduling** (the raft leader, about other nodes). The leader pings every node each `probe_interval`. A node silent for longer than `node_timeout` is marked **unreachable**, and the scheduler assigns its instances to other eligible nodes. A node whose daemon still answers but whose Docker engine has been down (or refusing to start) for `node_timeout` is treated the same way. Each node reports its own engine state, and the leader marks the node unreachable until the engine is back. A move that was already under way from such a node no longer waits for the container to stop: with Docker down nothing is running, so the migration carries on.
 
 The timers are set so the fence fires first: the cut-off node gives up its containers before the rest of the cluster starts new copies.
 

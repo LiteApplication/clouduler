@@ -77,6 +77,18 @@ impl ClusterState {
                 Ok(())
             }
 
+            Request::SetDockerDown { node, down } => {
+                if !self.nodes.contains_key(node) {
+                    return Err(format!("unknown node {node}"));
+                }
+                if *down {
+                    self.docker_down.insert(node.clone());
+                } else {
+                    self.docker_down.remove(node);
+                }
+                Ok(())
+            }
+
             Request::SetDriveFailed {
                 node,
                 drive,
@@ -124,6 +136,7 @@ impl ClusterState {
                 }
                 let removed = self.nodes.remove(node);
                 self.unreachable.remove(node);
+                self.docker_down.remove(node);
                 self.drive_health.remove(node);
                 self.wrapped_keys.remove(node);
                 if let Some(removed) = removed {

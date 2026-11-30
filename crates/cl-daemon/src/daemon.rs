@@ -347,6 +347,16 @@ pub async fn run(
             run_docker_reconnect(docker.clone())
         });
     }
+    // Tells the leader when this node's engine is gone, so one that stays gone is failed over
+    // like a node that stopped answering.
+    {
+        let docker = docker.clone();
+        let cluster = cluster.clone();
+        let node_name = node_name.clone();
+        background.spawn_restarting("docker-health-report", move || {
+            run_docker_health_report(node_name.clone(), cluster.clone(), docker.clone())
+        });
+    }
 
     let materializer = Materializer::new(&data_dir, key_rx.clone());
     let docker_api = crate::docker_api::start(
@@ -892,6 +902,39 @@ async fn run_docker_reconnect(docker: cl_docker::DockerHandle) {
                 Err(_) => docker.set(None).await,
             },
             Err(_) => docker.set(None).await,
+        }
+    }
+}
+
+/// Mirrors whether this node's docker is connected into the replicated state
+/// (`ClusterState::docker_down`), writing only when the two disagree.
+async fn run_docker_health_report(
+    node_name: String,
+    cluster: Arc<ClusterNode>,
+    docker: cl_docker::DockerHandle,
+) {
+    let mut ticker = tokio::time::interval(Duration::from_secs(5));
+    loop {
+        ticker.tick().await;
+        let down = !docker.is_connected().await;
+        let state = cluster.snapshot().await;
+        if !state.nodes.contains_key(&node_name) || state.docker_down.contains(&node_name) == down {
+            continue;
+        }
+        drop(state);
+        if down {
+            warn!("docker is down on this node");
+        } else {
+            info!("docker is back on this node");
+        }
+        if let Err(e) = cluster
+            .submit(Request::SetDockerDown {
+                node: node_name.clone(),
+                down,
+            })
+            .await
+        {
+            warn!(error = %e, "could not record the docker state");
         }
     }
 }

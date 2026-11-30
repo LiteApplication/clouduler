@@ -253,6 +253,9 @@ impl ClusterNode {
         node_timeout: Duration,
     ) {
         let mut tracker = LivenessTracker::new();
+        // Last time each node was not reporting its container engine down: a node whose daemon
+        // answers but whose engine stays down for `node_timeout` is as useless as a silent one.
+        let mut engine_tracker = LivenessTracker::new();
         let mut ticker = tokio::time::interval(probe_interval);
 
         loop {
@@ -260,13 +263,15 @@ impl ClusterNode {
             if !self.is_leader() {
                 // Not leading: drop state so the next term starts clean.
                 tracker = LivenessTracker::new();
+                engine_tracker = LivenessTracker::new();
                 continue;
             }
 
             // Owned copies of what the probes need: the shared snapshot is not held across
             // the (possibly seconds-long) pings.
-            let (peers, roster, unreachable): (
+            let (peers, roster, unreachable, engine_down): (
                 Vec<_>,
+                std::collections::BTreeSet<_>,
                 std::collections::BTreeSet<_>,
                 std::collections::BTreeSet<_>,
             ) = {
@@ -279,6 +284,7 @@ impl ClusterNode {
                         .collect(),
                     state.nodes.keys().cloned().collect(),
                     state.unreachable.iter().cloned().collect(),
+                    state.docker_down.clone(),
                 )
             };
             let now = Instant::now();
@@ -309,7 +315,25 @@ impl ClusterNode {
             // A node removed from the roster must not keep expiring forever.
             tracker.retain(|name| roster.contains(name));
 
-            let expired = tracker.expired(now, node_timeout);
+            for name in &roster {
+                if engine_down.contains(name) {
+                    engine_tracker.track(name, now);
+                } else {
+                    engine_tracker.seen(name, now);
+                }
+            }
+            engine_tracker.retain(|name| roster.contains(name));
+            let engine_expired = engine_tracker.expired(now, node_timeout);
+            for name in &engine_expired {
+                if !unreachable.contains(name) {
+                    warn!(node = %name, "container engine down too long, rescheduling its containers");
+                }
+            }
+
+            let mut expired = tracker.expired(now, node_timeout);
+            expired.extend(engine_expired.iter().cloned());
+            // An answering daemon is not enough while its engine is still out: do not revoke.
+            alive.retain(|name| !engine_expired.contains(name));
             for name in &expired {
                 if !unreachable.contains(name) {
                     warn!(node = %name, "unreachable, rescheduling its containers");

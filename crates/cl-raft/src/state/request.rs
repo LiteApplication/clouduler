@@ -20,6 +20,11 @@ pub enum Request {
         node: String,
         reachable: bool,
     },
+    /// Submitted by a node about itself when its container engine goes away or comes back.
+    SetDockerDown {
+        node: String,
+        down: bool,
+    },
     RemoveNode {
         node: String,
     },
@@ -425,6 +430,7 @@ pub(super) const KNOWN_REQUEST_VARIANTS: &[&str] = &[
     "UpsertNode",
     "SetAvailability",
     "SetReachable",
+    "SetDockerDown",
     "RemoveNode",
     "SetDriveFailed",
     "SetDriveHealth",
@@ -533,6 +539,10 @@ mod request_mirror {
         SetReachable {
             node: String,
             reachable: bool,
+        },
+        SetDockerDown {
+            node: String,
+            down: bool,
         },
         RemoveNode {
             node: String,

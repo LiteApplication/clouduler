@@ -66,6 +66,29 @@ fn removing_a_node_clears_its_unreachable_flag() {
 }
 
 #[test]
+fn docker_down_is_tracked_per_known_node_and_cleared_on_removal() {
+    let mut state = cluster();
+    let set = |state: &mut ClusterState, node: &str, down| {
+        state.apply(&Request::SetDockerDown {
+            node: node.into(),
+            down,
+        })
+    };
+    assert!(set(&mut state, "ghost", true)
+        .error
+        .unwrap()
+        .contains("unknown node ghost"));
+    assert!(set(&mut state, "n1", true).is_ok());
+    assert!(state.docker_down.contains("n1"));
+    assert!(set(&mut state, "n1", false).is_ok());
+    assert!(state.docker_down.is_empty());
+
+    set(&mut state, "n1", true);
+    state.apply(&Request::RemoveNode { node: "n1".into() });
+    assert!(state.docker_down.is_empty());
+}
+
+#[test]
 fn nodes_running_work_cannot_be_removed() {
     let mut state = cluster();
     assign(&mut state, "n1", &[]);

@@ -79,13 +79,9 @@ pub fn start(
                     running.lock().await.remove(&job.instance);
                     continue;
                 };
-                // A dockerd that is not connected right now is not a reason to
-                // fail the migration outright: leave it unclaimed and try
-                // again on the next tick, same as a target with no address.
-                let Some(docker) = docker.get().await else {
-                    running.lock().await.remove(&job.instance);
-                    continue;
-                };
+                // With no engine the containers on this node are not running, which is all
+                // `Stopping` waits for, so the move goes ahead (see `DockerControl`).
+                let docker = docker.get().await;
                 // The registry is only needed to hand over volumes. An
                 // instance that mounts none can live, and so move, on a node
                 // that backs no drives at all — and that node's registry is
@@ -229,7 +225,8 @@ fn target_addr(cfg: &ClusterConfig, target: &str) -> Option<SocketAddr> {
 
 struct DockerControl {
     node: String,
-    docker: Docker,
+    /// `None` while dockerd is unreachable: then nothing runs here, so every container counts as stopped.
+    docker: Option<Docker>,
     /// How long a container gets to stop cleanly before the migration takes
     /// its volumes (`failover.stop_grace`). The final sync cannot start until
     /// it has let go of them.
@@ -250,14 +247,23 @@ impl InstanceControl for DockerControl {
                 )));
             }
             let name = instance.container_name();
-            match self.docker.stop(&name, self.stop_grace).await {
+            let Some(docker) = &self.docker else {
+                info!(%instance, "docker is down on this node, so the container is not running");
+                return Ok(());
+            };
+            match docker.stop(&name, self.stop_grace).await {
                 // No container at all (never created here, or removed since
                 // the node was last reconciled): nothing holds the volumes,
                 // which is the state this step exists to reach.
                 Ok(()) | Err(cl_docker::DockerError::NotFound(_)) => Ok(()),
                 // dockerd can answer 500 "did not receive an exit event" for a
                 // container that has in fact exited: believe the container.
-                Err(e) => match self.docker.inspect(&name).await {
+                Err(e) => match docker.inspect(&name).await {
+                    // The engine died after the handle was last refreshed: same as no engine.
+                    Err(_) if docker.ping().await.is_err() => {
+                        info!(%instance, "docker stopped answering, so the container is not running");
+                        Ok(())
+                    }
                     Ok(state) if Docker::is_down(state.as_ref()) => {
                         tracing::warn!(
                             %instance,
@@ -281,13 +287,16 @@ impl InstanceControl for DockerControl {
     ) -> cl_drive::BoxFuture<'a, cl_drive::Result<()>> {
         Box::pin(async move {
             if node == self.node {
-                return self
-                    .docker
-                    .start(&instance.container_name())
-                    .await
-                    .map_err(|e| cl_drive::DriveError::Transfer {
-                        message: format!("starting {instance}: {e}"),
+                let Some(docker) = &self.docker else {
+                    return Err(cl_drive::DriveError::Transfer {
+                        message: format!("starting {instance}: docker is down"),
                     });
+                };
+                return docker.start(&instance.container_name()).await.map_err(|e| {
+                    cl_drive::DriveError::Transfer {
+                        message: format!("starting {instance}: {e}"),
+                    }
+                });
             }
             // The migration is driven by the source and the container never existed on
             // the target: `Switching` already pointed the assignment there, so the target's
@@ -319,7 +328,11 @@ impl InstanceControl for DockerControl {
                     self.node
                 )));
             }
-            match self.docker.remove(&instance.container_name(), true).await {
+            let Some(docker) = &self.docker else {
+                // Nothing to remove while the engine is gone; reconcile sweeps it once it is back.
+                return Ok(());
+            };
+            match docker.remove(&instance.container_name(), true).await {
                 // Already gone: reconcile beat us to it, which is the same
                 // end state and so not a failure.
                 Ok(()) | Err(cl_docker::DockerError::NotFound(_)) => Ok(()),

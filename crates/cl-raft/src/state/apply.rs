@@ -86,6 +86,7 @@ impl ClusterState {
             Request::UpsertNode { .. }
             | Request::SetAvailability { .. }
             | Request::SetReachable { .. }
+            | Request::SetDockerDown { .. }
             | Request::SetDriveFailed { .. }
             | Request::SetDriveHealth { .. }
             | Request::SetDriveOverride { .. }
