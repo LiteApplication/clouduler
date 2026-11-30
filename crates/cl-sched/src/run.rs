@@ -78,6 +78,8 @@ pub struct Scheduler {
     /// Instances this node's reconciler is currently pulling the image for,
     /// shared with the api so it can report a "pulling" instance state.
     pulling: PullTracker,
+    /// Failed reconcile steps, shared with the api; see `StepErrors`.
+    step_errors: crate::reconcile::StepErrors,
     /// Recent `Action::Start` timestamps per instance; node-local, in memory, to notice a
     /// container this node keeps failing to keep running. See `note_restart_and_check_crash_loop`.
     restarts: Arc<RwLock<BTreeMap<InstanceId, VecDeque<Instant>>>>,
@@ -112,12 +114,19 @@ impl Scheduler {
             zone: None,
             boot_config,
             pulling,
+            step_errors: Default::default(),
             restarts: Arc::new(RwLock::new(BTreeMap::new())),
             backoffs: Arc::new(RwLock::new(BTreeMap::new())),
             booted_at: unix_now(),
             wake: Arc::new(tokio::sync::Notify::new()),
             links: crate::link_health::LinkHealth::new(),
         }
+    }
+
+    /// Share the failed-step record with the api so the ui can show why an instance does not start.
+    pub fn with_step_errors(mut self, step_errors: crate::reconcile::StepErrors) -> Self {
+        self.step_errors = step_errors;
+        self
     }
 
     /// Share the link history the api records, so crash-loop moves can avoid unstable links.
@@ -276,6 +285,7 @@ impl Scheduler {
             .map(|(id, u)| (id.clone(), u.phase))
             .collect();
         let reconciler = Reconciler::new(docker.clone(), self.pulling.clone())
+            .with_step_errors(self.step_errors.clone())
             .with_registries(registries)
             .with_stop_grace(self.live_config(state).failover.stop_grace)
             .with_progress(

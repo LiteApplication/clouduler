@@ -24,6 +24,12 @@ use crate::registries::Registries;
 /// clear the mark. Use `pull_started` / `pull_finished`.
 pub type PullTracker = Arc<RwLock<BTreeMap<InstanceId, usize>>>;
 
+/// The last failed step of each instance this node's reconciler is retrying, shared with the
+/// api so the ui can say why something does not start (an image with no build for this
+/// architecture, a missing registry login, ...) instead of leaving it to the node's log. An
+/// entry goes away on the step's next success or once the instance needs no action.
+pub type StepErrors = Arc<RwLock<BTreeMap<InstanceId, String>>>;
+
 /// Marks one more pull in flight for `id`.
 pub async fn pull_started(tracker: &PullTracker, id: &InstanceId) {
     *tracker.write().await.entry(id.clone()).or_default() += 1;
@@ -57,6 +63,16 @@ pub enum Action {
 }
 
 impl Action {
+    fn verb(&self) -> &'static str {
+        match self {
+            Action::Create(_) => "create",
+            Action::Start(_) => "start",
+            Action::Stop(_) => "stop",
+            Action::Remove(_) => "remove",
+            Action::Recreate(_) => "recreate",
+        }
+    }
+
     pub fn instance(&self) -> &InstanceId {
         match self {
             Action::Create(id)
@@ -262,6 +278,7 @@ pub fn diff(targets: &[Target], actual: &[ContainerState], gate: FenceState) -> 
 pub struct Reconciler {
     docker: Docker,
     pulling: PullTracker,
+    step_errors: StepErrors,
     /// Where redeploy and update steps get recorded. `None` records nothing.
     progress: Option<UpdateReporter>,
     /// This node's updates in flight (see `cl_raft::InstanceUpdate`), by
@@ -280,10 +297,30 @@ impl Reconciler {
         Self {
             docker,
             pulling,
+            step_errors: StepErrors::default(),
             progress: None,
             updates: BTreeMap::new(),
             registries: Registries::default(),
             stop_grace: DEFAULT_STOP_GRACE,
+        }
+    }
+
+    /// Record failed steps in `step_errors` for the api to report.
+    pub fn with_step_errors(mut self, step_errors: StepErrors) -> Self {
+        self.step_errors = step_errors;
+        self
+    }
+
+    async fn note_step(&self, action: &Action, result: &Result<()>) {
+        let id = action.instance();
+        let mut errors = self.step_errors.write().await;
+        match result {
+            Ok(()) => {
+                errors.remove(id);
+            }
+            Err(e) => {
+                errors.insert(id.clone(), format!("could not {}: {e}", action.verb()));
+            }
         }
     }
 
@@ -344,8 +381,11 @@ impl Reconciler {
                     // it the start of everything else once the fence lifts.
                     let deadline = stop_timeout(target, self.stop_grace) + FENCE_STOP_SLACK;
                     match tokio::time::timeout(deadline, self.apply_one(action, target)).await {
-                        Ok(Ok(())) => {}
-                        Ok(Err(e)) => warn!(instance = %id, error = %e, "reconcile step failed"),
+                        Ok(Ok(())) => self.note_step(action, &Ok(())).await,
+                        Ok(Err(e)) => {
+                            warn!(instance = %id, error = %e, "reconcile step failed");
+                            self.note_step(action, &Err(e)).await;
+                        }
                         Err(_) => warn!(instance = %id, ?deadline, "stop timed out, moving on"),
                     }
                 })
@@ -365,6 +405,7 @@ impl Reconciler {
             if let Err(e) = &result {
                 warn!(instance = %id, error = %e, "reconcile step failed");
             }
+            self.note_step(action, &result).await;
             if tracked {
                 // A container with a healthcheck is only started, not yet
                 // known good: the sweep promotes it to `Started` once docker
@@ -381,6 +422,11 @@ impl Reconciler {
             }
         }
 
+        // An instance with nothing left to do has converged.
+        self.step_errors
+            .write()
+            .await
+            .retain(|id, _| actions.iter().any(|a| a.instance() == id));
         self.reconcile_egress_attachments(targets, actual).await;
         self.reconcile_container_attachments(targets, actual).await;
         Ok(())

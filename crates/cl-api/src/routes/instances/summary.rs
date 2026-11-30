@@ -27,6 +27,10 @@ pub(crate) struct InstanceSummary {
     /// Set only when `state` is `"pending_placement"`: why no node fits.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) placement_error: Option<String>,
+    /// Why this node's last attempt to create, start or stop the container failed (for example
+    /// an image with no build for this architecture). Only known for a local instance.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) step_error: Option<String>,
     /// The reverse proxy's own most recent active health check of this
     /// instance's service, when it publishes a route at all. `None` means
     /// either nothing is published for it or no check has landed yet, not
@@ -235,6 +239,16 @@ pub(super) async fn summarize_local(
         }),
         migration_problem,
         placement_error: None,
+        step_error: if local {
+            state
+                .step_errors
+                .read()
+                .await
+                .get(&assignment.instance)
+                .cloned()
+        } else {
+            None
+        },
         proxy,
         reason,
         step,
@@ -454,6 +468,7 @@ pub(super) async fn pending_placements(
         reason: None,
         step: None,
         placement_error: Some(u.reason),
+        step_error: None,
         proxy: None,
         exit_code: None,
         oom_killed: false,

@@ -38,6 +38,8 @@ pub struct AppState {
     /// Instances whose image this node is pulling; lets `routes::instances` report
     /// "pulling" instead of "about to be created".
     pub pulling: cl_sched::PullTracker,
+    /// Why this node's reconciler last failed to bring an instance up; surfaced as `step_error`.
+    pub step_errors: cl_sched::StepErrors,
     /// This node's rolling probe history of its peers, filled by `routes::links::spawn_link_probes`.
     pub link_health: cl_sched::LinkHealth,
     pub migration_sync: cl_drive::MigrationSyncTracker,
@@ -89,6 +91,7 @@ pub struct ApiServerOptions {
     pub cluster: Arc<ClusterNode>,
     pub docker: cl_docker::DockerHandle,
     pub pulling: cl_sched::PullTracker,
+    pub step_errors: cl_sched::StepErrors,
     pub link_health: cl_sched::LinkHealth,
     pub migration_sync: cl_drive::MigrationSyncTracker,
     pub node_name: String,
@@ -160,6 +163,7 @@ impl ApiServer {
             cluster: options.cluster,
             docker: options.docker,
             pulling: options.pulling,
+            step_errors: options.step_errors,
             link_health: options.link_health,
             migration_sync: options.migration_sync,
             node_name: options.node_name,

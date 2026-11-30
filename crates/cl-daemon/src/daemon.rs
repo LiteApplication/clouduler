@@ -241,6 +241,7 @@ pub async fn run(
     // since the web ui is where someone would go to find out why.
     let docker = cl_docker::DockerHandle::default();
     let pulling: cl_sched::PullTracker = Arc::default();
+    let step_errors: cl_sched::StepErrors = Arc::default();
     let link_health = cl_sched::LinkHealth::new();
     // Progress of an in-progress migration's volume sync, shared with the api
     // like `pulling`. (Redeploy and update steps are replicated instead: see
@@ -293,6 +294,7 @@ pub async fn run(
         data_dir: &data_dir,
         docker: docker.clone(),
         pulling: pulling.clone(),
+        step_errors: step_errors.clone(),
         link_health: link_health.clone(),
         migration_sync: migration_sync.clone(),
         key: key.clone(),
@@ -379,6 +381,7 @@ pub async fn run(
         pulling.clone(),
     )
     .with_link_health(link_health.clone())
+    .with_step_errors(step_errors.clone())
     .with_zone(cl_net::dns::zone_origin(&cfg))
     .with_wake(wake);
     let gate = fenced.clone();
@@ -716,6 +719,7 @@ struct StartApiArgs<'a> {
     data_dir: &'a Path,
     docker: cl_docker::DockerHandle,
     pulling: cl_sched::PullTracker,
+    step_errors: cl_sched::StepErrors,
     link_health: cl_sched::LinkHealth,
     migration_sync: cl_drive::MigrationSyncTracker,
     key: Option<Arc<ClusterKey>>,
@@ -746,6 +750,7 @@ async fn start_api(
         data_dir,
         docker,
         pulling,
+        step_errors,
         link_health,
         migration_sync,
         key,
@@ -786,6 +791,7 @@ async fn start_api(
         cluster: cluster.clone(),
         docker,
         pulling,
+        step_errors,
         link_health,
         migration_sync,
         node_name: node_name.to_string(),

@@ -169,6 +169,7 @@ pub(crate) async fn harness() -> Harness {
         cluster: node.clone(),
         docker: cl_docker::DockerHandle::new(Docker::connect().ok()),
         pulling: Arc::new(RwLock::new(Default::default())),
+        step_errors: Arc::new(RwLock::new(Default::default())),
         link_health: cl_sched::LinkHealth::new(),
         migration_sync: Arc::new(parking_lot::RwLock::new(Default::default())),
         node_name: "n0".to_string(),

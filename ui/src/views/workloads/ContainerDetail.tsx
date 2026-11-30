@@ -210,6 +210,11 @@ export function ContainerDetail() {
             </span>
           )}
         </div>
+        {instance.step_error && (
+          <p className="sub wl-danger">
+            <Icon name="x" size={14} /> {instance.step_error}
+          </p>
+        )}
         {instance.placement_error && (
           <p className="sub wl-danger">
             <Icon name="x" size={14} /> {`No node can run this: ${instance.placement_error}`}

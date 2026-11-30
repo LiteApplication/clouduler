@@ -349,6 +349,10 @@ export interface InstanceState {
   /** Why no node could run this instance, set only when `state` is
    *  `"pending_placement"`. */
   placement_error?: string;
+  /** Why this node's last attempt to create, start or stop the container
+   *  failed, e.g. an image with no build for the node's architecture. Only
+   *  known for an instance on the node that answered. */
+  step_error?: string;
   /** The reverse proxy's own most recent active check of this instance's
    *  service, when it publishes a route. Absent means either nothing is
    *  published for it or no check has landed yet — not that it's healthy;

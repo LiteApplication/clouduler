@@ -262,6 +262,11 @@ function InstanceRow({ a, i, isAdmin }: { a: Assignment; i: InstanceState | unde
         onStart={isAdmin ? () => act('start') : undefined}
         extra={
           <>
+            {i?.step_error && (
+              <span className="sub wl-danger">
+                <Icon name="x" size={14} /> {i.step_error}
+              </span>
+            )}
             {i?.placement_error && (
               <span className="sub wl-danger">
                 <Icon name="x" size={14} /> {`No node can run this: ${i.placement_error}`}

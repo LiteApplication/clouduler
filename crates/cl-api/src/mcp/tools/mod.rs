@@ -174,6 +174,9 @@ pub(super) fn instance_line(s: &InstanceSummary) -> String {
     if let Some(e) = &s.placement_error {
         line.push_str(&format!("  placement_error={e}"));
     }
+    if let Some(e) = &s.step_error {
+        line.push_str(&format!("  step_error={e}"));
+    }
     if let Some(p) = &s.proxy {
         match &p.error {
             Some(e) => line.push_str(&format!("  proxy={}: FAILING: {e}", p.host)),
