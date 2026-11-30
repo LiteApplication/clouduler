@@ -284,6 +284,40 @@ impl StackFile {
         hosts
     }
 
+    /// Every `(host, path prefix)` the stack's proxy routes claim, hosts qualified as in
+    /// `proxy_hosts`. Two stacks may share a host as long as no pair of routes claims the same
+    /// prefix (`None` is the whole host).
+    pub fn proxy_claims(
+        &self,
+        cluster: &ClusterConfig,
+    ) -> std::collections::BTreeSet<(String, Option<String>)> {
+        let mut claims = std::collections::BTreeSet::new();
+        for svc in self.services.values() {
+            let Some(ext) = &svc.x_clouduler else {
+                continue;
+            };
+            for route in &ext.proxy {
+                if cluster.is_managed_network(&route.network)
+                    && !cluster.managed_proxy(&route.network)
+                {
+                    continue;
+                }
+                let domain = cluster
+                    .networks
+                    .get(&route.network)
+                    .and_then(|n| n.domain.as_deref());
+                let prefix = route
+                    .path_prefix
+                    .as_deref()
+                    .map(|p| p.trim_end_matches('/'))
+                    .filter(|p| !p.is_empty())
+                    .map(str::to_string);
+                claims.insert((crate::qualify(&route.host, domain), prefix));
+            }
+        }
+        claims
+    }
+
     pub(super) fn validate_proxy_expose_networks(&self, cluster: &ClusterConfig) -> Result<()> {
         for (name, svc) in &self.services {
             let Some(ext) = &svc.x_clouduler else {

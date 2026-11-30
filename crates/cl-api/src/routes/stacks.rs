@@ -160,8 +160,8 @@ async fn check_overlay_collision(
     }
 }
 
-/// One stack owns a proxy hostname: refuse a spec whose routes take the dashboard or a login portal,
-/// a hostname another stack already serves, or one a redirect or static route already uses.
+/// One stack owns each proxy route (hostname + path prefix): refuse a spec whose routes take the
+/// dashboard or a login portal, a route another stack already serves, or one a redirect or static route already uses.
 /// The message names the owner.
 fn proxy_host_conflict(
     name: &str,
@@ -170,6 +170,7 @@ fn proxy_host_conflict(
     cluster_state: &cl_raft::ClusterState,
 ) -> Option<String> {
     let mine = parsed.proxy_hosts(cfg);
+    let my_claims = parsed.proxy_claims(cfg);
     if mine.is_empty() {
         return None;
     }
@@ -187,9 +188,14 @@ fn proxy_host_conflict(
         let Ok(file) = StackFile::parse(&stack.spec) else {
             continue;
         };
-        if let Some(host) = file.proxy_hosts(cfg).into_iter().find(|h| mine.contains(h)) {
+        if let Some((host, prefix)) = file
+            .proxy_claims(cfg)
+            .into_iter()
+            .find(|c| my_claims.contains(c))
+        {
+            let what = prefix.map_or(host.clone(), |p| format!("{host}{p}"));
             return Some(format!(
-                "proxy host {host} is already served by stack {other}: a hostname belongs to one stack, pick another host"
+                "proxy route {what} is already served by stack {other}: a hostname can be shared only on different path prefixes, pick another host or prefix"
             ));
         }
     }
@@ -788,6 +794,30 @@ web:
         // The owner may redeploy, and another host is free.
         assert!(proxy_host_conflict("owner", &mine("shop"), &cfg, &state).is_none());
         assert!(proxy_host_conflict("thief", &mine("other"), &cfg, &state).is_none());
+    }
+
+    #[test]
+    fn a_proxy_host_can_be_shared_on_another_path_prefix() {
+        let cfg = cl_config::ClusterConfig::parse(CLUSTER).unwrap();
+        let state = state_with(&[("owner", proxied("shop"))]);
+        let prefixed = |prefix: &str| {
+            StackFile::parse(&proxied("shop").replace(
+                "          port: 80\n",
+                &format!("          port: 80\n          path_prefix: {prefix}\n"),
+            ))
+            .unwrap()
+        };
+        // The owner holds the whole host, so a prefix under it is a different route.
+        assert!(proxy_host_conflict("other", &prefixed("/admin"), &cfg, &state).is_none());
+
+        // The same prefix, with or without a trailing slash, is still taken.
+        let spec = proxied("shop").replace(
+            "          port: 80\n",
+            "          port: 80\n          path_prefix: /admin\n",
+        );
+        let state = state_with(&[("owner", spec)]);
+        assert!(proxy_host_conflict("other", &prefixed("/admin/"), &cfg, &state).is_some());
+        assert!(proxy_host_conflict("other", &prefixed("/other"), &cfg, &state).is_none());
     }
 
     #[test]

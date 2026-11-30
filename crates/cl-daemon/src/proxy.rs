@@ -660,11 +660,20 @@ fn routes_for(cfg: &ClusterConfig, state: &ClusterState) -> Vec<Route> {
 
     let placements = crate::placement::service_placements(state, cfg);
     let reserved = cfg.reserved_proxy_hosts();
-    // One stack owns a hostname. Deploys refuse a second claimant, but state
-    // written before that check can hold one: the lexicographically first
-    // stack keeps the host so every node agrees, and the dashboard and login
-    // portal hostnames are never given to a stack.
-    let mut owners: BTreeMap<String, &str> = BTreeMap::new();
+    // One stack owns a route, a hostname plus path prefix: stacks may share a
+    // hostname on different prefixes. Deploys refuse a second claimant of the
+    // same route, but state written before that check can hold one: the
+    // lexicographically first stack keeps it so every node agrees, and the
+    // dashboard and login portal hostnames are never given to a stack.
+    let claim = |host: String, prefix: &Option<String>| {
+        let prefix = prefix
+            .as_deref()
+            .map(|p| p.trim_end_matches('/'))
+            .filter(|p| !p.is_empty())
+            .map(str::to_string);
+        (host, prefix)
+    };
+    let mut owners: BTreeMap<(String, Option<String>), &str> = BTreeMap::new();
     for placement in &placements {
         for entry in &placement.extensions.proxy {
             if cfg.is_managed_network(&entry.network) && !cfg.managed_proxy(&entry.network) {
@@ -675,7 +684,7 @@ fn routes_for(cfg: &ClusterConfig, state: &ClusterState) -> Vec<Route> {
                 .get(&entry.network)
                 .and_then(|n| n.domain.as_deref());
             let owner = owners
-                .entry(qualify(&entry.host, domain))
+                .entry(claim(qualify(&entry.host, domain), &entry.path_prefix))
                 .or_insert(placement.stack.as_str());
             if placement.stack.as_str() < *owner {
                 *owner = placement.stack.as_str();
@@ -700,15 +709,17 @@ fn routes_for(cfg: &ClusterConfig, state: &ClusterState) -> Vec<Route> {
                 warn!(stack = %placement.stack, %host, "ignoring a proxy route on {what}'s hostname");
                 continue;
             }
+            let key = claim(host.clone(), &entry.path_prefix);
             if owners
-                .get(&host)
+                .get(&key)
                 .is_some_and(|o| *o != placement.stack.as_str())
             {
                 warn!(
                     stack = %placement.stack,
-                    owner = %owners[&host],
+                    owner = %owners[&key],
                     %host,
-                    "ignoring a proxy route on a hostname another stack owns"
+                    path_prefix = ?key.1,
+                    "ignoring a proxy route another stack owns"
                 );
                 continue;
             }
@@ -2115,6 +2126,31 @@ mod tests {
             "{}",
             routes[0].instance
         );
+    }
+
+    /// Two stacks may share a hostname on different path prefixes; only the same
+    /// prefix is a conflict.
+    #[test]
+    fn stacks_share_a_hostname_on_different_path_prefixes() {
+        let cfg = cfg();
+        let mut state = state_with(SPEC, 1);
+        let prefixed = |prefix: &str| {
+            SPEC.replace(
+                "          port: 80\n",
+                &format!("          port: 80\n          path_prefix: {prefix}\n"),
+            )
+        };
+        with_stack(&mut state, "zzz", &prefixed("/admin"));
+        let routes = service_routes(&cfg, &state);
+        assert_eq!(routes.len(), 2);
+
+        // The same prefix is still one claimant: the first stack keeps it.
+        with_stack(&mut state, "yyy", &prefixed("/admin/"));
+        let routes = service_routes(&cfg, &state);
+        assert_eq!(routes.len(), 2);
+        assert!(routes.iter().any(|r| r.instance.starts_with("blog.")));
+        assert!(routes.iter().any(|r| r.instance.starts_with("yyy.")));
+        assert!(routes.iter().all(|r| !r.instance.starts_with("zzz.")));
     }
 
     /// A stack can never shadow the dashboard, even with a longer path prefix.
