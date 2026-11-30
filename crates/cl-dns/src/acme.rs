@@ -169,10 +169,35 @@ impl NameserverSource for PublicDns {
     }
 
     async fn addresses(&self, host: &str) -> Vec<IpAddr> {
-        match self.0.lookup_ip(host.to_string()).await {
-            Ok(addrs) => addrs.iter().collect(),
-            Err(_) => Vec::new(),
+        let mut last_error = None;
+        // A public resolver can drop a query now and then, and many certificates are ordered at
+        // once after a failover: one miss must not fail the whole order.
+        for attempt in 0..3u64 {
+            match self.0.lookup_ip(host.to_string()).await {
+                Ok(addrs) => {
+                    let found: Vec<IpAddr> = addrs.iter().collect();
+                    if !found.is_empty() {
+                        return found;
+                    }
+                }
+                Err(e) => last_error = Some(e.to_string()),
+            }
+            tokio::time::sleep(Duration::from_millis(300 * (attempt + 1))).await;
         }
+        // Last resort: the host's own resolver. Only a nameserver's own hostname is asked here
+        // (`apollo.ns.cloudflare.com`), which split-horizon DNS for the zone does not touch.
+        match tokio::net::lookup_host((host, 0)).await {
+            Ok(found) => {
+                let mut found: Vec<IpAddr> = found.map(|addr| addr.ip()).collect();
+                found.sort_by_key(IpAddr::is_ipv6);
+                if !found.is_empty() {
+                    return found;
+                }
+            }
+            Err(e) => last_error = Some(e.to_string()),
+        }
+        tracing::warn!(%host, error = ?last_error, "could not resolve a nameserver address");
+        Vec::new()
     }
 }
 
