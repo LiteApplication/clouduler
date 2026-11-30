@@ -1310,6 +1310,7 @@
     "dns_status": {
       "new.example.test": "Pending"
     },
+    "docker_down": [],
     "drive_health": {},
     "emergency_stacks": [],
     "image_checks": {},

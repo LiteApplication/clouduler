@@ -52,6 +52,11 @@ wrapped_keys: { [key in string]: WrappedKeyEntry },
  */
 unreachable: Array<string>, 
 /**
+ * Nodes whose own daemon reports its container engine (docker) as down. The leader treats one
+ * that stays down past `failover.node_timeout` like an unreachable node.
+ */
+docker_down: Array<string>, 
+/**
  * Drives with something to say, by node then drive: the node's own health watcher found them
  * paused (slow or flaky) or failed (root gone, I/O errors, volumes vanished), and/or an operator
  * overrode the verdict. A failed copy is never a placement target nor a sync source nor a "current
