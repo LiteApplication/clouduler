@@ -34,6 +34,11 @@ const RELOAD_INTERVAL: Duration = Duration::from_secs(5);
 /// node does not hold (a public address behind a router) or a port in use.
 const BIND_RETRY: Duration = Duration::from_secs(30);
 
+/// Whether the server is held back only because quorum is missing (it is wanted otherwise).
+fn serving_paused(enabled: bool, has_quorum: bool) -> bool {
+    enabled && !has_quorum
+}
+
 /// Key of the view for clients no network claims. It has no entry, so every
 /// query from such a client is refused.
 const UNKNOWN_CLIENT: &str = "";
@@ -70,6 +75,7 @@ async fn run(
     let mut listeners: HashMap<SocketAddr, JoinHandle<()>> = HashMap::new();
     let mut upstream: Vec<IpAddr> = Vec::new();
     let mut ticker = tokio::time::interval(RELOAD_INTERVAL);
+    let mut paused = false;
 
     loop {
         ticker.tick().await;
@@ -77,7 +83,19 @@ async fn run(
         let cfg = crate::daemon::live_config(&state, &boot_cfg);
 
         let allocations = cl_api::container_router::allocations_of(&state);
-        let wanted: BTreeSet<SocketAddr> = if cfg.proxy.dns_server.enabled {
+        // Without quorum this node's view of the cluster may be stale or empty, and answering from it
+        // would hand clients wrong addresses; closing the listeners lets them fall back to their
+        // next resolver. The container-facing `internal_dns` is unaffected.
+        let has_quorum = cluster.quorum().has_quorum();
+        if serving_paused(cfg.proxy.dns_server.enabled, has_quorum) != paused {
+            paused = !paused;
+            if paused {
+                warn!("no quorum: the client dns server stops answering until it is back");
+            } else {
+                info!("quorum reached: the client dns server answers again");
+            }
+        }
+        let wanted: BTreeSet<SocketAddr> = if cfg.proxy.dns_server.enabled && has_quorum {
             listen_addrs(&cfg, &allocations, &node_name)
                 .into_iter()
                 .collect()
@@ -579,6 +597,13 @@ fn answers_for(
 mod tests {
     use super::*;
     use std::net::Ipv4Addr;
+
+    #[test]
+    fn client_dns_is_only_held_back_by_missing_quorum() {
+        assert!(serving_paused(true, false));
+        assert!(!serving_paused(true, true));
+        assert!(!serving_paused(false, false));
+    }
 
     fn cfg() -> ClusterConfig {
         ClusterConfig::parse(include_str!("../../../examples/cluster.yaml"))
