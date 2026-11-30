@@ -43,6 +43,7 @@ export interface ServerOnlyStateFields {
   alerts: Record<string, unknown>;
   container_status: Record<string, unknown>;
   crash_moves: Record<string, number>;
+  docker_down: string[];
   previous_image_digests: Record<string, string>;
   volume_removals: Record<string, unknown>;
   terraform_modules: Record<string, Record<string, { source: string; revision: number }>>;

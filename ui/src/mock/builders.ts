@@ -367,6 +367,7 @@ export class ScenarioBuilder {
       alerts: {},
       container_status: {},
       crash_moves: {},
+      docker_down: [],
       previous_image_digests: {},
       volume_removals: {},
       terraform_modules: {},
