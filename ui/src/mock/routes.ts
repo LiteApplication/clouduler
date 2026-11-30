@@ -1228,7 +1228,11 @@ export function buildHttpRoutes(): HttpRoute[] {
         release_url: db.selfUpdate.repo?.release_url ?? 'https://github.com/example/clouduler',
         check_updates: Boolean(body?.enabled),
         check_interval: body?.interval ?? '24h',
+        prereleases: db.selfUpdate.repo?.prereleases ?? false,
       };
+    }),
+    route('PUT', '/api/self-update/prereleases', ({ db, body }) => {
+      if (db.selfUpdate.repo) db.selfUpdate.repo = { ...db.selfUpdate.repo, prereleases: Boolean(body?.enabled) };
     }),
     route('GET', '/api/self-update/latest', ({ db }) => db.selfUpdate.latest),
     route('GET', '/api/self-update/repo', ({ db }) => db.selfUpdate.repo),

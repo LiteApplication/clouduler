@@ -1081,6 +1081,8 @@ export interface SelfUpdateConfig {
   check_updates?: boolean;
   /** How often, as a duration such as `24h`. */
   check_interval?: string;
+  /** Follow every master push (pre-releases) instead of the latest stable release. */
+  prereleases?: boolean;
 }
 
 /** The leader's last periodic release check, stored in the reserved config
@@ -1136,7 +1138,7 @@ export interface SelfUpdateRunState {
   target_tag: string | null;
 }
 
-/** GET /api/self-update/releases: stable release tags, newest first. */
+/** GET /api/self-update/releases: release tags, newest first; pre-releases only when `prereleases` is on. */
 export interface SelfUpdateReleases {
   tags: string[];
 }

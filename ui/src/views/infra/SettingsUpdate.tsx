@@ -8,7 +8,7 @@ import type { SelfUpdateCheck, SelfUpdateConfig, SelfUpdateGithubTokenStatus, Se
 import { useAuth } from '../../auth/AuthContext';
 import { Banner, Button, KV, Panel, Tag, TextField, useConfirm, useToast, type TagTone } from '../../ds';
 import { useClusterState } from '../../state/store';
-import { bare, isNewer, planUpdatePath } from '../../components/version';
+import { bare, isNewer, isPrerelease, planUpdatePath } from '../../components/version';
 import { RollbackRelease } from './RollbackRelease';
 
 const RUN_CONFIG = '_clouduler_self_update_run';
@@ -52,6 +52,7 @@ export function SettingsUpdate() {
   const cluster = useClusterState();
   const { isAdmin } = useAuth();
   const toast = useToast();
+  const confirm = useConfirm();
   const [githubToken, setGithubToken] = useState<SelfUpdateGithubTokenStatus | null>(null);
   const [repo, setRepo] = useState<SelfUpdateConfig | null>(null);
   const [releaseUrl, setReleaseUrl] = useState(DEFAULT_RELEASE_URL);
@@ -176,6 +177,37 @@ export function SettingsUpdate() {
         </Panel>
       )}
 
+      {repo && (
+        <Panel title="Pre-releases" actions={<Tag tone={repo.prereleases ? 'warn' : undefined}>{repo.prereleases ? 'on' : 'off'}</Tag>}>
+          <p className="cl-sm cl-muted">
+            Discouraged. When on, Clouduler follows every push to master instead of the latest stable release: unoptimised
+            debug builds that may be broken, and that cannot be told apart from the release they are based on by version
+            number. Pre-releases are also listed as rollback targets. A release source pinned to one tag is not affected.
+          </p>
+          {isAdmin && (
+            <Button
+              variant={repo.prereleases ? 'secondary' : 'danger'}
+              disabled={busy}
+              onClick={() =>
+                void attempt(async () => {
+                  const enable = !repo.prereleases;
+                  if (enable && !(await confirm({
+                    title: 'Install pre-releases?',
+                    body: 'Every push to master becomes an available update. These are unoptimised debug builds, may be broken, and rolling back is unsupported. Not recommended outside of testing.',
+                    confirmLabel: 'Enable pre-releases',
+                    confirmVariant: 'danger',
+                  }))) return;
+                  await api.setSelfUpdatePrereleases({ enabled: enable });
+                  setRepo(await api.selfUpdateRepo());
+                }, 'Could not change the setting.')
+              }
+            >
+              {repo.prereleases ? 'Turn off' : 'Turn on'}
+            </Button>
+          )}
+        </Panel>
+      )}
+
       {repo && isAdmin && <RollbackRelease />}
     </div>
   );
@@ -211,8 +243,13 @@ export function SelfUpdatePanel() {
   const [latest, setLatest] = useState<SelfUpdateLatest | null>(null);
   const [releases, setReleases] = useState<string[] | null>(null);
   // The releases to install in order: the last patch of every minor series first.
-  const path = latest && releases ? planUpdatePath(latest.running_version, releases) : null;
-  const newer = path ? path.length > 0 : !!latest && isNewer(latest.tag, latest.running_version);
+  // With pre-releases on there is no ordering to walk: a pre-release has the version of the stable
+  // release before it, so the newest tag is always offered and installed directly.
+  const pre = !!repo?.prereleases;
+  const path = !pre && latest && releases ? planUpdatePath(latest.running_version, releases) : null;
+  const newer = pre
+    ? !!latest && (isPrerelease(latest.tag) || isNewer(latest.tag, latest.running_version))
+    : path ? path.length > 0 : !!latest && isNewer(latest.tag, latest.running_version);
   const upToDate = !!latest && !newer;
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);

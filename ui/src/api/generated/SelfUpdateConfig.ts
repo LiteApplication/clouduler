@@ -19,4 +19,9 @@ check_updates: boolean,
 /**
  * How often that lookup runs.
  */
-check_interval: string, };
+check_interval: string, 
+/**
+ * Track every push to master (pre-releases, unoptimised debug builds) instead of the latest
+ * stable release, and list pre-releases as rollback targets. Discouraged.
+ */
+prereleases: boolean, };

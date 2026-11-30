@@ -38,6 +38,7 @@ pub fn router() -> Router<AppState> {
         )
         .route("/api/self-update/repo", put(set_repo).get(get_repo))
         .route("/api/self-update/check", put(set_check))
+        .route("/api/self-update/prereleases", put(set_prereleases))
         .route("/api/self-update/latest", get(latest))
         .route("/api/self-update/releases", get(releases))
         .route("/api/self-update/run", post(start_run).get(get_run))
@@ -133,6 +134,7 @@ async fn set_repo(
         release_url: body.release_url.trim().to_string(),
         check_updates: true,
         check_interval: std::time::Duration::from_secs(24 * 60 * 60),
+        prereleases: false,
     });
     super::config::apply_config(&state, &config).await?;
     Ok(StatusCode::OK)
@@ -167,6 +169,27 @@ async fn set_check(
         self_update.check_interval = parsed;
     }
     self_update.check_updates = body.enabled;
+    super::config::apply_config(&state, &config).await?;
+    Ok(StatusCode::OK)
+}
+
+#[derive(Deserialize)]
+struct SetPrereleasesRequest {
+    enabled: bool,
+}
+
+async fn set_prereleases(
+    _admin: RequireAdmin,
+    State(state): State<AppState>,
+    Json(body): Json<SetPrereleasesRequest>,
+) -> Result<StatusCode, ApiError> {
+    let mut config = state.cluster_config.read().await.clone();
+    let Some(self_update) = config.self_update.as_mut() else {
+        return Err(ApiError::Conflict(
+            "no self-update release is configured".into(),
+        ));
+    };
+    self_update.prereleases = body.enabled;
     super::config::apply_config(&state, &config).await?;
     Ok(StatusCode::OK)
 }
@@ -459,6 +482,9 @@ struct SelfUpdateLatest {
     /// Whether the release's UI differs from the one this node serves now.
     ui_changed: bool,
     fetched_at: i64,
+    /// Whether the answer was resolved with pre-releases on; keys the cache, not sent.
+    #[serde(skip)]
+    prereleases: bool,
 }
 
 type LatestCache = parking_lot::Mutex<Option<(std::time::Instant, SelfUpdateLatest)>>;
@@ -472,21 +498,22 @@ async fn latest(
     _identity: Identity,
     State(state): State<AppState>,
 ) -> Result<Json<SelfUpdateLatest>, ApiError> {
-    let source = state
+    let (source, prereleases) = state
         .cluster_config
         .read()
         .await
         .self_update
         .as_ref()
-        .map(|c| c.release_url.clone())
+        .map(|c| (c.release_url.clone(), c.prereleases))
         .ok_or_else(|| ApiError::Conflict("no self-update release is configured".into()))?;
     if let Some((at, cached)) = latest_cache().lock().clone() {
-        if at.elapsed() < LATEST_TTL && cached.source == source {
+        if at.elapsed() < LATEST_TTL && cached.source == source && cached.prereleases == prereleases
+        {
             return Ok(Json(cached));
         }
     }
     let token = unseal_github_token(&state).await;
-    let resolved = cl_update::release::resolve(&source, token.as_deref())
+    let resolved = cl_update::release::resolve_with(&source, token.as_deref(), prereleases)
         .await
         .map_err(ApiError::Unavailable)?;
     let (ui_version, ui_blake3) = ui_of(&resolved);
@@ -500,6 +527,7 @@ async fn latest(
         source,
         running_version: cl_config::version().to_string(),
         fetched_at: now(),
+        prereleases,
     };
     *latest_cache().lock() = Some((std::time::Instant::now(), answer.clone()));
     Ok(Json(answer))
@@ -529,25 +557,27 @@ async fn releases(
     _identity: Identity,
     State(state): State<AppState>,
 ) -> Result<Json<SelfUpdateReleases>, ApiError> {
-    let source = state
+    let (source, prereleases) = state
         .cluster_config
         .read()
         .await
         .self_update
         .as_ref()
-        .map(|c| c.release_url.clone())
+        .map(|c| (c.release_url.clone(), c.prereleases))
         .ok_or_else(|| ApiError::Conflict("no self-update release is configured".into()))?;
-    if let Some((at, cached_source, cached)) = releases_cache().lock().clone() {
-        if at.elapsed() < LATEST_TTL && cached_source == source {
+    // The cache key carries the setting, so flipping it is seen at once.
+    let key = format!("{source}#{prereleases}");
+    if let Some((at, cached_key, cached)) = releases_cache().lock().clone() {
+        if at.elapsed() < LATEST_TTL && cached_key == key {
             return Ok(Json(cached));
         }
     }
     let token = unseal_github_token(&state).await;
-    let tags = cl_update::release::list_tags(&source, token.as_deref())
+    let tags = cl_update::release::list_tags(&source, token.as_deref(), prereleases)
         .await
         .map_err(ApiError::Unavailable)?;
     let answer = SelfUpdateReleases { tags };
-    *releases_cache().lock() = Some((std::time::Instant::now(), source, answer.clone()));
+    *releases_cache().lock() = Some((std::time::Instant::now(), key, answer.clone()));
     Ok(Json(answer))
 }
 

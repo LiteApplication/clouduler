@@ -25,6 +25,12 @@ export function planUpdatePath(running: string, tags: string[]): string[] {
     .map((e) => e.tag);
 }
 
+/** Master pushes are published as `v<version>-next-<sha>` pre-releases. */
+export const isPrerelease = (tag: string) => /-next-/.test(tag);
+
+/** A pre-release carries the version of the last stable release before it. */
+export const baseVersion = (tag: string) => bare(tag).replace(/-next-.*$/, '');
+
 // Dotted numeric compare; a missing or non-numeric part counts as 0.
 export function isNewer(tag: string, version: string): boolean {
   const parts = (v: string) => bare(v).split(/[.-]/).map((p) => parseInt(p, 10) || 0);

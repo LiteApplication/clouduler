@@ -90,6 +90,10 @@ pub struct SelfUpdateConfig {
     #[cfg_attr(feature = "ts", ts(type = "string"))]
     #[serde(with = "humantime_serde", default = "default_update_check_interval")]
     pub check_interval: Duration,
+    /// Track every push to master (pre-releases, unoptimised debug builds) instead of the latest
+    /// stable release, and list pre-releases as rollback targets. Discouraged.
+    #[serde(default)]
+    pub prereleases: bool,
 }
 
 /// Where and how the cluster mirrors its state into git.

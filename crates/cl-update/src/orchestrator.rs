@@ -118,7 +118,13 @@ impl Orchestrator {
         }
 
         let token = self.unseal_github_token().await;
-        let check = match release::resolve(&self_update.release_url, token.as_deref()).await {
+        let check = match release::resolve_with(
+            &self_update.release_url,
+            token.as_deref(),
+            self_update.prereleases,
+        )
+        .await
+        {
             Ok(resolved) => {
                 info!(tag = %resolved.tag, "checked for a self-update release");
                 UpdateCheck {
@@ -298,7 +304,7 @@ impl Orchestrator {
             },
             None => self_update.release_url.clone(),
         };
-        match release::resolve(&source, token.as_deref()).await {
+        match release::resolve_with(&source, token.as_deref(), self_update.prereleases).await {
             Ok(resolved) => {
                 run.release_tag = Some(resolved.tag.clone());
                 run.owner = Some(resolved.owner);

@@ -50,4 +50,13 @@ describe('RollbackRelease', () => {
     await userEvent.click(confirmBtn);
     expect(api.startSelfUpdate).toHaveBeenCalledWith('v0.17.3', { downgrade: true });
   });
+
+  it('lists pre-releases based on the running version or older, not newer ones', async () => {
+    api.selfUpdateReleases.mockResolvedValue({ tags: ['v0.19.0-next-abc1234', 'v0.18.0-next-def5678', 'v0.17.3-next-0123abc', 'v0.18.0', 'v0.17.3'] });
+    renderIt();
+    await screen.findByRole('option', { name: 'v0.17.3-next-0123abc (pre-release)' });
+    expect(screen.getByRole('option', { name: 'v0.18.0-next-def5678 (pre-release)' })).toBeTruthy();
+    expect(screen.queryByRole('option', { name: /v0.19.0-next/ })).toBeNull();
+    expect(screen.getByRole('option', { name: 'v0.17.3' })).toBeTruthy();
+  });
 });

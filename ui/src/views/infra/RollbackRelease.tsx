@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import { api, ApiError } from '../../api/client';
 import { Banner, Button, useConfirm, useToast } from '../../ds';
-import { bare, isNewer } from '../../components/version';
+import { bare, baseVersion, isNewer, isPrerelease } from '../../components/version';
 
 export function RollbackRelease() {
   const confirm = useConfirm();
@@ -19,7 +19,7 @@ export function RollbackRelease() {
     api.selfUpdateReleases().then((r) => setTags(r.tags)).catch(() => setTags([]));
   }, []);
 
-  const older = running && tags ? tags.filter((t) => isNewer(running, t)) : [];
+  const older = running && tags ? tags.filter((t) => (isPrerelease(t) ? !isNewer(baseVersion(t), running) : isNewer(running, t))) : [];
   const chosen = older.includes(tag) ? tag : '';
 
   const go = async () => {
@@ -72,7 +72,7 @@ export function RollbackRelease() {
               Older release{' '}
               <select aria-label="Older release" value={chosen} onChange={(e) => setTag(e.target.value)}>
                 <option value="">Select a release</option>
-                {older.map((t) => <option key={t} value={t}>{t}</option>)}
+                {older.map((t) => <option key={t} value={t}>{t}{isPrerelease(t) ? ' (pre-release)' : ''}</option>)}
               </select>
             </label>
             <div>

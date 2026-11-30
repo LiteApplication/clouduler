@@ -86,6 +86,7 @@ self_update:
   # release_url: https://github.com/OWNER/REPO/releases/tag/v0.9.10   # or pin one
   check_updates: true
   check_interval: 24h
+  prereleases: false   # discouraged: true follows every master push
 ```
 
 From a shell on a node, `clouduler self-update` downloads the web UI on a manager, starts a run and follows it (`--tag`, `--force` to reinstall everything even when the nodes already run the release, `--ui-only` for just the UI). See the [CLI reference](/docs/reference/cli).
@@ -103,7 +104,7 @@ curl -X POST -H "Authorization: Bearer $KEY" https://cloud.example.com/api/self-
 
 `POST /api/self-update/run` without a body installs the latest release (or the tag pinned in `release_url`). With `{"tag": "v0.17.3"}` it installs exactly that release from the configured repository, overriding a pinned tag; the tag must be non-empty with no `/` or whitespace, otherwise the answer is 400. The run state then shows it as `target_tag`. To follow the [upgrade path](#upgrade-path) by hand, start each tag in order and wait for `finished_at` before the next.
 
-Other routes: `PUT /api/self-update/repo` (write-once), `PUT /api/self-update/check` with `{"enabled": true, "interval": "24h"}`, and `PUT /api/self-update/github-token` with `{"token": "..."}`. See the [HTTP API](/docs/reference/http-api#self-update).
+Other routes: `PUT /api/self-update/repo` (write-once), `PUT /api/self-update/check` with `{"enabled": true, "interval": "24h"}`, `PUT /api/self-update/prereleases` with `{"enabled": true}`, and `PUT /api/self-update/github-token` with `{"token": "..."}`. See the [HTTP API](/docs/reference/http-api#self-update).
 
 </UiCli.Cli>
 </UiCli>
@@ -118,7 +119,7 @@ Other routes: `PUT /api/self-update/repo` (write-once), `PUT /api/self-update/ch
 Clouduler only supports moving forward. An older binary probably cannot read the newer cluster state or database schema: a node that already ran a newer build refuses to start with `local state machine is schema_version N, newer than this build's M`, and cannot install a snapshot from a newer cluster. The nodes will most probably fail to start. The automatic per-node rollback only helps when the new binary crashes before rejoining; it does nothing when the old binary runs but cannot read the data. If the run fails part-way the cluster is left on mixed versions. Take a git config backup and drive and database backups first, and never do this on a cluster you cannot afford to lose.
 :::
 
-In the web UI, open **Settings**, then **Updates**, and expand the collapsed section **Advanced: roll back to an older release (unsupported)** at the bottom (admins only, once a release source is set). It repeats the warning, lists the releases older than the running version, and has a **Roll back to X** button. The dialog asks you to type the release tag before the button is enabled. Progress is shown on the **Updates** page.
+In the web UI, open **Settings**, then **Updates**, and expand the collapsed section **Advanced: roll back to an older release (unsupported)** at the bottom (admins only, once a release source is set). It repeats the warning, lists the releases older than the running version (pre-releases too, when **Install pre-releases** is on), and has a **Roll back to X** button. The dialog asks you to type the release tag before the button is enabled. Progress is shown on the **Updates** page.
 
 Through the API, a tag older than the running version is refused unless the request says so:
 
@@ -135,6 +136,7 @@ Without `"downgrade": true` the answer is 400 `tag v0.17.3 is older than the run
   {key: 'self_update', type: 'object', default: 'absent (feature off)', reload: 'live', description: 'Enables the feature. Unknown fields are rejected.', quirks: 'Without it, Start update is refused with: no self-update release is configured'},
   {key: 'self_update.release_url', type: 'string', reload: 'live', required: true, description: 'https://github.com/OWNER/REPO follows the latest release; https://github.com/OWNER/REPO/releases/tag/TAG pins one.', quirks: 'The web UI can set it once and then refuses changes: a self-update release is already configured; edit the config file to change it'},
   {key: 'self_update.check_updates', type: 'bool', default: 'true', reload: 'live', description: 'Whether the leader periodically looks up the latest release. Nothing is installed automatically.'},
+  {key: 'self_update.prereleases', type: 'bool', default: 'false', reload: 'live', description: 'Discouraged. Follow every push to master (unoptimised debug builds published as pre-releases, tagged `v<version>-next-<sha>`) instead of the latest stable release, and list pre-releases as rollback targets.', quirks: 'Only affects a repository URL; a pinned release URL stays pinned. The pre-release carries the same version number as the last stable release, so the page cannot tell whether it is current: Start update is always offered and nodes that already run the exact binary are not restarted.'},
   {key: 'self_update.check_interval', type: 'duration', default: '24h', reload: 'live', description: 'How often the leader checks.', quirks: 'The web route refuses less than 1h (interval must be at least 1h; GitHub rate-limits unauthenticated requests). The config file does not enforce the minimum.'},
   {key: '_clouduler_self_update_github_token', type: 'sealed secret', reload: 'live', description: 'Optional GitHub token for private repos or higher rate limits. Write-only.', quirks: 'Errors: the token is empty; this node holds no cluster key'},
 ]} />

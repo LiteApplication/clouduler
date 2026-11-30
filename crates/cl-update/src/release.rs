@@ -215,8 +215,13 @@ pub fn download_client() -> Result<reqwest::Client, String> {
         .map_err(|e| format!("building the download client: {e}"))
 }
 
-/// Stable (non-draft, non-prerelease) release tags of `source`'s repo, newest first.
-pub async fn list_tags(source: &str, token: Option<&str>) -> Result<Vec<String>, String> {
+/// Non-draft release tags of `source`'s repo, newest first. Pre-releases are only listed with
+/// `include_prereleases`.
+pub async fn list_tags(
+    source: &str,
+    token: Option<&str>,
+    include_prereleases: bool,
+) -> Result<Vec<String>, String> {
     tokio::time::timeout(RESOLVE_TIMEOUT, async {
         let repo_ref = parse_source(source)?;
         let octocrab = client(token)?;
@@ -238,7 +243,7 @@ pub async fn list_tags(source: &str, token: Option<&str>) -> Result<Vec<String>,
         Ok(page
             .items
             .into_iter()
-            .filter(|r| !r.draft && !r.prerelease)
+            .filter(|r| !r.draft && (include_prereleases || !r.prerelease))
             .map(|r| r.tag_name)
             .collect())
     })
@@ -335,7 +340,17 @@ where
 }
 
 pub async fn resolve(source: &str, token: Option<&str>) -> Result<ResolvedRelease, String> {
-    tokio::time::timeout(RESOLVE_TIMEOUT, resolve_inner(source, token))
+    resolve_with(source, token, false).await
+}
+
+/// Like [`resolve`]; with `prereleases` a repo url (no pinned tag) resolves to the newest
+/// release of any kind, pre-releases included, instead of the latest stable one.
+pub async fn resolve_with(
+    source: &str,
+    token: Option<&str>,
+    prereleases: bool,
+) -> Result<ResolvedRelease, String> {
+    tokio::time::timeout(RESOLVE_TIMEOUT, resolve_inner(source, token, prereleases))
         .await
         .map_err(|_| {
             format!(
@@ -345,7 +360,11 @@ pub async fn resolve(source: &str, token: Option<&str>) -> Result<ResolvedReleas
         })?
 }
 
-async fn resolve_inner(source: &str, token: Option<&str>) -> Result<ResolvedRelease, String> {
+async fn resolve_inner(
+    source: &str,
+    token: Option<&str>,
+    prereleases: bool,
+) -> Result<ResolvedRelease, String> {
     let repo_ref = parse_source(source)?;
     let octocrab = client(token)?;
     let repo_handler = octocrab.repos(&repo_ref.owner, &repo_ref.repo);
@@ -359,6 +378,23 @@ async fn resolve_inner(source: &str, token: Option<&str>) -> Result<ResolvedRele
                 describe(&e)
             )
         })?,
+        None if prereleases => {
+            // GitHub lists newest first; `get_latest` would skip pre-releases.
+            let page = releases.list().per_page(30).send().await.map_err(|e| {
+                format!(
+                    "listing releases of {}/{}: {}",
+                    repo_ref.owner,
+                    repo_ref.repo,
+                    describe(&e)
+                )
+            })?;
+            page.items.into_iter().find(|r| !r.draft).ok_or_else(|| {
+                format!(
+                    "{}/{} has no published release",
+                    repo_ref.owner, repo_ref.repo
+                )
+            })?
+        }
         None => releases.get_latest().await.map_err(|e| {
             format!(
                 "fetching the latest release of {}/{}: {}",
