@@ -599,6 +599,16 @@ pub struct ServiceExtensions {
     pub proxy: Vec<ProxyRoute>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub expose: Vec<ExposePort>,
+    /// What this service's containers may reach, by network. Same entries as a
+    /// stack network's `allowed`; a list here replaces the stack's list for
+    /// that network, for this service only. Networks not listed here keep the
+    /// stack's list.
+    #[serde(
+        default,
+        deserialize_with = "super::allowed::map",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    pub allowed: BTreeMap<String, Vec<super::allowed::AllowedTarget>>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub volume_sync: BTreeMap<String, VolumeSyncOverride>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

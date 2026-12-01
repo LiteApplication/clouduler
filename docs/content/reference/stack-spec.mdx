@@ -265,6 +265,7 @@ Each node detects its GPUs and reports them. A service is only placed on a node 
 
 <OptionTable rows={[
   {"key": "x-clouduler.node", "type": "str", "reload": "n/a", "description": "Hard pin to one node. Must be a cluster node.", "quirks": "Inherited from the stack-level default. A stack-wide node can break drive/. whole-drive mounts."},
+  {"key": "x-clouduler.allowed", "type": "map of list of str", "default": "stack lists apply", "reload": "n/a", "description": "Per-service form of networks.<name>.allowed: network name to entries. A list here replaces the stack's list for that network, for this service's containers only.", "quirks": "Same entry rules as the stack-level list. A network the cluster does not know is an error. A key with no value is an error; write NET: [] to deny everything."},
   {"key": "x-clouduler.colocate", "type": "list of services", "reload": "n/a", "description": "Pins this group of services to the same node. Transitive.", "quirks": "Must name other services in the stack, not itself."},
   {"key": "x-clouduler.proxy", "type": "list of routes", "reload": "n/a", "description": "HTTP routes published through the reverse proxy. See the proxy table below."},
   {"key": "x-clouduler.expose", "type": "list", "reload": "n/a", "description": "Non-HTTP ports routed over the overlay (SSH and similar). See the expose table below."},

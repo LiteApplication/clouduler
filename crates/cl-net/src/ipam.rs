@@ -155,6 +155,21 @@ impl Allocations {
         self.subnet(network).map(gateway_of)
     }
 
+    /// Every address `service` of `stack` holds on `network`, in instance order.
+    pub fn service_ips(&self, network: &str, stack: &str, service: &str) -> Vec<Ipv4Addr> {
+        let Some(net) = self.networks.get(network) else {
+            return Vec::new();
+        };
+        let mut found: Vec<(u32, Ipv4Addr)> = net
+            .instances
+            .iter()
+            .filter(|(id, _)| id.stack == stack && id.service == service)
+            .map(|(id, ip)| (id.index, *ip))
+            .collect();
+        found.sort();
+        found.into_iter().map(|(_, ip)| ip).collect()
+    }
+
     pub fn instance_ip(&self, network: &str, instance: &InstanceId) -> Option<Ipv4Addr> {
         self.networks.get(network)?.instances.get(instance).copied()
     }

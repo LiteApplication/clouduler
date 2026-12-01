@@ -206,55 +206,80 @@ impl StackFile {
     ///   on whatever the stack's DNS lookups of them return, which needs the
     ///   stack's resolver, so the stack must also have an overlay network.
     pub(super) fn validate_allowed(&self, cluster: &ClusterConfig) -> Result<()> {
-        use crate::cluster::NetworkKind;
-
         let overlay = self.overlay_network(cluster);
         for (name, net) in &self.networks {
             let Some(allowed) = net.as_ref().and_then(|n| n.allowed.as_ref()) else {
                 continue;
             };
             let at = format!("networks.{name}.allowed");
-            let kind = cluster.networks.get(name).map(|n| n.kind);
-            if kind == Some(NetworkKind::Container) {
-                return Err(ConfigError::invalid(
-                    at,
-                    format!(
-                        "network {name} is a container network, the router container decides what is reachable: remove its allowed list"
-                    ),
-                ));
-            }
-            if matches!(
-                kind,
-                Some(NetworkKind::Egress | NetworkKind::Wireguard | NetworkKind::Nat)
-            ) {
-                if overlay.is_none() {
-                    return Err(ConfigError::invalid(
-                        at,
-                        format!(
-                            "network {name} has an allowed list, which is applied as the stack's containers look names up through the cluster resolver; the stack needs an internal, private or public network as well"
-                        ),
-                    ));
-                }
+            Self::validate_allowed_list(cluster, overlay, name, &at, allowed)?;
+        }
+        for (svc_name, svc) in &self.services {
+            let Some(ext) = &svc.x_clouduler else {
                 continue;
+            };
+            for (name, allowed) in &ext.allowed {
+                let at = format!("services.{svc_name}.x-clouduler.allowed.{name}");
+                if !cluster.networks.contains_key(name) {
+                    return Err(ConfigError::invalid(
+                        at,
+                        format!("no network named {name} in the cluster"),
+                    ));
+                }
+                Self::validate_allowed_list(cluster, overlay, name, &at, allowed)?;
             }
-            if let Some(entry) = allowed.iter().find(|e| e.is_wildcard_with_port()) {
+        }
+        Ok(())
+    }
+
+    fn validate_allowed_list(
+        cluster: &ClusterConfig,
+        overlay: Option<&str>,
+        name: &str,
+        at: &str,
+        allowed: &[crate::AllowedTarget],
+    ) -> Result<()> {
+        let at = at.to_string();
+        let kind = cluster.networks.get(name).map(|n| n.kind);
+        if kind == Some(NetworkKind::Container) {
+            return Err(ConfigError::invalid(
+                at,
+                format!(
+                    "network {name} is a container network, the router container decides what is reachable: remove its allowed list"
+                ),
+            ));
+        }
+        if matches!(
+            kind,
+            Some(NetworkKind::Egress | NetworkKind::Wireguard | NetworkKind::Nat)
+        ) {
+            if overlay.is_none() {
                 return Err(ConfigError::invalid(
                     at,
                     format!(
-                        "{entry}: a wildcard host is checked by the proxy here and cannot take a port (a port on a wildcard is only supported on egress, wireguard and nat networks)"
+                        "network {name} has an allowed list, which is applied as the stack's containers look names up through the cluster resolver; the stack needs an internal, private or public network as well"
                     ),
                 ));
             }
-            if overlay != Some(name.as_str()) {
-                if let Some(entry) = allowed.iter().find(|e| e.ports.is_some()) {
-                    return Err(ConfigError::invalid(
-                        at,
-                        format!(
-                            "{entry} has a port, which the firewall enforces on the network this stack's containers live on ({}); keep only hostnames here",
-                            overlay.unwrap_or("none")
-                        ),
-                    ));
-                }
+            return Ok(());
+        }
+        if let Some(entry) = allowed.iter().find(|e| e.is_wildcard_with_port()) {
+            return Err(ConfigError::invalid(
+                at,
+                format!(
+                    "{entry}: a wildcard host is checked by the proxy here and cannot take a port (a port on a wildcard is only supported on egress, wireguard and nat networks)"
+                ),
+            ));
+        }
+        if overlay != Some(name) {
+            if let Some(entry) = allowed.iter().find(|e| e.ports.is_some()) {
+                return Err(ConfigError::invalid(
+                    at,
+                    format!(
+                        "{entry} has a port, which the firewall enforces on the network this stack's containers live on ({}); keep only hostnames here",
+                        overlay.unwrap_or("none")
+                    ),
+                ));
             }
         }
         Ok(())

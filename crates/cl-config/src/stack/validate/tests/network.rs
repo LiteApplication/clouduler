@@ -727,3 +727,44 @@ fn a_proxy_route_cannot_take_the_dashboard_hostname() {
         .iter()
         .all(|h| *h != fqdn));
 }
+
+#[test]
+fn a_service_may_declare_its_own_allowed_lists() {
+    let f = stack(
+        "services:\n  web:\n    image: x\n    networks: [tailscale, vpn]\n    x-clouduler:\n      allowed:\n        tailscale: [a.example.org, \"svc.example.org:22\"]\n        vpn: []\nnetworks:\n  tailscale: {}\n  vpn: {}\n",
+    );
+    f.validate(&cluster()).unwrap();
+    let ext = f.services["web"].x_clouduler.as_ref().unwrap();
+    assert_eq!(ext.allowed["vpn"], vec![]);
+    assert_eq!(ext.allowed["tailscale"].len(), 2);
+}
+
+#[test]
+fn a_service_allowed_list_follows_the_stack_level_rules() {
+    let err = stack(
+        "services:\n  web:\n    image: x\n    networks: [tailscale]\n    x-clouduler:\n      allowed:\n        tailscale: [\"*.example.org:443\"]\nnetworks:\n  tailscale: {}\n",
+    )
+    .validate(&cluster())
+    .unwrap_err();
+    assert!(
+        err.to_string()
+            .contains("services.web.x-clouduler.allowed.tailscale"),
+        "{err}"
+    );
+
+    let err = stack(
+        "services:\n  web:\n    image: x\n    networks: [tailscale]\n    x-clouduler:\n      allowed:\n        nowhere: []\nnetworks:\n  tailscale: {}\n",
+    )
+    .validate(&cluster())
+    .unwrap_err();
+    assert!(
+        err.to_string().contains("no network named nowhere"),
+        "{err}"
+    );
+
+    let err = StackFile::parse(
+        "services:\n  web:\n    image: x\n    x-clouduler:\n      allowed:\n        tailscale:\n",
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("must be a list"), "{err}");
+}

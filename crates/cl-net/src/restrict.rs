@@ -100,7 +100,9 @@ pub struct WanRestriction {
 /// input always yields the same rules (the plan is re-applied every tick).
 fn normalized(restrictions: &[Restriction]) -> Vec<Restriction> {
     let mut sorted: Vec<&Restriction> = restrictions.iter().collect();
-    sorted.sort_by_key(|r| r.subnet);
+    // Longest prefix first: a single container's rules (a service with its own
+    // list) must be evaluated before the stack-wide ones that contain it.
+    sorted.sort_by_key(|r| (std::cmp::Reverse(r.subnet.prefix_len()), r.subnet));
     let mut out: Vec<Restriction> = Vec::new();
     for r in sorted {
         match out.last_mut() {
@@ -578,6 +580,39 @@ mod tests {
         }]);
         assert_eq!(
             eval(&rules, &pkt("10.245.3.2", "1.1.1.1", Protocol::Tcp, 443)),
+            Verdict::Drop
+        );
+    }
+
+    /// A service with a list of its own is one container address inside the
+    /// stack's subnet: its rules must be checked before the stack-wide drop.
+    #[test]
+    fn a_single_container_is_judged_by_its_own_rules_before_the_stack_s() {
+        let stack: Ipv4Net = "10.244.1.0/24".parse().unwrap();
+        let own = |net: &str, grants: Vec<PortGrant>| Restriction {
+            subnet: net.parse().unwrap(),
+            stack_subnets: vec![stack],
+            grants,
+        };
+        let ssh = PortGrant {
+            protocol: Protocol::Tcp,
+            addr: ip("203.0.113.9"),
+            ports: PortRange { start: 22, end: 22 },
+        };
+        // Given stack first on purpose: the order must not matter.
+        let rules = chain_rules(
+            &forward_plan(&[
+                own("10.244.1.0/24", vec![]),
+                own("10.244.1.5/32", vec![ssh]),
+            ]),
+            FORWARD_CHAIN,
+        );
+        assert_eq!(
+            eval(&rules, &pkt("10.244.1.5", "203.0.113.9", Protocol::Tcp, 22)),
+            Verdict::Return
+        );
+        assert_eq!(
+            eval(&rules, &pkt("10.244.1.6", "203.0.113.9", Protocol::Tcp, 22)),
             Verdict::Drop
         );
     }

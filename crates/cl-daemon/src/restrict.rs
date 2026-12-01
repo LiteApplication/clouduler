@@ -30,7 +30,15 @@ const RESOLVE_TIMEOUT: Duration = Duration::from_secs(3);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RestrictedStack {
     pub stack: String,
+    /// The service whose own lists these are. `None` is the stack-level scope:
+    /// every container of the stack that has no list of its own.
+    pub service: Option<String>,
+    /// The stack's overlay subnet.
     pub subnet: Ipv4Net,
+    /// What the lists apply to: the whole overlay subnet for the stack scope,
+    /// one /32 per instance for a service scope (none until its addresses
+    /// are allocated).
+    pub clients: Vec<Ipv4Net>,
     /// Every network that declared a list, by name.
     pub networks: BTreeMap<String, Vec<AllowedTarget>>,
     /// Fully qualified hostnames the stack's own services publish through the
@@ -76,7 +84,12 @@ pub fn restricted_stacks(
             .iter()
             .filter_map(|(net, def)| Some((net.clone(), def.as_ref()?.allowed.clone()?)))
             .collect();
-        if !networks.is_empty() {
+        let has_service_lists = file.services.values().any(|svc| {
+            svc.x_clouduler
+                .as_ref()
+                .is_some_and(|e| !e.allowed.is_empty())
+        });
+        if !networks.is_empty() || has_service_lists {
             declared.push((name, file, networks));
         }
     }
@@ -108,15 +121,50 @@ pub fn restricted_stacks(
                 .or_default()
                 .push(qualify(&entry.host, domain));
         }
-        out.push(RestrictedStack {
-            stack: name.clone(),
-            subnet,
-            networks,
-            own_routes,
-            overlay_network: overlay.to_string(),
-            gateway: allocations.gateway(&overlay_name(name, overlay)),
-            exposed: cl_sched::run::exposed_allowed_hosts(state, &file),
-        });
+        let overlay_key = overlay_name(name, overlay);
+        let gateway = allocations.gateway(&overlay_key);
+        let exposed = cl_sched::run::exposed_allowed_hosts(state, &file);
+        // A service's own list replaces the stack's for that network only.
+        let own_lists: BTreeMap<&String, &BTreeMap<String, Vec<AllowedTarget>>> = file
+            .services
+            .iter()
+            .filter_map(|(svc, def)| Some((svc, &def.x_clouduler.as_ref()?.allowed)))
+            .filter(|(_, lists)| !lists.is_empty())
+            .collect();
+        // Services first: a container is matched by its own scope before the
+        // stack's (see `proxy_policies`, `wan_stacks` and `restrictions`).
+        for (svc, lists) in &own_lists {
+            let mut merged = networks.clone();
+            merged.extend(lists.iter().map(|(n, l)| (n.clone(), l.clone())));
+            out.push(RestrictedStack {
+                stack: name.clone(),
+                service: Some((*svc).clone()),
+                subnet,
+                clients: allocations
+                    .service_ips(&overlay_key, name, svc)
+                    .into_iter()
+                    .map(|ip| Ipv4Net::new(ip, 32).expect("a /32 is a valid prefix"))
+                    .collect(),
+                networks: merged,
+                own_routes: own_routes.clone(),
+                overlay_network: overlay.to_string(),
+                gateway,
+                exposed: exposed.clone(),
+            });
+        }
+        if !networks.is_empty() {
+            out.push(RestrictedStack {
+                stack: name.clone(),
+                service: None,
+                subnet,
+                clients: vec![subnet],
+                networks,
+                own_routes,
+                overlay_network: overlay.to_string(),
+                gateway,
+                exposed,
+            });
+        }
     }
     Some(out)
 }
@@ -130,9 +178,9 @@ fn host_string(host: &AllowedHost) -> String {
 }
 
 pub fn proxy_policies(stacks: &[RestrictedStack]) -> Vec<(Ipv4Net, StackPolicy)> {
-    stacks
+    let mut out: Vec<(Ipv4Net, StackPolicy)> = stacks
         .iter()
-        .map(|s| {
+        .flat_map(|s| {
             let networks: HashMap<String, HostAllow> = s
                 .networks
                 .iter()
@@ -149,16 +197,21 @@ pub fn proxy_policies(stacks: &[RestrictedStack]) -> Vec<(Ipv4Net, StackPolicy)>
                 .iter()
                 .map(|(net, hosts)| (net.clone(), HostAllow::new(hosts)))
                 .collect();
-            (
-                s.subnet,
-                StackPolicy {
-                    stack: s.stack.clone(),
-                    networks,
-                    own_routes,
-                },
-            )
+            let policy = StackPolicy {
+                stack: s.stack.clone(),
+                networks,
+                own_routes,
+            };
+            s.clients
+                .iter()
+                .map(|client| (*client, policy.clone()))
+                .collect::<Vec<_>>()
         })
-        .collect()
+        .collect();
+    // The proxy takes the first subnet holding the peer: a single container's
+    // policy must come before the stack-wide one that contains it.
+    out.sort_by_key(|(net, _)| std::cmp::Reverse(net.prefix_len()));
+    out
 }
 
 pub fn names_to_resolve(stacks: &[RestrictedStack]) -> BTreeSet<String> {
@@ -183,8 +236,10 @@ pub fn restrictions(
 ) -> Vec<Restriction> {
     stacks
         .iter()
-        .filter_map(|s| {
-            let entries = s.firewalled()?;
+        .flat_map(|s| {
+            let Some(entries) = s.firewalled() else {
+                return Vec::new();
+            };
             let mut grants = Vec::new();
             for entry in entries {
                 let Some(ports) = entry.ports else { continue };
@@ -218,11 +273,14 @@ pub fn restrictions(
                     }
                 }
             }
-            Some(Restriction {
-                subnet: s.subnet,
-                stack_subnets: vec![s.subnet],
-                grants,
-            })
+            s.clients
+                .iter()
+                .map(|client| Restriction {
+                    subnet: *client,
+                    stack_subnets: vec![s.subnet],
+                    grants: grants.clone(),
+                })
+                .collect()
         })
         .collect()
 }
@@ -285,7 +343,9 @@ mod tests {
     fn stack(overlay: &str, lists: &[(&str, &[&str])]) -> RestrictedStack {
         RestrictedStack {
             stack: "blog".into(),
+            service: None,
             subnet: "10.244.1.0/24".parse().unwrap(),
+            clients: vec!["10.244.1.0/24".parse().unwrap()],
             networks: lists
                 .iter()
                 .map(|(n, e)| (n.to_string(), targets(e)))
@@ -295,6 +355,50 @@ mod tests {
             gateway: Some("10.244.1.1".parse().unwrap()),
             exposed: BTreeSet::new(),
         }
+    }
+
+    #[test]
+    fn a_service_list_replaces_the_stack_list_for_its_containers_only() {
+        const SPEC: &str = "services:\n  web:\n    image: x\n  api:\n    image: x\n    x-clouduler:\n      allowed:\n        tailscale: [b.example.org:22]\nnetworks:\n  tailscale:\n    allowed: [a.example.org]\n";
+        let mut state = state_with(&[("blog", SPEC)], &["blog_tailscale"], true);
+        let mut alloc = Allocations::decode(state.overlay.as_deref()).unwrap();
+        alloc
+            .allocate_ip(
+                "blog_tailscale",
+                &cl_raft::InstanceId::new("blog", "api", 0),
+            )
+            .unwrap();
+        state.overlay = Some(serde_json::to_string(&alloc).unwrap());
+        let found = restricted_stacks(&cluster(), &state).unwrap();
+        assert_eq!(found.len(), 2);
+        assert_eq!(found[0].service.as_deref(), Some("api"));
+        assert_eq!(found[0].clients.len(), 1);
+        assert_eq!(found[0].clients[0].prefix_len(), 32);
+        assert_eq!(found[1].service, None);
+        assert_eq!(found[1].clients, vec![found[1].subnet]);
+
+        let policies = proxy_policies(&found);
+        assert_eq!(policies[0].0.prefix_len(), 32, "the container comes first");
+        assert!(!policies[0].1.networks["tailscale"].permits("a.example.org"));
+        assert!(policies[1].1.networks["tailscale"].permits("a.example.org"));
+        let r = restrictions(
+            &found,
+            &BTreeMap::from([("b.example.org".to_string(), vec![ip("1.2.3.4")])]),
+        );
+        assert_eq!(r.len(), 2);
+        assert_eq!(r[0].subnet.prefix_len(), 32);
+        assert_eq!(r[0].grants.len(), 1);
+        assert!(r[1].grants.is_empty());
+    }
+
+    #[test]
+    fn a_service_list_alone_restricts_nothing_else() {
+        const SPEC: &str = "services:\n  web:\n    image: x\n  api:\n    image: x\n    x-clouduler:\n      allowed:\n        tailscale: []\nnetworks:\n  tailscale: {}\n";
+        let state = state_with(&[("blog", SPEC)], &["blog_tailscale"], true);
+        let found = restricted_stacks(&cluster(), &state).unwrap();
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].service.as_deref(), Some("api"));
+        assert!(found[0].clients.is_empty(), "no address allocated yet");
     }
 
     /// Authentik's mail: `mail.example.org:587` on the wan list is another

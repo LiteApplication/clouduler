@@ -141,6 +141,22 @@ pub(super) fn list<'de, D: serde::Deserializer<'de>>(
     }
 }
 
+/// Deserializes a service's `allowed` map (network name to list), with the
+/// same refusal of a key that has no value as [`list`].
+pub(super) fn map<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<std::collections::BTreeMap<String, Vec<AllowedTarget>>, D::Error> {
+    const HINT: &str =
+        "each allowed list must be a list (write `NET: []` to deny everything, or drop the key)";
+    let raw = std::collections::BTreeMap::<String, Option<Vec<AllowedTarget>>>::deserialize(d)?;
+    raw.into_iter()
+        .map(|(net, list)| match list {
+            Some(list) => Ok((net, list)),
+            None => Err(serde::de::Error::custom(format!("{net}: {HINT}"))),
+        })
+        .collect()
+}
+
 impl fmt::Display for AllowedTarget {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.host {

@@ -315,6 +315,30 @@ services:
 - An allowed entry can only narrow what routing already carries. It cannot open a host port the firewall keeps closed.
 - A `host:port` entry whose host is the `hostname:` of another service that publishes that port with `x-clouduler.expose` resolves, inside the container, to the node's gateway address on the stack bridge (via `/etc/hosts`). The connection reaches this node's expose forwarder, which relays it to wherever the service runs and prepends the PROXY header when the `expose` entry sets `proxy_protocol`. The firewall opens that one port towards the gateway for a restricted stack, whichever list the entry is on. It applies when the stack's containers are next created.
 
+### Per-service lists
+
+A service can carry its own lists under `x-clouduler.allowed`, a map from network name to the same entries. Both forms work together: a service's list for a network **replaces** the stack's list for that network, for that service's containers only. Networks the service does not list keep the stack's list, and services without `allowed` keep the stack's lists entirely.
+
+```yaml title="stack.yaml"
+networks:
+  lan:
+    allowed: [auth.example.com]     # every service, unless it says otherwise
+services:
+  app:
+    image: example/app:1
+    networks: [lan]
+  worker:
+    image: example/worker:1
+    networks: [lan]
+    x-clouduler:
+      allowed:
+        lan: [auth.example.com, db.example.com:5432]   # this service only
+```
+
+- A stack with no `allowed` list on any network can still restrict a single service this way; its other services stay unrestricted.
+- The same rules apply as at the stack level (entry syntax, `NET: []` denies everything, ports only on the stack's overlay network, wan lists need an overlay). A network the cluster does not know is an error: `no network named NET in the cluster`.
+- Enforcement follows the container's own overlay address (one per replica), and on wan networks its own bridge address, so a rule change shows up as soon as the addresses are allocated. A replica added later is covered the same way.
+
 ## WireGuard networks
 
 <Quirk title="Pending deprecation: use a container network instead" severity="warn">

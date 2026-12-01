@@ -25,7 +25,7 @@ use parking_lot::Mutex;
 use std::time::{Duration, Instant};
 
 use cl_config::{AllowedHost, AllowedTarget, ClusterConfig, NetworkKind};
-use cl_docker::{Docker, LABEL_STACK};
+use cl_docker::{Docker, LABEL_SERVICE, LABEL_STACK};
 use cl_net::dns::AnswerObserver;
 use cl_net::egress::{egress_docker_name, nat_docker_name};
 use cl_net::restrict::{WanGrant, WanRestriction};
@@ -53,13 +53,18 @@ const APPLY_WAIT: Duration = Duration::from_secs(2);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WanStack {
     pub stack: String,
-    pub subnet: Ipv4Net,
+    /// `Some` for a service that declared lists of its own, `None` for the
+    /// stack scope, which covers the services that did not. A service scope
+    /// holds every list of the stack too, so it never needs the stack's.
+    pub service: Option<String>,
+    /// Overlay addresses the scope's containers resolve names from.
+    pub clients: Vec<Ipv4Net>,
     pub networks: BTreeMap<String, Vec<AllowedTarget>>,
 }
 
 pub fn wan_stacks(cfg: &ClusterConfig, stacks: &[RestrictedStack]) -> Vec<WanStack> {
     let wan = cfg.egress_networks();
-    stacks
+    let mut out: Vec<WanStack> = stacks
         .iter()
         .filter_map(|s| {
             let networks: BTreeMap<String, Vec<AllowedTarget>> = s
@@ -70,11 +75,16 @@ pub fn wan_stacks(cfg: &ClusterConfig, stacks: &[RestrictedStack]) -> Vec<WanSta
                 .collect();
             (!networks.is_empty()).then(|| WanStack {
                 stack: s.stack.clone(),
-                subnet: s.subnet,
+                service: s.service.clone(),
+                clients: s.clients.clone(),
                 networks,
             })
         })
-        .collect()
+        .collect();
+    // A lookup is attributed to the first scope holding the client, so a
+    // service's own scope must come before the stack's.
+    out.sort_by_key(|s| s.service.is_none());
+    out
 }
 
 /// Does `name` (lowercase, no trailing dot) fall under the entry's host? A
@@ -126,7 +136,14 @@ pub fn answer_grants(
     out
 }
 
-type Key = (String, String);
+/// Stack, service (`None` is the stack scope) and network.
+type Key = (String, Option<String>, String);
+
+fn scope_keys(s: &WanStack) -> impl Iterator<Item = Key> + '_ {
+    s.networks
+        .keys()
+        .map(|n| (s.stack.clone(), s.service.clone(), n.clone()))
+}
 
 #[derive(Default)]
 struct Inner {
@@ -189,10 +206,7 @@ impl WanFirewall {
         if inner.stacks == stacks {
             return;
         }
-        let kept: BTreeSet<Key> = stacks
-            .iter()
-            .flat_map(|s| s.networks.keys().map(|n| (s.stack.clone(), n.clone())))
-            .collect();
+        let kept: BTreeSet<Key> = stacks.iter().flat_map(scope_keys).collect();
         inner.dynamic.retain(|k, _| kept.contains(k));
         inner.sources.retain(|k, _| kept.contains(k));
         inner.stacks = stacks;
@@ -201,11 +215,7 @@ impl WanFirewall {
     }
 
     pub fn networks(&self) -> BTreeSet<Key> {
-        self.inner()
-            .stacks
-            .iter()
-            .flat_map(|s| s.networks.keys().map(|n| (s.stack.clone(), n.clone())))
-            .collect()
+        self.inner().stacks.iter().flat_map(scope_keys).collect()
     }
 
     pub fn set_sources(&self, sources: BTreeMap<Key, Vec<Ipv4Addr>>) {
@@ -237,7 +247,7 @@ impl WanFirewall {
         let mut out = Vec::new();
         for stack in &inner.stacks {
             for (network, entries) in &stack.networks {
-                let key = (stack.stack.clone(), network.clone());
+                let key = (stack.stack.clone(), stack.service.clone(), network.clone());
                 let Some(sources) = inner.sources.get(&key).filter(|s| !s.is_empty()) else {
                     continue;
                 };
@@ -272,11 +282,13 @@ impl WanFirewall {
         let Inner {
             stacks, dynamic, ..
         } = &mut *inner;
-        let stack = stacks.iter().find(|s| s.subnet.contains(&client))?;
+        let stack = stacks
+            .iter()
+            .find(|s| s.clients.iter().any(|c| c.contains(&client)))?;
         let mut added = false;
         for (network, entries) in &stack.networks {
             let slot = dynamic
-                .entry((stack.stack.clone(), network.clone()))
+                .entry((stack.stack.clone(), stack.service.clone(), network.clone()))
                 .or_default();
             for (grant, ttl) in answer_grants(entries, name, answers) {
                 let until = now + Duration::from_secs(u64::from(ttl)).max(MIN_GRANT);
@@ -389,26 +401,42 @@ async fn read_sources(
     cfg: &ClusterConfig,
     wanted: &BTreeSet<Key>,
 ) -> cl_docker::Result<BTreeMap<Key, Vec<Ipv4Addr>>> {
-    let owners: BTreeMap<String, String> = docker
+    let owners: BTreeMap<String, (String, String)> = docker
         .list_managed()
         .await?
         .into_iter()
-        .filter_map(|c| Some((c.id, c.labels.get(LABEL_STACK)?.clone())))
+        .filter_map(|c| {
+            Some((
+                c.id,
+                (
+                    c.labels.get(LABEL_STACK)?.clone(),
+                    c.labels.get(LABEL_SERVICE)?.clone(),
+                ),
+            ))
+        })
         .collect();
     let mut sources: BTreeMap<Key, Vec<Ipv4Addr>> = BTreeMap::new();
-    let networks: BTreeSet<&String> = wanted.iter().map(|(_, n)| n).collect();
+    let networks: BTreeSet<&String> = wanted.iter().map(|(_, _, n)| n).collect();
     for network in networks {
         for (id, addr) in docker
             .network_members(&docker_network(cfg, network))
             .await?
         {
-            let Some(stack) = owners.get(&id) else {
+            let Some((stack, service)) = owners.get(&id) else {
                 continue;
             };
-            let key = (stack.clone(), network.clone());
-            if wanted.contains(&key) {
-                sources.entry(key).or_default().push(addr);
-            }
+            // A service with a list of its own is its own scope; the others
+            // fall under the stack's.
+            let own = (stack.clone(), Some(service.clone()), network.clone());
+            let shared = (stack.clone(), None, network.clone());
+            let key = if wanted.contains(&own) {
+                own
+            } else if wanted.contains(&shared) {
+                shared
+            } else {
+                continue;
+            };
+            sources.entry(key).or_default().push(addr);
         }
     }
     for addrs in sources.values_mut() {
@@ -436,11 +464,12 @@ mod tests {
         let wan = WanFirewall::new();
         wan.set_stacks(vec![WanStack {
             stack: "blog".into(),
-            subnet: "10.244.1.0/24".parse().unwrap(),
+            service: None,
+            clients: vec!["10.244.1.0/24".parse().unwrap()],
             networks: BTreeMap::from([("vpn".to_string(), entries(list))]),
         }]);
         wan.set_sources(BTreeMap::from([(
-            ("blog".to_string(), "vpn".to_string()),
+            ("blog".to_string(), None, "vpn".to_string()),
             vec![ip("10.245.3.2")],
         )]));
         wan
