@@ -9,7 +9,9 @@
 //! * `db.example.org:5432`, `db.example.org:8000-8100/udp`: a host, a port (or
 //!   range) and a protocol (`tcp` by default). Enforced by the host firewall,
 //!   which resolves the name and accepts only that destination.
-//! * An IPv4 literal takes either form.
+//! * An IP literal takes either form. An IPv6 literal is bare (`2001:db8::1`)
+//!   or, with a port, bracketed (`[2001:db8::1]:443/tcp`). A bare literal that
+//!   ends `::X:PORT` (like `::1:80`) is refused as ambiguous: bracket it.
 //!
 //! On a wan (`egress`, `wireguard` or `nat`) network every entry is enforced
 //! by the firewall: a hostname (or `*.suffix`) is allowed on the addresses
@@ -17,7 +19,7 @@
 //! every port and protocol. See `docs/stacks.md`.
 
 use std::fmt;
-use std::net::Ipv4Addr;
+use std::net::{IpAddr, Ipv6Addr};
 
 use serde::{Deserialize, Serialize};
 
@@ -33,7 +35,8 @@ pub enum AllowedHost {
     Name(String),
     /// `*.suffix`: stores `suffix`. One extra label, never the apex.
     Wildcard(String),
-    Ip(Ipv4Addr),
+    /// An IPv4 or IPv6 literal.
+    Ip(IpAddr),
 }
 
 /// The port part of an entry that is enforced by the firewall.
@@ -69,10 +72,7 @@ impl AllowedTarget {
             Some((m, p)) => (m, Some(Protocol::parse(p)?)),
             None => (raw, None),
         };
-        let (host, ports) = match main.rsplit_once(':') {
-            Some((h, p)) => (h, Some(PortRange::parse(p)?)),
-            None => (main, None),
-        };
+        let (host, ports) = split_host_port(main)?;
         if protocol.is_some() && ports.is_none() {
             return Err(format!(
                 "\"{raw}\": a protocol needs a port, write host:port/{}",
@@ -90,6 +90,62 @@ impl AllowedTarget {
     }
 }
 
+/// Splits `host[:port]`. An IPv6 literal has colons of its own, so a bare one is
+/// a host with no port, and a port needs the brackets: the port is only read
+/// after the closing `]`.
+fn split_host_port(main: &str) -> Result<(&str, Option<PortRange>), String> {
+    if let Some(rest) = main.strip_prefix('[') {
+        let (addr, tail) = rest
+            .split_once(']')
+            .ok_or_else(|| format!("\"{main}\": missing ] after the IPv6 address"))?;
+        if addr.parse::<Ipv6Addr>().is_err() {
+            return Err(format!("\"{addr}\" is not a valid IPv6 address"));
+        }
+        return match tail {
+            "" => Ok((addr, None)),
+            _ => match tail.strip_prefix(':') {
+                Some(p) => Ok((addr, Some(PortRange::parse(p)?))),
+                None => Err(format!("\"{main}\": expected :port after ]")),
+            },
+        };
+    }
+    if main.parse::<Ipv6Addr>().is_ok() {
+        if looks_like_addr_and_port(main) {
+            return Err(format!(
+                "\"{main}\" reads as an IPv6 address but may be meant as address and port: \
+                 write [addr]:port for a port, or [addr] for the address alone"
+            ));
+        }
+        return Ok((main, None));
+    }
+    Ok(match main.rsplit_once(':') {
+        Some((h, _)) if h.parse::<Ipv6Addr>().is_ok() => {
+            return Err(format!(
+                "\"{main}\": an IPv6 address needs brackets before a port, write [{h}]:port"
+            ));
+        }
+        Some((h, p)) => (h, Some(PortRange::parse(p)?)),
+        None => (main, None),
+    })
+}
+
+/// True for a bare v6 literal like `::1:80` or `2001:db8::1:22`. It parses as a
+/// whole address, so a user who meant `addr:port` would silently grant every
+/// port instead of one. Only the `::` form is flagged: after it come two or more
+/// groups and the last is a plausible port (decimal digits, 1-65535). A single
+/// trailing group (`::1`, `2001:db8::1`) is an ordinary address.
+fn looks_like_addr_and_port(main: &str) -> bool {
+    let Some((_, tail)) = main.rsplit_once("::") else {
+        return false;
+    };
+    let Some((_, last)) = tail.rsplit_once(':') else {
+        return false;
+    };
+    last.len() <= 5
+        && last.bytes().all(|b| b.is_ascii_digit())
+        && last.parse::<u32>().is_ok_and(|p| (1..=65535).contains(&p))
+}
+
 fn parse_host(host: &str) -> Result<AllowedHost, String> {
     let host = host.trim_end_matches('.').to_ascii_lowercase();
     if host.is_empty() {
@@ -102,7 +158,7 @@ fn parse_host(host: &str) -> Result<AllowedHost, String> {
         check_name(suffix)?;
         return Ok(AllowedHost::Wildcard(suffix.to_string()));
     }
-    if let Ok(ip) = host.parse::<Ipv4Addr>() {
+    if let Ok(ip) = host.parse::<IpAddr>() {
         return Ok(AllowedHost::Ip(ip));
     }
     check_name(&host)?;
@@ -162,6 +218,9 @@ impl fmt::Display for AllowedTarget {
         match &self.host {
             AllowedHost::Name(n) => f.write_str(n)?,
             AllowedHost::Wildcard(s) => write!(f, "*.{s}")?,
+            // A v6 literal is bracketed only when a port follows, so a bare
+            // one stays the shortest form that parses back.
+            AllowedHost::Ip(IpAddr::V6(ip)) if self.ports.is_some() => write!(f, "[{ip}]")?,
             AllowedHost::Ip(ip) => write!(f, "{ip}")?,
         }
         if let Some(p) = &self.ports {
@@ -250,6 +309,51 @@ mod tests {
     }
 
     #[test]
+    fn ipv6_literals_parse_bare_or_bracketed() {
+        let v6: IpAddr = "2001:db8::1".parse().unwrap();
+        assert_eq!(ok("2001:db8::1").host, AllowedHost::Ip(v6));
+        assert_eq!(ok("2001:db8::1").ports, None);
+        assert_eq!(ok("[2001:db8::1]").host, AllowedHost::Ip(v6));
+        let t = ok("[2001:db8::1]:443/udp");
+        assert_eq!(t.host, AllowedHost::Ip(v6));
+        let p = t.ports.unwrap();
+        assert_eq!(p.protocol, Protocol::Udp);
+        assert_eq!(
+            p.range,
+            PortRange {
+                start: 443,
+                end: 443
+            }
+        );
+        assert_eq!(ok("::1").host, AllowedHost::Ip("::1".parse().unwrap()));
+        for bad in [
+            "[2001:db8::1",
+            "[2001:db8::1]443",
+            "[nope]:22",
+            "[1.2.3.4]:22",
+            "2001:db8::1:22/tcp",
+            "::1:80",
+            "2001:db8::1:22",
+            "2001:db8::5:8000-8100",
+        ] {
+            assert!(AllowedTarget::parse(bad).is_err(), "{bad:?} should fail");
+        }
+    }
+
+    #[test]
+    fn a_bare_v6_that_looks_like_address_and_port_is_refused() {
+        let err = AllowedTarget::parse("::1:80").unwrap_err();
+        assert!(err.contains("[addr]:port"), "{err}");
+        // Brackets say which was meant.
+        assert_eq!(ok("[::1:80]").ports, None);
+        assert_eq!(ok("[::1]:80").ports.unwrap().range.start, 80);
+        // One trailing group, or a non-port tail, is a plain address.
+        for good in ["::1", "2001:db8::1", "2001:db8::a:b", "2001:db8::1:0"] {
+            assert!(AllowedTarget::parse(good).is_ok(), "{good:?} should parse");
+        }
+    }
+
+    #[test]
     fn wildcards_parse_with_or_without_a_port() {
         assert_eq!(
             ok("*.Example.org").host,
@@ -290,6 +394,9 @@ mod tests {
             "auth.example.org",
             "*.example.org",
             "10.0.0.5",
+            "2001:db8::1",
+            "[2001:db8::1]:443",
+            "[2001:db8::1]:8000-8100/udp",
             "db.example.org:5432",
             "db.example.org:8000-8100/udp",
         ] {

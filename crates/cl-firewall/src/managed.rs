@@ -280,6 +280,7 @@ pub fn managed_plan(input: &ManagedInput) -> IptablesPlan {
     }
 
     let mut plan = IptablesPlan {
+        family: Default::default(),
         chains: vec![forward],
         jumps: vec![Jump::new(
             "filter",

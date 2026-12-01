@@ -33,3 +33,15 @@ linked against musl, which needs either `musl-gcc` on PATH or docker;
 `build-binary.sh` sorts that out and explains itself. Works without KVM (TCG)
 but is much slower; the runner detects `/dev/kvm` and warns rather than failing
 when it's absent.
+
+## IPv6 scenario
+
+`tests/qemu/run.sh ipv6` builds a fake v6 internet on the mesh segment
+(2001:db8:1::/64): n1 is the node under test (public ipv6, default v6 route
+through n3), n3 is the external v6 host. It covers NAT66 on a nat network, the
+v6 kill-switch on an egress network, CLDR-IN v6, expose and the proxy over v6
+(with per-network gating) and the accept_ra/forwarding trap. See the header of
+`scenarios/ipv6.yaml`. The scenario key `ipv6: { addr, public }` on a node adds
+the address to its cluster nic (and, with `public`, as its wan ipv6). The
+guests need ip6tables and the v6 netfilter modules; `guest-init.sh` loads them.
+Needs the IPv6 feature implemented in the clouduler binary, or it fails by design.

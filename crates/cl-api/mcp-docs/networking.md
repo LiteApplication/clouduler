@@ -152,6 +152,66 @@ changed to avoid collisions, because that would renumber networks that already
 exist. Host interface names in a node's `network` map are validated as real
 interface names (letters, digits, `_`, `.`, `-`; at most 15 bytes).
 
+## IPv6 on egress, wireguard and nat bridges
+
+The overlay is IPv4 only. The node-local bridges of `egress`, `wireguard` and
+`nat` networks also carry IPv6, automatically, as a ULA /64 plus NAT66 applied
+by clouduler itself (docker only NATs the IPv4 side).
+
+* Ranges: `fd63:6c64:7200::/48` (`cl_firewall::egress::CONTAINER_V6_POOL`).
+  `cl_net::egress::egress_subnet_v6` gives `fd63:6c64:7200:f5NN::/64` and
+  `nat_subnet_v6` gives `...:f6NN::/64`, with `NN` the same octet as the IPv4
+  subnet; the gateway is `::1`. Nothing is shared between nodes (NAT66 runs per
+  node, there is no v6 overlay), so every node derives the same addresses.
+  Container IPv6 addresses come from docker IPAM and are not pinned.
+* `NetworkSpec.subnet_v6`/`gateway_v6` make `ensure_network` and
+  `ensure_nat_network` create the docker network with `enable_ipv6` and a second
+  IPAM config. An existing network without the v6 config counts as drift and is
+  recreated (containers disconnected and reconnected with their pinned IPv4
+  addresses, a brief blip). `set_default_route` also installs
+  `ip -6 route replace default via <gw6>` in the container namespace.
+* Plans: `IptablesPlan` has a `Family` (V4 or V6); `apply_plan` runs
+  `iptables-restore` or `ip6tables-restore` accordingly, and the stale chain
+  sweeps cover both families. v6 builders reuse the v4 chain names:
+  `egress_iptables_plan_v6` (MASQUERADE of the ULA out of the interface plus the
+  `CLDR-FWD-<bridge>` kill-switch ending in `-i bridge -j DROP`), `nat66_plan`
+  (MASQUERADE `! -o bridge` plus a forward accept), `container_input_plan_v6`
+  (the `CLDR-IN` twin) and `wireguard_ingress_iptables_plan_v6`.
+* v6 is wanted on a node that implements any egress or wireguard network, or
+  when the cluster has any nat network, and only if `ip6tables` exists.
+* Kill-switch: an egress network gets `ip -6 rule add iif <bridge> lookup N
+  priority 5100` and `default via <gw> dev <iface> table N` only when the
+  interface has an IPv6 default route with a gateway (a bare device route does
+  not count); a wireguard network gets `default dev <iface> table N` only when
+  the config has an IPv6 `Address` (`WireguardConfig.addresses` takes several,
+  comma-separated or repeated; `address_v4()`/`address_v6()` return the first
+  of each family). Either way the v6 kill-switch plan is applied; with no route
+  it is only the bridge-wide drop (after replies), so IPv6 never bypasses a
+  v4-only VPN. A nat bridge has no kill-switch of its own: with no host IPv6
+  default route its traffic simply fails fast.
+* Chain names: egress and wireguard bridges reuse `CLDR-NAT-<bridge>` and
+  `CLDR-FWD-<bridge>` (in the ip6tables tables); a nat network uses
+  `CLDR-NAT-v6-<bridge>` and `CLDR-FWD-v6-<bridge>` (`nat66_chain`,
+  `nat66_fwd_chain`), named after its docker bridge.
+* `CLDR-IN` (v6): a source in `CONTAINER_V6_POOL` may reach the host only for
+  replies and neighbour/router solicitation and neighbour advertisement.
+  Containers still use IPv4 for DNS and the proxy, so no host listener on
+  `[::]` is reachable from a container. It is installed whenever `ip6tables`
+  exists, before any bridge has v6. `PeerPolicies::check` in cl-proxy
+  additionally denies a v6 peer inside the pool (defence in depth; it only runs
+  when some stack policy exists and the route has a network); other v6 peers are
+  external clients and unrestricted.
+* Host sysctls (every reconcile pass while v6 is wanted, idempotent):
+  `accept_ra=2` first on every real uplink that has `accept_ra=1` (not `lo`,
+  `all`, `default`, bridges, veths, docker or clouduler bridges or tunnels:
+  a container's router advertisement must not install a host route), because
+  enabling forwarding otherwise makes the kernel ignore router advertisements
+  and a SLAAC host loses its default route; then
+  `net.ipv6.conf.all.forwarding=1`; `disable_ipv6=0` on each egress and
+  wireguard bridge (docker handles its own nat bridge).
+* No `ip6tables` binary (`ip6tables_available()`, checked once): clouduler warns
+  once and never enables v6 on bridges, failing closed.
+
 ## Container networks
 
 A `container` network (`type: container` plus a `container:` block: `stack`,
@@ -260,7 +320,7 @@ Config updates (`managed_network_conflict` in `routes/config.rs`) are refused wh
 
 ## Host firewall
 
-All rules are installed with `iptables -w`, re-checked every reconcile tick (so
+All rules are installed with `iptables -w` (`ip6tables -w` for the v6 twins), re-checked every reconcile tick (so
 they survive a docker restart), and chain contents are replaced with one atomic
 `iptables-restore --noflush`, never flush-then-append.
 
@@ -271,16 +331,22 @@ they survive a docker restart), and chain contents are replaced with one atomic
   from those pools to the host is dropped, the raft, drive and container
   relay listeners included. Docker `-p` published ports are
   unaffected: they are DNAT-ed in `PREROUTING` and forwarded, never input.
+* `CLDR-IN` also exists in `ip6tables`: sources in `fd63:6c64:7200::/48` get
+  only replies and neighbour/router solicitation and neighbour advertisement.
 * `CLDR-OVL-SNAT` (nat, `POSTROUTING`): the overlay pool is masqueraded only
   for TCP to the proxy ports of the *other* nodes' internal addresses.
 * `CLDR-FWD-<bridge>` (kill-switch) and `CLDR-NAT-<bridge>` per egress bridge.
   The kill-switch is jumped to from the top of `DOCKER-USER` (or of `FORWARD`
   when docker has none), ahead of docker's own accept rules. A bridge whose
-  interface has no default route is locked down with a plain drop.
+  interface has no default route is locked down with a plain drop. The v6
+  twin of both chains (NAT66 and kill-switch) lives in `ip6tables`; a nat
+  network has `CLDR-NAT-v6-<bridge>` and `CLDR-FWD-v6-<bridge>` there.
 * `CLDR-WGIN-<iface>` per wireguard tunnel: opened ports (ingress rules and the
   interface's `open_ports`) are accepted on their original destination port,
   everything else new from the tunnel is dropped, in both `INPUT` and
-  `DOCKER-USER`.
+  `DOCKER-USER`. A v6 twin in `ip6tables` does the same, with the DNAT going to
+  the node's IPv6 tunnel address (a tunnel without one gets the default deny and
+  the port accepts, but no DNAT).
 
 When an egress, nat or wireguard network is removed (or this node stops
 implementing it), the next tick removes its docker network, chains and their
@@ -344,8 +410,8 @@ once a second (`docker network inspect`, joined to the `clouduler.stack` label).
 * Literal entries are grants from the start. A name or wildcard becomes a grant
   when the cluster resolver forwards an answer for it to one of the stack's
   containers (identified by its overlay address): `InternalDns` wraps its
-  upstream forwarder in an `AnswerObserver`, which records the answer's IPv4
-  addresses and waits, up to two seconds, for the egress loop to write the rules
+  upstream forwarder in an `AnswerObserver`, which records the answer's A and
+  AAAA addresses and waits, up to two seconds, for the egress loop to write the rules
   before the answer is released. The egress loop wakes on a change instead of
   waiting for its 10 second tick.
 * Grants lapse after the record's TTL or five minutes, whichever is longer.
@@ -512,7 +578,9 @@ containers it is not running as readily as for its own.
 
 `x-clouduler.expose` (the motivating case is publishing gitlab's ssh on port
 22) is not proxied at the HTTP layer, since it isn't HTTP. Instead the
-published port is bound on **every** node, and `cl-net::expose` forwards
+published port is bound on **every** node (`0.0.0.0`, plus an IPv6-only `[::]`
+listener on a node with a public `ipv6`, started and stopped as that address
+appears or goes), and `cl-net::expose` forwards
 accepted connections to whichever node currently runs the owning instance:
 straight to the container when it runs on this node, through the owning
 node's relay otherwise (see "Reaching a container on another node from a

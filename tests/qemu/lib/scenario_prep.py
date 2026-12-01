@@ -125,6 +125,15 @@ def main():
             aliases.append(f"{addr}/{prefix}")
         if scenario.get("wan_on_mesh"):
             aliases.append(f"203.0.113.{index + 1}/24")
+        # `ipv6: { addr: 2001:db8:1::10/64, public: true }`: an IPv6 address on the
+        # cluster nic, like an `addresses` alias, so a scenario can build a fake
+        # v6 segment on the mesh. `public` also publishes it as the node's wan
+        # ipv6 in cluster.yaml.
+        v6 = n.get("ipv6")
+        if v6:
+            aliases.append(v6["addr"])
+            if v6.get("public"):
+                node_network["wan"]["ipv6"] = v6["addr"].split("/")[0]
         if vpn and name == vpn["egress_node"]:
             # A bare non-IP string is the third `NodeAddress` form: a host
             # interface name, naming eth2 (the vpn-segment netdev) rather

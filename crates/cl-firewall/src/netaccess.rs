@@ -132,6 +132,7 @@ pub fn net_access_plan(input: &NetAccessInput) -> NetAccessPlan {
 
     NetAccessPlan {
         plan: IptablesPlan {
+            family: Default::default(),
             chains: vec![input_chain, forward_chain],
             jumps: vec![
                 Jump::new("filter", &["INPUT"], INPUT_CHAIN, true)

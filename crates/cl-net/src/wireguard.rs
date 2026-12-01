@@ -36,9 +36,30 @@ pub fn wireguard_iface_name(network: &str) -> String {
 #[derive(Debug, Clone, PartialEq)]
 pub struct WireguardConfig {
     pub private_key: String,
-    pub address: IpNet,
+    /// Every `Address` entry, in file order. Providers that hand out dual
+    /// stack tunnels list a v4 and a v6 address, either comma-separated or on
+    /// repeated lines; at least one is required.
+    pub addresses: Vec<IpNet>,
     pub listen_port: Option<u16>,
     pub peers: Vec<WireguardPeer>,
+}
+
+impl WireguardConfig {
+    /// The first IPv4 tunnel address, which is what v4-only callers use.
+    pub fn address_v4(&self) -> Option<IpNet> {
+        self.addresses
+            .iter()
+            .copied()
+            .find(|a| matches!(a, IpNet::V4(_)))
+    }
+
+    /// The first IPv6 tunnel address; `None` means the tunnel carries no v6.
+    pub fn address_v6(&self) -> Option<IpNet> {
+        self.addresses
+            .iter()
+            .copied()
+            .find(|a| matches!(a, IpNet::V6(_)))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -53,7 +74,7 @@ pub struct WireguardPeer {
 /// Parse a wg-quick `.conf`. Needs `PrivateKey` and `Address` on the interface and `PublicKey` per peer.
 pub fn parse_wg_quick(text: &str) -> Result<WireguardConfig> {
     let mut private_key = None;
-    let mut address = None;
+    let mut addresses: Vec<IpNet> = Vec::new();
     let mut listen_port = None;
     let mut peers = Vec::new();
     let mut current: Option<BTreeMap<String, String>> = None;
@@ -122,16 +143,15 @@ pub fn parse_wg_quick(text: &str) -> Result<WireguardConfig> {
         }
         match key.as_str() {
             "privatekey" => private_key = Some(value),
+            // May repeat, and each line may be a comma-separated list.
             "address" => {
-                address = Some(
-                    value
-                        .split(',')
-                        .next()
-                        .unwrap_or(&value)
-                        .trim()
-                        .parse::<IpNet>()
-                        .map_err(|_| parse_err(&format!("invalid Address {value}")))?,
-                )
+                for entry in value.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+                    addresses.push(
+                        entry
+                            .parse::<IpNet>()
+                            .map_err(|_| parse_err(&format!("invalid Address {entry}")))?,
+                    );
+                }
             }
             "listenport" => listen_port = value.parse().ok(),
             // DNS, MTU, Table, PostUp/PostDown and friends: wg-quick-only,
@@ -144,14 +164,16 @@ pub fn parse_wg_quick(text: &str) -> Result<WireguardConfig> {
     flush_peer(&mut current, &mut peers)?;
 
     let private_key = private_key.ok_or_else(|| parse_err("missing PrivateKey in [Interface]"))?;
-    let address = address.ok_or_else(|| parse_err("missing Address in [Interface]"))?;
+    if addresses.is_empty() {
+        return Err(parse_err("missing Address in [Interface]"));
+    }
     if peers.is_empty() {
         return Err(parse_err("no [Peer] section found"));
     }
 
     Ok(WireguardConfig {
         private_key,
-        address,
+        addresses,
         listen_port,
         peers,
     })
@@ -164,8 +186,22 @@ fn parse_err(msg: &str) -> NetError {
     }
 }
 
+/// The `Address` entries to put on the interface. A v6 address is only
+/// installed when the host can filter v6 (`with_v6`): the v6 ingress default
+/// deny needs ip6tables, and an addressed interface without it would give
+/// tunnel peers an unfiltered v6 path to the host's listeners.
+fn addresses_to_install(cfg: &WireguardConfig, with_v6: bool) -> Vec<String> {
+    cfg.addresses
+        .iter()
+        .map(|a| a.to_string())
+        .filter(|a| with_v6 || !a.contains(':'))
+        .collect()
+}
+
 /// Bring up `name` per `cfg`. Idempotent; safe every reconcile tick.
-pub fn ensure_wireguard_interface(name: &str, cfg: &WireguardConfig) -> Result<()> {
+/// `with_v6` says whether v6 addresses may be installed; the caller must have
+/// applied the v6 ingress plan before passing `true`.
+pub fn ensure_wireguard_interface(name: &str, cfg: &WireguardConfig, with_v6: bool) -> Result<()> {
     let add = Command::new("ip")
         .args(["link", "add", name, "type", "wireguard"])
         .output()
@@ -183,10 +219,13 @@ pub fn ensure_wireguard_interface(name: &str, cfg: &WireguardConfig) -> Result<(
     // leave the private key on disk if the daemon died mid-call.
     wg_setconf(name, &wg_setconf_body(cfg))?;
 
-    run_ok(
-        "ip",
-        &["address", "replace", &cfg.address.to_string(), "dev", name],
-    )?;
+    for addr in addresses_to_install(cfg, with_v6) {
+        let family = if addr.contains(':') { "-6" } else { "-4" };
+        run_ok(
+            "ip",
+            &[family, "address", "replace", addr.as_str(), "dev", name],
+        )?;
+    }
     run_ok("ip", &["link", "set", name, "up"])?;
     Ok(())
 }
@@ -314,10 +353,26 @@ PersistentKeepalive = 25
 "#;
 
     #[test]
+    fn v6_addresses_are_only_installed_when_v6_is_enabled() {
+        let text = SAMPLE.replace(
+            "Address = 10.6.0.2/32",
+            "Address = 10.6.0.2/32, fd00::2/128",
+        );
+        let cfg = parse_wg_quick(&text).expect("valid");
+        assert_eq!(
+            addresses_to_install(&cfg, true),
+            ["10.6.0.2/32", "fd00::2/128"]
+        );
+        assert_eq!(addresses_to_install(&cfg, false), ["10.6.0.2/32"]);
+    }
+
+    #[test]
     fn parses_a_wg_quick_config() {
         let cfg = parse_wg_quick(SAMPLE).expect("valid");
         assert_eq!(cfg.private_key, "cHJpdmF0ZWtleWJhc2U2NGV4YW1wbGU=");
-        assert_eq!(cfg.address.to_string(), "10.6.0.2/32");
+        assert_eq!(cfg.addresses.len(), 1);
+        assert_eq!(cfg.address_v4().unwrap().to_string(), "10.6.0.2/32");
+        assert!(cfg.address_v6().is_none());
         assert_eq!(cfg.listen_port, Some(51820));
         assert_eq!(cfg.peers.len(), 1);
         let peer = &cfg.peers[0];
@@ -325,6 +380,32 @@ PersistentKeepalive = 25
         assert_eq!(peer.endpoint.as_deref(), Some("vpn.example.com:51820"));
         assert_eq!(peer.allowed_ips.len(), 2);
         assert_eq!(peer.persistent_keepalive, Some(25));
+    }
+
+    #[test]
+    fn parses_comma_separated_and_repeated_addresses() {
+        let text = SAMPLE.replace(
+            "Address = 10.6.0.2/32\n",
+            "Address = 10.6.0.2/32, fd00::2/128\nAddress = 10.7.0.2/32\n",
+        );
+        let cfg = parse_wg_quick(&text).expect("valid");
+        assert_eq!(cfg.addresses.len(), 3);
+        assert_eq!(cfg.address_v4().unwrap().to_string(), "10.6.0.2/32");
+        assert_eq!(cfg.address_v6().unwrap().to_string(), "fd00::2/128");
+    }
+
+    #[test]
+    fn v6_only_address_has_no_v4() {
+        let text = SAMPLE.replace("10.6.0.2/32", "fd00::2/128");
+        let cfg = parse_wg_quick(&text).expect("valid");
+        assert!(cfg.address_v4().is_none());
+        assert!(cfg.address_v6().is_some());
+    }
+
+    #[test]
+    fn bad_address_entry_is_rejected() {
+        let text = SAMPLE.replace("10.6.0.2/32", "10.6.0.2/32, nonsense");
+        assert!(parse_wg_quick(&text).is_err());
     }
 
     #[test]

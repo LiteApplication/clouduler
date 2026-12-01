@@ -68,6 +68,12 @@ if [ -n "$ADDR" ]; then
   ip addr add "$ADDR" dev "$IFACE"
 fi
 
+# ip6tables and its netfilter modules, for scenarios that exercise IPv6 NAT and
+# filtering (dockerd needs them too once a bridge has v6). Harmless without.
+for module in nf_nat nf_conntrack ip6_tables ip6table_filter ip6table_nat ip6t_MASQUERADE; do
+  modprobe -q "$module" 2>/dev/null || true
+done
+
 # Extra addresses on the cluster nic, comma separated (claliases=a/24,b/24).
 # A scenario uses them to put this node "on" more networks than the cluster
 # one (a lan, a public range) over the same mesh: a peer reaching one of them

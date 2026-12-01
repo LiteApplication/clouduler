@@ -1,0 +1,52 @@
+# The containers the ipv6 scenario drives from the outside with assert_exec.
+#
+#   natc  on a nat network (nat0): v6 out through NAT66. Also serves a canned
+#         answer on :80, published on 2323 (expose), for the inbound v6 check.
+#   vpnc  on the egress network (vpn, v4-only tunnel): must have no v6 out.
+#   web   behind two proxy routes, one per kind of network: wan is public (no
+#         subnet, no gating), intra is on the subnetted cluster network, which
+#         only answers a peer inside 10.10.0.0/24, so a v6 peer is refused.
+version: "3.8"
+
+networks:
+  cluster: {}
+  nat0: {}
+  vpn: {}
+
+services:
+  natc:
+    image: alpine:3.20
+    restart: always
+    networks: [cluster, nat0]
+    x-clouduler:
+      node: n1
+      expose:
+        - port: 80
+          published: 2323
+          protocol: tcp
+          network: cluster
+    command:
+      - sh
+      - -c
+      - |
+        while true; do
+          printf 'HTTP/1.1 200 OK\r\nContent-Length: 14\r\nConnection: close\r\n\r\nv6-expose-ok\r\n' | nc -l -p 80 || true
+        done
+
+  vpnc:
+    image: alpine:3.20
+    restart: always
+    networks: [cluster, vpn]
+    x-clouduler:
+      node: n1
+    command: ["sh", "-c", "while true; do sleep 5; done"]
+
+  web:
+    image: nginx:1.27-alpine
+    restart: always
+    networks: [cluster]
+    x-clouduler:
+      node: n2
+      proxy:
+        - { host: app, network: wan, port: 80, tls: false }
+        - { host: intra, network: cluster, port: 80, tls: false }

@@ -462,10 +462,13 @@ impl Reconciler {
                 // Already attached, but the node set or this service's
                 // networks may have changed since the routes were pinned, and
                 // a container started before this existed never had them.
+                // The default route is redone too: the docker network can be
+                // recreated under a running container (to add its ipv6 side),
+                // which reconnects it with a fresh interface and no routes.
                 // Idempotent (`ip route replace`).
                 let name = target.assignment.instance.container_name();
-                if let Err(e) = self.pin_proxy_routes(&name, &target.spec).await {
-                    warn!(instance = %target.assignment.instance, error = %e, "cannot keep the proxy addresses on the overlay");
+                if let Err(e) = self.route_egress(&name, &target.spec).await {
+                    warn!(instance = %target.assignment.instance, error = %e, "cannot keep this container's routes on its egress network");
                 }
                 continue;
             }

@@ -817,6 +817,8 @@ impl Context_ {
                 mtu,
                 stack: "managed".to_string(),
                 excluded: local.reserved.clone(),
+                subnet_v6: None,
+                gateway_v6: None,
             })
             .await?;
         if created {
@@ -923,6 +925,8 @@ impl Context_ {
                 mtu,
                 stack,
                 excluded: Vec::new(),
+                subnet_v6: None,
+                gateway_v6: None,
             })
             .await?;
         if created {

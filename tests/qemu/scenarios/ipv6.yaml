@@ -1,0 +1,179 @@
+# IPv6 handling, end to end, on a fake v6 "internet".
+#
+# The three VMs share the mesh segment (eth0), so it doubles as a v6 link
+# 2001:db8:1::/64 (documentation prefix, never routable for real):
+#
+#   n1  2001:db8:1::10  the node under test. Its public ipv6 in cluster.yaml,
+#                       default v6 route via n3 (set by ipv6-probe.sh), runs the
+#                       containers below. Also the egress node of the vpn
+#                       segment (eth2, v4 only), and n3 the segment's canary.
+#   n2  no v6           runs the web service behind the proxy routes
+#   n3  2001:db8:1::1   the external v6 host: canary on [2001:db8:1::1]:8081
+#                       answering with the source address it saw, and the
+#                       vantage point for everything "from outside"
+#
+# What it asserts (numbers match steps below):
+#   1. A container on a nat network reaches the external host over v6, and the
+#      host sees the node's v6 address, not the container's ULA (NAT66).
+#   2. A container on an egress network whose tunnel has no v6 cannot reach the
+#      external host over v6 (kill-switch), while its v4 path through the
+#      tunnel works.
+#   3. A container cannot reach host listeners over v6 (CLDR-IN v6): not a
+#      plain listener, not the exec shell, not the proxy. The same listener is
+#      reachable from n3, so the refusal is the firewall and not a missing bind.
+#   4. An x-clouduler.expose port is reachable from the external host on
+#      [node-v6]:port.
+#   5. The proxy answers over v6, and gates per network as it does for v4: a
+#      route on the public network answers, a route on the subnetted internal
+#      network is refused (403) for a peer outside that subnet.
+#   6. Turning forwarding on leaves the host its v6 default route (accept_ra
+#      raised to 2 first), and AAAA queries to the internal resolver do not
+#      break name resolution.
+#
+# Needs guest ip6tables and the v6 netfilter modules (loaded by guest-init.sh).
+# The checks that follow one another rely on assert_exec polling, so the
+# negative ones are ordered after a positive one proving the rules are in.
+name: ipv6
+description: containers reach v6 hosts through NAT66, v6 never leaks around an egress tunnel or into the host, and the inbound v6 paths (expose, proxy) work and are gated.
+
+guest_probe: ipv6-probe.sh
+
+# n3 is both the vpn canary (v4, 172.31.0.2) and the external v6 host.
+vpn_segment:
+  network: vpn
+  egress_node: n1
+  canary_node: n3
+
+networks:
+  nat0: { type: nat }
+
+nodes:
+  - { name: n1, role: manager, ip: 10.10.0.1, ipv6: { addr: "2001:db8:1::10/64", public: true } }
+  - { name: n2, role: manager, ip: 10.10.0.2 }
+  - { name: n3, role: manager, ip: 10.10.0.3, ipv6: { addr: "2001:db8:1::1/64" } }
+
+steps:
+  - wait_quorum: { timeout: 60 }
+
+  # The fake internet itself: n1's address and route, and a v6 listener of n1's
+  # reachable from n3 (also the positive control for step 3).
+  - assert_exec: { node: n1, cmd: "ip -6 addr show dev eth0", matches: "2001:db8:1::10/64", timeout: 30 }
+  - assert_exec: { node: n1, cmd: "ip -6 route show default", matches: "default via 2001:db8:1::1 dev eth0", timeout: 60 }
+  - assert_exec:
+      node: n3
+      cmd: "echo | nc -w 3 2001:db8:1::10 9000 2>&1"
+      matches: "pong"
+      timeout: 60
+
+  - deploy_stack: { file: stacks/ipv6-check.yaml, name: ipv6-check }
+  - wait_running: { stack: ipv6-check, service: natc, timeout: 150 }
+  - wait_running: { stack: ipv6-check, service: vpnc, timeout: 150 }
+  - wait_running: { stack: ipv6-check, service: web, timeout: 150 }
+
+  # Host side of the feature: the v6 chains exist and forwarding is on.
+  - assert_exec: { node: n1, cmd: "ip6tables -S CLDR-IN", matches: "fd63:6c64:7200::/48", timeout: 90 }
+  - assert_exec: { node: n1, cmd: "ip6tables -S | grep -c CLDR-FWD", matches: "^[1-9]", timeout: 60 }
+  - assert_exec: { node: n1, cmd: "ip6tables -t nat -S | grep -- '-A CLDR-NAT-v6'", matches: "MASQUERADE", timeout: 60 }
+
+  # 6a. The accept_ra trap: with forwarding on, an interface left at
+  #     accept_ra=1 stops honouring router advertisements and a SLAAC host
+  #     loses its default route. eth0 must have been raised to 2 and the
+  #     default route must still be there.
+  - assert_exec: { node: n1, cmd: "sysctl -n net.ipv6.conf.all.forwarding", matches: "^1", timeout: 60 }
+  - assert_exec: { node: n1, cmd: "sysctl -n net.ipv6.conf.eth0.accept_ra", matches: "^2", timeout: 30 }
+  - assert_exec: { node: n1, cmd: "ip -6 route show default", matches: "default via 2001:db8:1::1 dev eth0", timeout: 30 }
+
+  # 1. NAT66. The container has a ULA of its own, and the external host sees
+  #    the node's address.
+  - assert_exec: { node: n1, cmd: "cx natc ip -6 addr show scope global", matches: "fd63:6c64:7200:f6", timeout: 60 }
+  - assert_exec:
+      node: n1
+      cmd: "cx natc wget -q -T 5 -O - 'http://[2001:db8:1::1]:8081/' 2>&1"
+      matches: "src=2001:db8:1::10"
+      absent: "fd63"
+      timeout: 90
+
+  # 2. Egress kill-switch. The tunnel (eth2) works over v4, proving the
+  #    container is wired through it, and carries no v6, so v6 is dropped, not
+  #    routed around the tunnel out of eth0.
+  - assert_exec: { node: n1, cmd: "cx vpnc ip -6 addr show scope global", matches: "fd63:6c64:7200:f5", timeout: 60 }
+  - assert_exec:
+      node: n1
+      cmd: "cx vpnc wget -q -T 4 -O - http://172.31.0.2:8080/ 2>&1"
+      matches: "vpn-canary-ok"
+      timeout: 90
+  - assert_exec:
+      node: n1
+      cmd: "cx vpnc sh -c 'wget -q -T 4 -O - \"http://[2001:db8:1::1]:8081/\" 2>&1; echo rc=$?'"
+      matches: "rc=[1-9]"
+      absent: "src="
+      timeout: 60
+
+  # 3. CLDR-IN v6. Ordered after the NAT66 success above, which proves the v6
+  #    rules are applied; the refusal is then not just "not yet".
+  - assert_exec:
+      node: n1
+      cmd: "cx natc sh -c 'echo id | nc -w 3 2001:db8:1::10 9000 2>&1; echo rc=$?'"
+      matches: "rc="
+      absent: "pong"
+      timeout: 30
+  - assert_exec:
+      node: n1
+      cmd: "cx natc sh -c 'echo id | nc -w 3 2001:db8:1::10 2222 2>&1; echo rc=$?'"
+      matches: "rc="
+      absent: "uid="
+      timeout: 30
+  - assert_exec:
+      node: n1
+      cmd: "cx natc sh -c 'wget -q -T 4 -O /dev/null \"http://[2001:db8:1::10]/\" 2>&1; echo rc=$?'"
+      matches: "rc=[1-9]"
+      timeout: 30
+  # The same, aimed at the bridge gateway (the node's ULA address on that bridge).
+  - assert_exec:
+      node: n1
+      cmd: "cx natc sh -c 'gw=$(ip -6 route show default | cut -d\" \" -f3); echo gw=$gw; echo id | nc -w 3 $gw 2222 2>&1; echo rc=$?'"
+      matches: "gw=fd63:6c64:7200"
+      absent: "uid="
+      timeout: 30
+
+  # 4. expose over v6, from the external host.
+  - assert_exec:
+      node: n3
+      cmd: "wget -q -T 5 -O - 'http://[2001:db8:1::10]:2323/' 2>&1"
+      matches: "v6-expose-ok"
+      timeout: 90
+
+  # 5. The proxy over v6 and its per-network gating, against the v4 baseline.
+  - assert_exec:
+      node: n3
+      cmd: "wget -S -T 4 -O /dev/null --header 'Host: app.wan.test' 'http://[2001:db8:1::10]/' 2>&1 | grep -m1 HTTP/"
+      matches: "HTTP/1\\.[01] 200"
+      timeout: 60
+  - assert_exec:
+      node: n3
+      cmd: "wget -S -T 4 -O /dev/null --header 'Host: intra.cl.test' 'http://[2001:db8:1::10]/' 2>&1 | grep -m1 HTTP/"
+      matches: "HTTP/1\\.[01] 403"
+      timeout: 60
+  - assert_exec:
+      node: n3
+      cmd: "wget -S -T 4 -O /dev/null --header 'Host: intra.cl.test' http://10.10.0.1/ 2>&1 | grep -m1 HTTP/"
+      matches: "HTTP/1\\.[01] 200"
+      timeout: 60
+
+  # 6b. (busybox nslookup ignores the search list, hence the full name.)
+  #     AAAA to the internal resolver: no answer for an overlay name, but no
+  #     timeout or failure either, and the A record still resolves.
+  - assert_exec:
+      node: n1
+      cmd: "cx natc sh -c 'nslookup -type=AAAA web.ipv6-check.cl.test 2>&1; echo rc=$?'"
+      matches: "rc=0"
+      absent: "timed out|SERVFAIL|REFUSED|no servers"
+      timeout: 30
+  - assert_exec:
+      node: n1
+      cmd: "cx natc nslookup -type=A web.ipv6-check.cl.test 2>&1"
+      matches: "Address.*10\\.244\\."
+      timeout: 30
+
+  # Left for whoever reads a failed run's log.
+  - exec_info: { node: n1, cmd: "ip6tables -S; ip -6 route; ip -6 addr" }

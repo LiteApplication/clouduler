@@ -3,16 +3,23 @@
 //! the host's own listeners. See [`crate::iptables`] for how plans are applied.
 
 use std::collections::BTreeSet;
-use std::net::Ipv4Addr;
+use std::net::{Ipv4Addr, Ipv6Addr};
 
 use cl_config::{Protocol, EGRESS_POOL_BASE, NAT_POOL_BASE};
-use ipnet::Ipv4Net;
+use ipnet::{Ipv4Net, Ipv6Net};
 
-use crate::iptables::{ChainSpec, IptablesPlan, Jump};
+use crate::iptables::{ChainSpec, Family, IptablesPlan, Jump};
 use crate::names::{short_name, CHAIN_USABLE};
 
 /// The overlay address pool (`10.244.0.0/16`).
 pub const OVERLAY_POOL: Ipv4Net = Ipv4Net::new_assert(Ipv4Addr::new(10, 244, 0, 0), 16);
+
+/// The ULA pool (`fd63:6c64:7200::/48`) every node-local IPv6 container
+/// bridge is carved from. Like the v4 egress and nat pools it is never routed
+/// between nodes (NAT66 runs on each node), so every node derives the same
+/// subnets independently.
+pub const CONTAINER_V6_POOL: Ipv6Net =
+    Ipv6Net::new_assert(Ipv6Addr::new(0xfd63, 0x6c64, 0x7200, 0, 0, 0, 0, 0), 48);
 
 pub fn egress_nat_chain(bridge: &str) -> String {
     short_name(NAT_CHAIN_PREFIX, bridge, CHAIN_USABLE)
@@ -38,6 +45,24 @@ pub fn overlay_pool() -> Ipv4Net {
     OVERLAY_POOL
 }
 
+/// The v6 counterpart of [`container_pools`]: the overlay has no IPv6, so
+/// this is the one ULA pool.
+pub fn container_pools_v6() -> Vec<Ipv6Net> {
+    vec![CONTAINER_V6_POOL]
+}
+
+/// The chain NAT66 of a nat network's bridge lives in. Prefixed like
+/// [`egress_nat_chain`] (so the orphan sweep finds it) but under its own name,
+/// so it never shares a chain with the egress rules of a bridge.
+pub fn nat66_chain(bridge: &str) -> String {
+    short_name(NAT_CHAIN_PREFIX, &format!("v6-{bridge}"), CHAIN_USABLE)
+}
+
+/// The forward-accept chain that goes with [`nat66_chain`].
+pub fn nat66_fwd_chain(bridge: &str) -> String {
+    short_name(FWD_CHAIN_PREFIX, &format!("v6-{bridge}"), CHAIN_USABLE)
+}
+
 /// The rules that enforce the kill-switch: NAT egress-network traffic out
 /// `iface` and nothing else, drop anything from the bridge that doesn't leave
 /// that way.
@@ -56,9 +81,21 @@ pub fn overlay_pool() -> Ipv4Net {
 /// own rules accept forwarded traffic from its bridges, and a kill-switch
 /// evaluated after them would never see it.
 pub fn egress_iptables_plan(bridge: &str, subnet: Ipv4Net, iface: Option<&str>) -> IptablesPlan {
+    egress_plan(bridge, &subnet.to_string(), iface, Family::V4)
+}
+
+/// The IPv6 kill-switch of an egress bridge: [`egress_iptables_plan`] in
+/// `ip6tables`, with the bridge's ULA `subnet` masqueraded. The chains carry
+/// the same names as the v4 ones (the two families keep separate tables), and
+/// with no `iface` the bridge is locked down the same way, so a tunnel with no
+/// v6 route leaks nothing around it.
+pub fn egress_iptables_plan_v6(bridge: &str, subnet: Ipv6Net, iface: Option<&str>) -> IptablesPlan {
+    egress_plan(bridge, &subnet.to_string(), iface, Family::V6)
+}
+
+fn egress_plan(bridge: &str, subnet: &str, iface: Option<&str>, family: Family) -> IptablesPlan {
     let nat_name = egress_nat_chain(bridge);
     let fwd_name = egress_fwd_chain(bridge);
-    let subnet = subnet.to_string();
 
     let mut nat = ChainSpec::new("nat", &nat_name);
     let mut fwd = ChainSpec::new("filter", &fwd_name);
@@ -83,7 +120,7 @@ pub fn egress_iptables_plan(bridge: &str, subnet: Ipv4Net, iface: Option<&str>) 
     ]);
 
     if let Some(iface) = iface {
-        nat.push(&["-s", &subnet, "-o", iface, "-j", "MASQUERADE"]);
+        nat.push(&["-s", subnet, "-o", iface, "-j", "MASQUERADE"]);
         fwd.push(&["-i", bridge, "-o", iface, "-j", "ACCEPT"]);
         fwd.push(&[
             "-i",
@@ -104,6 +141,59 @@ pub fn egress_iptables_plan(bridge: &str, subnet: Ipv4Net, iface: Option<&str>) 
     fwd.push(&["-i", bridge, "-j", "DROP"]);
 
     IptablesPlan {
+        family,
+        chains: vec![nat, fwd],
+        jumps: vec![
+            Jump::new("nat", &["POSTROUTING"], &nat_name, false),
+            Jump::new("filter", &["DOCKER-USER", "FORWARD"], &fwd_name, true),
+        ],
+    }
+}
+
+/// NAT66 for a nat network's bridge: the v6 side of what docker's masquerade
+/// does for v4, which docker leaves to this daemon. Anything from the bridge's
+/// ULA `subnet` that leaves by another interface is masqueraded, and the
+/// forward chain lets it out and lets its replies back, ahead of docker's own
+/// rules (jumped to from the top of `DOCKER-USER`, like the kill-switch).
+///
+/// `! -o bridge` keeps traffic between containers on the same bridge out of
+/// both rules: it is bridged, never routed, and must not be source-rewritten.
+///
+/// The accept is preceded by a drop of anything the bridge sends into the
+/// container ULA pool: another container bridge is "another interface" too,
+/// and docker's own isolation rules only run behind `DOCKER-USER`, so without
+/// the drop a nat container could reach every other network's containers.
+pub fn nat66_plan(bridge: &str, subnet: Ipv6Net) -> IptablesPlan {
+    let nat_name = nat66_chain(bridge);
+    let fwd_name = nat66_fwd_chain(bridge);
+    let subnet = subnet.to_string();
+
+    let mut nat = ChainSpec::new("nat", &nat_name);
+    nat.push(&["-s", &subnet, "!", "-o", bridge, "-j", "MASQUERADE"]);
+
+    let mut fwd = ChainSpec::new("filter", &fwd_name);
+    fwd.push(&[
+        "-i",
+        bridge,
+        "-d",
+        &CONTAINER_V6_POOL.to_string(),
+        "-j",
+        "DROP",
+    ]);
+    fwd.push(&["-i", bridge, "!", "-o", bridge, "-j", "ACCEPT"]);
+    fwd.push(&[
+        "-o",
+        bridge,
+        "-m",
+        "conntrack",
+        "--ctstate",
+        "ESTABLISHED,RELATED",
+        "-j",
+        "ACCEPT",
+    ]);
+
+    IptablesPlan {
+        family: Family::V6,
         chains: vec![nat, fwd],
         jumps: vec![
             Jump::new("nat", &["POSTROUTING"], &nat_name, false),
@@ -184,6 +274,7 @@ pub fn overlay_snat_plan(
         ]);
     }
     IptablesPlan {
+        family: Default::default(),
         chains: vec![chain],
         jumps: vec![Jump::new(
             "nat",
@@ -338,6 +429,77 @@ pub fn container_input_plan(
     }
 
     IptablesPlan {
+        family: Default::default(),
+        chains: vec![chain],
+        jumps: vec![Jump::new("filter", &["INPUT"], CONTAINER_INPUT_CHAIN, true)],
+    }
+}
+
+/// The IPv6 `CLDR-IN`: containers may reach nothing on the host except replies
+/// to what the host opened and the ICMPv6 that neighbour discovery needs
+/// (neighbour solicitation and advertisement, router solicitation). Containers
+/// keep using IPv4 for DNS and the proxy.
+///
+/// Without this, every `[::]` listener on the host (the API, raft, sshd) would
+/// be reachable from a container. Matching only the ULA source pool is not
+/// enough: a container also has an `fe80::` link-local address, and it can
+/// reach a host listener with that as its source. So the rules match by input
+/// interface for every container `bridges` that carries v6, and the pool
+/// match stays behind them as a second net. Same chain name and position as
+/// the v4 chain: the top of `INPUT`.
+pub fn container_input_plan_v6(pools: &[Ipv6Net], bridges: &[String]) -> IptablesPlan {
+    let mut chain = ChainSpec::new("filter", CONTAINER_INPUT_CHAIN);
+    chain.push(&[
+        "-m",
+        "conntrack",
+        "--ctstate",
+        "ESTABLISHED,RELATED",
+        "-j",
+        "ACCEPT",
+    ]);
+    for bridge in bridges {
+        for icmp in [
+            "neighbour-solicitation",
+            "neighbour-advertisement",
+            "router-solicitation",
+        ] {
+            chain.push(&[
+                "-i",
+                bridge,
+                "-p",
+                "ipv6-icmp",
+                "--icmpv6-type",
+                icmp,
+                "-j",
+                "ACCEPT",
+            ]);
+        }
+        chain.push(&["-i", bridge, "-j", "DROP"]);
+    }
+    for pool in pools {
+        let src = pool.to_string();
+        for icmp in [
+            "neighbour-solicitation",
+            "neighbour-advertisement",
+            "router-solicitation",
+        ] {
+            chain.push(&[
+                "-s",
+                &src,
+                "-p",
+                "ipv6-icmp",
+                "--icmpv6-type",
+                icmp,
+                "-j",
+                "ACCEPT",
+            ]);
+        }
+    }
+    for pool in pools {
+        chain.push(&["-s", &pool.to_string(), "-j", "DROP"]);
+    }
+    IptablesPlan {
+        family: Family::V6,
         chains: vec![chain],
         jumps: vec![Jump::new("filter", &["INPUT"], CONTAINER_INPUT_CHAIN, true)],
     }
@@ -540,6 +702,129 @@ mod tests {
             .unwrap_or_else(|| panic!("no chain {chain}"))
             .rules
             .clone()
+    }
+
+    #[test]
+    fn the_v6_kill_switch_mirrors_the_v4_one_in_ip6tables() {
+        let subnet: Ipv6Net = "fd63:6c64:7200:f507::/64".parse().unwrap();
+        let plan = egress_iptables_plan_v6("clex-vpn", subnet, Some("wg0"));
+        assert_eq!(plan.family, Family::V6);
+        assert_eq!(
+            rules(&plan, &egress_nat_chain("clex-vpn")),
+            vec!["-s fd63:6c64:7200:f507::/64 -o wg0 -j MASQUERADE"]
+        );
+        let fwd = rules(&plan, &egress_fwd_chain("clex-vpn"));
+        assert!(fwd[0].contains("--ctdir REPLY") && fwd[0].contains("-i clex-vpn"));
+        assert!(fwd.iter().any(|r| r == "-i clex-vpn -o wg0 -j ACCEPT"));
+        assert_eq!(fwd.last().unwrap(), "-i clex-vpn -j DROP");
+        let jump = plan
+            .jumps
+            .iter()
+            .find(|j| j.chain == egress_fwd_chain("clex-vpn"))
+            .unwrap();
+        assert!(jump.first);
+        assert_eq!(jump.parents, vec!["DOCKER-USER", "FORWARD"]);
+    }
+
+    #[test]
+    fn without_a_v6_route_the_v6_bridge_is_locked_down() {
+        let subnet: Ipv6Net = "fd63:6c64:7200:f507::/64".parse().unwrap();
+        let plan = egress_iptables_plan_v6("clex-vpn", subnet, None);
+        let fwd = rules(&plan, &egress_fwd_chain("clex-vpn"));
+        assert_eq!(fwd.last().unwrap(), "-i clex-vpn -j DROP");
+        assert!(!fwd.iter().any(|r| r.contains("-o ")));
+        assert!(rules(&plan, &egress_nat_chain("clex-vpn")).is_empty());
+    }
+
+    #[test]
+    fn nat66_masquerades_only_what_leaves_the_bridge() {
+        let subnet: Ipv6Net = "fd63:6c64:7200:f607::/64".parse().unwrap();
+        let plan = nat66_plan("clex-nat", subnet);
+        assert_eq!(plan.family, Family::V6);
+        assert_eq!(
+            rules(&plan, &nat66_chain("clex-nat")),
+            vec!["-s fd63:6c64:7200:f607::/64 ! -o clex-nat -j MASQUERADE"]
+        );
+        let fwd = rules(&plan, &nat66_fwd_chain("clex-nat"));
+        assert_eq!(fwd[1], "-i clex-nat ! -o clex-nat -j ACCEPT");
+        assert!(fwd[2].starts_with("-o clex-nat -m conntrack"));
+        // Never the chain of an egress bridge of the same name.
+        assert_ne!(nat66_chain("clex-nat"), egress_nat_chain("clex-nat"));
+        assert!(nat66_chain("clex-nat").starts_with(NAT_CHAIN_PREFIX));
+        assert!(nat66_fwd_chain("clex-nat").starts_with(FWD_CHAIN_PREFIX));
+        assert!(nat66_chain("clex-a-very-long-nat-network-nam").len() <= CHAIN_USABLE);
+    }
+
+    #[test]
+    fn the_v6_input_filter_allows_only_replies_and_neighbour_discovery() {
+        let plan = container_input_plan_v6(&container_pools_v6(), &[]);
+        assert_eq!(plan.family, Family::V6);
+        assert_eq!(plan.jumps.len(), 1);
+        assert_eq!(plan.jumps[0].parents, vec!["INPUT"]);
+        assert!(plan.jumps[0].first);
+        let rules = rules(&plan, CONTAINER_INPUT_CHAIN);
+        assert_eq!(
+            rules,
+            vec![
+                "-m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT",
+                "-s fd63:6c64:7200::/48 -p ipv6-icmp --icmpv6-type neighbour-solicitation -j ACCEPT",
+                "-s fd63:6c64:7200::/48 -p ipv6-icmp --icmpv6-type neighbour-advertisement -j ACCEPT",
+                "-s fd63:6c64:7200::/48 -p ipv6-icmp --icmpv6-type router-solicitation -j ACCEPT",
+                "-s fd63:6c64:7200::/48 -j DROP",
+            ]
+        );
+    }
+
+    #[test]
+    fn the_v6_input_filter_drops_everything_from_a_container_bridge_even_without_a_ula_source() {
+        let bridges = vec!["clex-vpn".to_string(), "br-abc".to_string()];
+        let plan = container_input_plan_v6(&container_pools_v6(), &bridges);
+        let rules = rules(&plan, CONTAINER_INPUT_CHAIN);
+        assert_eq!(
+            rules[0],
+            "-m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT"
+        );
+        for bridge in ["clex-vpn", "br-abc"] {
+            let ns = rules
+                .iter()
+                .position(|r| {
+                    r == &format!(
+                        "-i {bridge} -p ipv6-icmp --icmpv6-type neighbour-solicitation -j ACCEPT"
+                    )
+                })
+                .expect("neighbour solicitation accepted");
+            let drop = rules
+                .iter()
+                .position(|r| r == &format!("-i {bridge} -j DROP"))
+                .expect("bridge dropped");
+            assert!(ns < drop);
+        }
+        // Router advertisements from a container are never accepted.
+        assert!(!rules.iter().any(|r| r.contains("router-advertisement")));
+        // The source-pool rules stay behind the interface rules.
+        let pool_drop = rules
+            .iter()
+            .position(|r| r == "-s fd63:6c64:7200::/48 -j DROP")
+            .unwrap();
+        assert!(rules.iter().position(|r| r == "-i br-abc -j DROP").unwrap() < pool_drop);
+    }
+
+    #[test]
+    fn nat66_never_lets_a_container_into_another_bridges_ula() {
+        let subnet: Ipv6Net = "fd63:6c64:7200:f607::/64".parse().unwrap();
+        let fwd = rules(
+            &nat66_plan("clex-nat", subnet),
+            &nat66_fwd_chain("clex-nat"),
+        );
+        let drop = fwd
+            .iter()
+            .position(|r| r == "-i clex-nat -d fd63:6c64:7200::/48 -j DROP")
+            .expect("ula pool dropped");
+        let accept = fwd
+            .iter()
+            .position(|r| r == "-i clex-nat ! -o clex-nat -j ACCEPT")
+            .unwrap();
+        assert!(drop < accept);
     }
 
     #[test]

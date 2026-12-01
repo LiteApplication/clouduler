@@ -16,7 +16,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use cl_config::{ClusterConfig, Protocol};
-use cl_net::expose::{serve_tcp, serve_udp, Routes};
+use cl_net::expose::{serve_tcp, serve_tcp_on, serve_udp, serve_udp_on, Routes};
 use cl_net::relay::Dialer;
 use cl_raft::node::ClusterNode;
 use cl_raft::state::ClusterState;
@@ -49,8 +49,9 @@ async fn run(
     dialer: Dialer,
 ) {
     let routes = Routes::new();
-    // Keyed by port, protocol *and* proxy-protocol setting: see the loop body.
-    let mut listening: BTreeMap<(u16, Protocol, bool), tokio::task::JoinHandle<()>> =
+    // Keyed by port, protocol, proxy-protocol setting *and* whether it is the
+    // IPv6-only listener: see the loop body.
+    let mut listening: BTreeMap<(u16, Protocol, bool, bool), tokio::task::JoinHandle<()>> =
         BTreeMap::new();
     let mut ticker = tokio::time::interval(RECONCILE_INTERVAL);
 
@@ -59,6 +60,9 @@ async fn run(
         let state = cluster.snapshot().await;
         let live = crate::daemon::live_config(&state, &boot_cfg);
         let desired = desired(&state, &live, &node_name);
+        // Read every sweep, so a node gaining or losing its public IPv6
+        // address starts or stops the `[::]` listeners without a restart.
+        let has_v6 = live.node_has_public_v6(&node_name);
 
         for ((published, protocol), publish) in &desired {
             routes.set(*published, publish.backend);
@@ -67,71 +71,145 @@ async fn run(
             // listener is dropped by the retain below and a new one binds
             // with the new behaviour. Only the backend address is live-updated
             // through `routes`; this is baked in when the listener starts.
-            if listening.contains_key(&(*published, *protocol, publish.proxy_protocol)) {
-                continue;
+            for v6 in [false, true] {
+                if v6 && !has_v6 {
+                    continue;
+                }
+                let key = (*published, *protocol, publish.proxy_protocol, v6);
+                if listening.contains_key(&key) {
+                    continue;
+                }
+                let task = spawn_forwarder(
+                    *published,
+                    *protocol,
+                    publish.proxy_protocol,
+                    v6,
+                    routes.clone(),
+                    dialer.clone(),
+                );
+                listening.insert(key, task);
             }
-
-            let bind = SocketAddr::from(([0, 0, 0, 0], *published));
-            let routes = routes.clone();
-            let dialer = dialer.clone();
-            let published = *published;
-            let protocol = *protocol;
-            let proxy_protocol = publish.proxy_protocol;
-            listening.insert(
-                (published, protocol, proxy_protocol),
-                // Retried from inside the task: something else may hold the
-                // port for a while, and a forwarder that gave up for good
-                // would leave the port unpublished until the daemon restarts.
-                tokio::spawn(async move {
-                    loop {
-                        let served = match protocol {
-                            Protocol::Tcp => {
-                                serve_tcp(
-                                    bind,
-                                    published,
-                                    routes.clone(),
-                                    proxy_protocol,
-                                    dialer.clone(),
-                                )
-                                .await
-                            }
-                            Protocol::Udp => {
-                                serve_udp(bind, published, routes.clone(), dialer.clone()).await
-                            }
-                        };
-                        if let Err(e) = served {
-                            warn!(%bind, %protocol, error = %e, "published port stopped");
-                        }
-                        tokio::time::sleep(BIND_RETRY).await;
-                    }
-                }),
-            );
-            info!(%bind, %protocol, proxy_protocol, "publishing a port");
         }
 
         // A port nobody publishes any more stops being listened on, or a
         // later stack could never claim it.
         listening.retain(|key, task| {
-            let (published, protocol, proxy_protocol) = *key;
+            let (published, protocol, proxy_protocol, v6) = *key;
             // Matched on the flag too: a listener still serving the port but
             // with the wrong proxy-protocol behaviour has already been
-            // replaced above, and has to go.
-            if desired
-                .get(&(published, protocol))
-                .is_some_and(|publish| publish.proxy_protocol == proxy_protocol)
+            // replaced above, and has to go. An IPv6 listener also goes when
+            // the node no longer has a public IPv6 address.
+            if (!v6 || has_v6)
+                && desired
+                    .get(&(published, protocol))
+                    .is_some_and(|publish| publish.proxy_protocol == proxy_protocol)
             {
                 return true;
             }
             task.abort();
-            info!(published, protocol = %protocol, "stopped publishing a port");
+            info!(published, protocol = %protocol, v6, "stopped publishing a port");
             false
         });
-        for (published, _, _) in listening.keys() {
+        for (published, _, _, _) in listening.keys() {
             if !desired.keys().any(|(p, _)| p == published) {
                 routes.set(*published, None);
             }
         }
     }
+}
+
+/// Where a published port listens: every IPv4 address, or every IPv6 one.
+fn bind_addr(published: u16, v6: bool) -> SocketAddr {
+    if v6 {
+        SocketAddr::from((std::net::Ipv6Addr::UNSPECIFIED, published))
+    } else {
+        SocketAddr::from(([0, 0, 0, 0], published))
+    }
+}
+
+/// A listener on `[::]:port` that accepts only IPv6, so it coexists with the
+/// `0.0.0.0` one whatever `net.ipv6.bindv6only` says (same as the proxy's).
+fn bind_v6_socket(protocol: Protocol, bind: SocketAddr) -> std::io::Result<socket2::Socket> {
+    use socket2::{Domain, Socket, Type};
+    let socket = match protocol {
+        Protocol::Tcp => Socket::new(Domain::IPV6, Type::STREAM, Some(socket2::Protocol::TCP))?,
+        Protocol::Udp => Socket::new(Domain::IPV6, Type::DGRAM, Some(socket2::Protocol::UDP))?,
+    };
+    socket.set_only_v6(true)?;
+    socket.set_reuse_address(true)?;
+    socket.bind(&bind.into())?;
+    if protocol == Protocol::Tcp {
+        socket.listen(1024)?;
+    }
+    socket.set_nonblocking(true)?;
+    Ok(socket)
+}
+
+fn spawn_forwarder(
+    published: u16,
+    protocol: Protocol,
+    proxy_protocol: bool,
+    v6: bool,
+    routes: Routes,
+    dialer: Dialer,
+) -> tokio::task::JoinHandle<()> {
+    let bind = bind_addr(published, v6);
+    info!(%bind, %protocol, proxy_protocol, "publishing a port");
+    // Retried from inside the task: something else may hold the port for a
+    // while, and a forwarder that gave up for good would leave the port
+    // unpublished until the daemon restarts.
+    tokio::spawn(async move {
+        loop {
+            let served = match (protocol, v6) {
+                (Protocol::Tcp, false) => {
+                    serve_tcp(
+                        bind,
+                        published,
+                        routes.clone(),
+                        proxy_protocol,
+                        dialer.clone(),
+                    )
+                    .await
+                }
+                (Protocol::Udp, false) => {
+                    serve_udp(bind, published, routes.clone(), dialer.clone()).await
+                }
+                (Protocol::Tcp, true) => match bind_v6_socket(protocol, bind)
+                    .and_then(|s| tokio::net::TcpListener::from_std(s.into()))
+                {
+                    Ok(listener) => {
+                        serve_tcp_on(
+                            listener,
+                            published,
+                            routes.clone(),
+                            proxy_protocol,
+                            dialer.clone(),
+                        )
+                        .await
+                    }
+                    Err(source) => Err(cl_net::error::NetError::Io {
+                        context: format!("bind tcp {bind}"),
+                        source,
+                    }),
+                },
+                (Protocol::Udp, true) => match bind_v6_socket(protocol, bind)
+                    .and_then(|s| tokio::net::UdpSocket::from_std(s.into()))
+                {
+                    Ok(socket) => {
+                        serve_udp_on(socket, published, routes.clone(), dialer.clone()).await
+                    }
+                    Err(source) => Err(cl_net::error::NetError::Io {
+                        context: format!("bind udp {bind}"),
+                        source,
+                    }),
+                },
+            };
+            if let Err(e) = served {
+                warn!(%bind, %protocol, error = %e, "published port stopped");
+            }
+            tokio::time::sleep(BIND_RETRY).await;
+        }
+    })
 }
 
 /// Every port this node forwards; the host firewall allows containers to reach exactly these.

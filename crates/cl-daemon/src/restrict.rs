@@ -9,7 +9,7 @@
 //! lives in [`HostResolver`].
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::net::Ipv4Addr;
+use std::net::{IpAddr, Ipv4Addr};
 use std::time::Duration;
 
 use cl_config::{qualify, AllowedHost, AllowedTarget, ClusterConfig, StackFile};
@@ -232,7 +232,7 @@ pub fn names_to_resolve(stacks: &[RestrictedStack]) -> BTreeSet<String> {
 /// unresolved destination stays closed.
 pub fn restrictions(
     stacks: &[RestrictedStack],
-    resolved: &BTreeMap<String, Vec<Ipv4Addr>>,
+    resolved: &BTreeMap<String, Vec<IpAddr>>,
 ) -> Vec<Restriction> {
     stacks
         .iter()
@@ -243,10 +243,24 @@ pub fn restrictions(
             let mut grants = Vec::new();
             for entry in entries {
                 let Some(ports) = entry.ports else { continue };
+                // The overlay has no IPv6, so only v4 addresses become grants
+                // here. A v6 address is reachable from a wan bridge alone,
+                // where `wan` grants it.
                 let addrs: Vec<Ipv4Addr> = match &entry.host {
-                    AllowedHost::Ip(ip) => vec![*ip],
-                    AllowedHost::Name(n) => resolved.get(n).cloned().unwrap_or_default(),
-                    AllowedHost::Wildcard(_) => Vec::new(),
+                    AllowedHost::Ip(IpAddr::V4(ip)) => vec![*ip],
+                    AllowedHost::Ip(IpAddr::V6(_)) | AllowedHost::Wildcard(_) => Vec::new(),
+                    AllowedHost::Name(n) => resolved
+                        .get(n)
+                        .map(|addrs| {
+                            addrs
+                                .iter()
+                                .filter_map(|a| match a {
+                                    IpAddr::V4(ip) => Some(*ip),
+                                    IpAddr::V6(_) => None,
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default(),
                 };
                 grants.extend(addrs.into_iter().map(|addr| PortGrant {
                     protocol: ports.protocol,
@@ -289,11 +303,13 @@ pub fn restrictions(
 /// answer so a flaky resolver does not slam the door on a stack every time.
 #[derive(Debug, Default)]
 pub struct HostResolver {
-    cache: BTreeMap<String, Vec<Ipv4Addr>>,
+    cache: BTreeMap<String, Vec<IpAddr>>,
 }
 
 impl HostResolver {
-    pub fn resolved(&self) -> &BTreeMap<String, Vec<Ipv4Addr>> {
+    /// Every address of each name, both families. The overlay restrictions
+    /// keep only the v4 ones (see [`restrictions`]).
+    pub fn resolved(&self) -> &BTreeMap<String, Vec<IpAddr>> {
         &self.cache
     }
 
@@ -308,15 +324,10 @@ impl HostResolver {
         for (name, answer) in futures::future::join_all(lookups).await {
             match answer {
                 Ok(Ok(addrs)) => {
-                    let mut v4: Vec<Ipv4Addr> = addrs
-                        .filter_map(|a| match a.ip() {
-                            std::net::IpAddr::V4(ip) => Some(ip),
-                            _ => None,
-                        })
-                        .collect();
-                    v4.sort();
-                    v4.dedup();
-                    self.cache.insert(name, v4);
+                    let mut ips: Vec<IpAddr> = addrs.map(|a| a.ip()).collect();
+                    ips.sort();
+                    ips.dedup();
+                    self.cache.insert(name, ips);
                 }
                 Ok(Err(e)) => {
                     debug!(%name, error = %e, "allowed host did not resolve, keeping the last answer")
@@ -419,7 +430,7 @@ mod tests {
             r[0].grants,
             vec![PortGrant {
                 protocol: Protocol::Tcp,
-                addr: ip("10.244.1.1"),
+                addr: v4("10.244.1.1"),
                 ports: PortRange {
                     start: 587,
                     end: 587
@@ -512,8 +523,27 @@ mod tests {
         assert_eq!(restricted_stacks(&cluster(), &broken), None);
     }
 
-    fn ip(s: &str) -> Ipv4Addr {
+    fn ip(s: &str) -> IpAddr {
         s.parse().unwrap()
+    }
+
+    fn v4(s: &str) -> Ipv4Addr {
+        s.parse().unwrap()
+    }
+
+    #[test]
+    fn v6_results_never_become_overlay_grants() {
+        let s = stack(
+            "tailscale",
+            &[("tailscale", &["svc.example.org:22", "[2001:db8::1]:443"])],
+        );
+        let resolved = BTreeMap::from([(
+            "svc.example.org".to_string(),
+            vec![ip("100.64.0.5"), ip("2001:db8::5")],
+        )]);
+        let r = restrictions(&[s], &resolved);
+        assert_eq!(r[0].grants.len(), 1);
+        assert_eq!(r[0].grants[0].addr, v4("100.64.0.5"));
     }
 
     #[test]
@@ -593,17 +623,17 @@ mod tests {
             vec![
                 PortGrant {
                     protocol: Protocol::Tcp,
-                    addr: ip("100.64.0.5"),
+                    addr: v4("100.64.0.5"),
                     ports: PortRange { start: 22, end: 22 }
                 },
                 PortGrant {
                     protocol: Protocol::Tcp,
-                    addr: ip("100.64.0.6"),
+                    addr: v4("100.64.0.6"),
                     ports: PortRange { start: 22, end: 22 }
                 },
                 PortGrant {
                     protocol: Protocol::Udp,
-                    addr: ip("10.9.9.9"),
+                    addr: v4("10.9.9.9"),
                     ports: PortRange {
                         start: 8000,
                         end: 8100

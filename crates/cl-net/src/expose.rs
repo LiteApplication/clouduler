@@ -107,7 +107,23 @@ pub async fn serve_tcp(
             context: format!("bind tcp {bind}"),
             source,
         })?;
+    serve_tcp_on(listener, published, routes, proxy_protocol, dialer).await
+}
 
+/// `serve_tcp` on a listener the caller bound, for sockets that need options
+/// tokio does not expose (the IPv6-only `[::]` one, which has to coexist with
+/// the `0.0.0.0` listener whatever `net.ipv6.bindv6only` says).
+pub async fn serve_tcp_on(
+    listener: TcpListener,
+    published: u16,
+    routes: Routes,
+    proxy_protocol: bool,
+    dialer: Dialer,
+) -> Result<()> {
+    let bind = listener.local_addr().map_err(|source| NetError::Io {
+        context: "tcp listener address".to_string(),
+        source,
+    })?;
     let permits = std::sync::Arc::new(Semaphore::new(MAX_TCP_CONNECTIONS));
     loop {
         let (client, peer) = match listener.accept().await {
@@ -280,11 +296,25 @@ pub async fn serve_udp(
     routes: Routes,
     dialer: Dialer,
 ) -> Result<()> {
-    let socket =
-        std::sync::Arc::new(UdpSocket::bind(bind).await.map_err(|source| NetError::Io {
-            context: format!("bind udp {bind}"),
-            source,
-        })?);
+    let socket = UdpSocket::bind(bind).await.map_err(|source| NetError::Io {
+        context: format!("bind udp {bind}"),
+        source,
+    })?;
+    serve_udp_on(socket, published, routes, dialer).await
+}
+
+/// `serve_udp` on a socket the caller bound; see `serve_tcp_on`.
+pub async fn serve_udp_on(
+    socket: UdpSocket,
+    published: u16,
+    routes: Routes,
+    dialer: Dialer,
+) -> Result<()> {
+    let bind = socket.local_addr().map_err(|source| NetError::Io {
+        context: "udp socket address".to_string(),
+        source,
+    })?;
+    let socket = std::sync::Arc::new(socket);
 
     let mut sessions: BTreeMap<SocketAddr, mpsc::Sender<Vec<u8>>> = BTreeMap::new();
     let mut buf = vec![0u8; 65_507];

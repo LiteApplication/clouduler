@@ -23,28 +23,32 @@
 //! address, where an already-published docker port bind picks them up.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv6Addr};
 use std::sync::Arc;
 use std::time::Duration;
 
+use crate::host_v6::{self, route_plan, RoutePlan};
 use crate::restrict::{names_to_resolve, restricted_stacks, restrictions, HostResolver};
 use anyhow::{Context, Result};
 use cl_api::wireguard::{wireguard_secret_name, WireguardIngressStore};
 use cl_config::{ClusterConfig, InterfaceAddress, NetworkKind, NodeAddress, Protocol};
 use cl_docker::{Docker, NetworkSpec};
 use cl_firewall::egress::{
-    container_input_plan, container_pools, egress_iptables_plan, overlay_pool, overlay_snat_plan,
+    container_input_plan, container_input_plan_v6, container_pools, container_pools_v6,
+    egress_iptables_plan, egress_iptables_plan_v6, nat66_plan, overlay_pool, overlay_snat_plan,
     HostServices,
 };
-use cl_firewall::iptables::apply_plan;
+use cl_firewall::iptables::{apply_plan, ip6tables_available};
 use cl_firewall::restrict::{
-    forward_plan_with_wan, redirect_plan, Restriction, WanRestriction, FORWARD_CHAIN,
-    REDIRECT_CHAIN,
+    forward_plan_wan_v6, forward_plan_with_wan, redirect_plan, Restriction, WanRestriction,
+    FORWARD_CHAIN, REDIRECT_CHAIN,
 };
-use cl_firewall::wireguard::{wireguard_ingress_iptables_plan, IngressRule};
+use cl_firewall::wireguard::{
+    wireguard_ingress_iptables_plan, wireguard_ingress_iptables_plan_v6, IngressRule,
+};
 use cl_net::egress::{
-    egress_bridge_name, egress_docker_name, egress_gateway, egress_subnet, ensure_egress_bridge,
-    nat_docker_name, nat_subnet, Wanted,
+    egress_bridge_name, egress_docker_name, egress_gateway, egress_subnet, egress_subnet_v6,
+    ensure_egress_bridge, nat_docker_name, nat_subnet, nat_subnet_v6, Wanted,
 };
 use cl_net::vxlan::Overlay;
 use cl_net::wireguard::{ensure_wireguard_interface, parse_wg_quick, WireguardConfig};
@@ -156,6 +160,10 @@ pub fn start(
         let resolved = spawn_resolver(cluster.clone(), cfg.clone());
         let mut restricted: Vec<Restriction> = Vec::new();
         let mut firewall_clean = false;
+        // The docker bridges of nat networks that carry v6, remembered from
+        // the passes that created them: the container input filter runs ahead
+        // of the docker check and has to name them.
+        let mut nat_bridges: BTreeSet<String> = BTreeSet::new();
         let mut wan_wake = wan.subscribe();
         loop {
             tokio::select! {
@@ -185,7 +193,10 @@ pub fn start(
             // Before the docker check on purpose: the filter protects the host
             // from whatever containers exist, and must not wait for docker to
             // (re)connect to be in place.
-            if let Err(e) = ensure_container_input(&state, &cfg, &node_name, &restricted).await {
+            let v6_bridges = v6_input_bridges(&cfg, &node_name, &nat_bridges);
+            if let Err(e) =
+                ensure_container_input(&state, &cfg, &node_name, &restricted, &v6_bridges).await
+            {
                 warn!(error = %e, "cannot apply the container input filter");
             }
             let wan_version = wan.version();
@@ -207,6 +218,25 @@ pub fn start(
                 continue;
             };
 
+            let interfaces = interfaces_of(&cfg, &node_name);
+
+            // v6 on every nat, egress and wireguard bridge, or on none when the
+            // host cannot filter it. The host prepares for forwarding first,
+            // so enabling it never costs the node its own default route.
+            let wants_v6 =
+                !interfaces.is_empty() || cfg.networks.values().any(|n| n.kind == NetworkKind::Nat);
+            let v6 = wants_v6 && host_v6::enabled();
+            if v6 {
+                let guard_bridges = v6_bridges.clone();
+                match tokio::task::spawn_blocking(move || host_v6::prepare_host(&guard_bridges))
+                    .await
+                {
+                    Ok(Ok(())) => {}
+                    Ok(Err(e)) => warn!(error = %e, "cannot prepare the host for IPv6 forwarding"),
+                    Err(e) => warn!(error = %e, "ipv6 host preparation task panicked"),
+                }
+            }
+
             // Nat networks need no per-node interface at all: every node
             // implements them the same way, so this runs regardless of
             // whether the node has any egress/wireguard interfaces below.
@@ -214,8 +244,33 @@ pub fn start(
                 if net.kind != NetworkKind::Nat {
                     continue;
                 }
-                if let Err(e) = ensure_nat(&docker, network).await {
-                    warn!(network = %network, error = %e, "cannot bring up the nat network");
+                match ensure_nat(&docker, network, v6).await {
+                    Ok(Some(bridge)) => {
+                        nat_bridges.insert(bridge);
+                    }
+                    Ok(None) => {}
+                    Err(e) => {
+                        warn!(network = %network, error = %e, "cannot bring up the nat network")
+                    }
+                }
+            }
+            // A nat bridge first seen this pass is not in the filter applied
+            // earlier in it: add it now, before any container gets a v6 address
+            // there.
+            let v6_now = v6_input_bridges(&cfg, &node_name, &nat_bridges);
+            if v6 && v6_now != v6_bridges {
+                let plan = container_input_plan_v6(&container_pools_v6(), &v6_now);
+                // The forward guard names the bridges too.
+                let bridges = v6_now.clone();
+                match tokio::task::spawn_blocking(move || {
+                    apply_plan(&plan).map_err(std::io::Error::other)?;
+                    host_v6::prepare_host(&bridges)
+                })
+                .await
+                {
+                    Ok(Ok(())) => {}
+                    Ok(Err(e)) => warn!(error = %e, "cannot apply the v6 container input filter"),
+                    Err(e) => warn!(error = %e, "ip6tables task panicked"),
                 }
             }
 
@@ -223,7 +278,6 @@ pub fn start(
                 warn!(error = %e, "cannot apply the overlay source NAT towards the other nodes");
             }
 
-            let interfaces = interfaces_of(&cfg, &node_name);
             // Only once raft has handed us a config and it names this node: a
             // node missing from a stale or fallback config would otherwise
             // look like "implements nothing" and have everything swept.
@@ -244,19 +298,51 @@ pub fn start(
                 .zip(cfg.internal_network())
                 .and_then(|(node, (internal, _))| node.ip_on(internal));
 
+            // The v6 address each wireguard tunnel carries, for its route and
+            // for the ingress DNAT target.
+            let mut tunnel_v6: BTreeMap<String, Option<Ipv6Addr>> = BTreeMap::new();
+            let ingress_store = WireguardIngressStore::load(&*cluster.snapshot().await);
             for (network, (kind, addr)) in &interfaces {
                 let iface = &addr.interface;
                 if *kind == NetworkKind::Wireguard {
-                    if let Err(e) =
-                        ensure_tunnel(&cluster, key.as_deref(), &node_name, network, iface).await
+                    let ingress = TunnelIngress {
+                        internal_addr,
+                        iface_addr: addr,
+                        store: &ingress_store,
+                    };
+                    match ensure_tunnel(
+                        &cluster,
+                        key.as_deref(),
+                        &node_name,
+                        network,
+                        iface,
+                        v6,
+                        ingress,
+                    )
+                    .await
                     {
-                        warn!(network = %network, iface = %iface, error = %e, "cannot bring up the wireguard tunnel");
-                        continue;
+                        Ok(v6_addr) => {
+                            tunnel_v6.insert(network.clone(), v6_addr);
+                        }
+                        Err(e) => {
+                            warn!(network = %network, iface = %iface, error = %e, "cannot bring up the wireguard tunnel");
+                            continue;
+                        }
                     }
                 }
                 let effective = effective_interface(*kind, addr, network).await;
-                if let Err(e) =
-                    ensure_one(netlink.as_ref(), &docker, network, &effective, *kind).await
+                let v6_mode = v6.then(|| V6Mode {
+                    tunnel_has_v6: tunnel_v6.get(network).is_some_and(Option::is_some),
+                });
+                if let Err(e) = ensure_one(
+                    netlink.as_ref(),
+                    &docker,
+                    network,
+                    &effective,
+                    *kind,
+                    v6_mode,
+                )
+                .await
                 {
                     warn!(network = %network, iface = %effective, error = %e, "cannot bring up the egress network");
                 }
@@ -264,21 +350,46 @@ pub fn start(
 
             // Applied whether or not the node has an internal address yet: the
             // default deny must not depend on it, only the DNAT target does.
-            let cluster_state = cluster.snapshot().await;
-            let ingress_store = WireguardIngressStore::load(&cluster_state);
             for (network, (kind, iface_addr)) in &interfaces {
                 if *kind != NetworkKind::Wireguard {
                     continue;
                 }
                 let iface = &iface_addr.interface;
-                if let Err(e) =
-                    apply_ingress(iface, internal_addr, network, iface_addr, &ingress_store).await
+                let v6_target = v6.then(|| tunnel_v6.get(network).copied().flatten());
+                if let Err(e) = apply_ingress(
+                    iface,
+                    internal_addr,
+                    v6_target,
+                    network,
+                    iface_addr,
+                    &ingress_store,
+                )
+                .await
                 {
                     warn!(network = %network, iface = %iface, error = %e, "cannot apply wireguard ingress rules");
                 }
             }
         }
     })
+}
+
+/// Every container bridge that can carry v6, by interface name: the `clex-`
+/// bridge of each egress and wireguard network this node implements, plus the
+/// docker bridges of the nat networks already brought up. Sorted and unique so
+/// the filter is stable between passes. Listed whether or not v6 ends up on
+/// (an unused `-i` rule is harmless); a missing one would leave a link-local
+/// container source reaching the host.
+fn v6_input_bridges(
+    cfg: &ClusterConfig,
+    node_name: &str,
+    nat_bridges: &BTreeSet<String>,
+) -> Vec<String> {
+    let mut bridges: BTreeSet<String> = interfaces_of(cfg, node_name)
+        .keys()
+        .map(|network| egress_bridge_name(network))
+        .collect();
+    bridges.extend(nat_bridges.iter().cloned());
+    bridges.into_iter().collect()
 }
 
 /// Keeps containers from reaching the host's own listeners. See
@@ -288,6 +399,7 @@ async fn ensure_container_input(
     cfg: &ClusterConfig,
     node_name: &str,
     restricted: &[Restriction],
+    v6_bridges: &[String],
 ) -> Result<()> {
     let published = open_published_ports(state, cfg, node_name).await;
     let services = HostServices {
@@ -304,10 +416,21 @@ async fn ensure_container_input(
             .collect(),
     };
     let plan = container_input_plan(overlay_pool(), &container_pools(), &services);
-    tokio::task::spawn_blocking(move || apply_plan(&plan))
-        .await
-        .context("iptables task panicked")?
-        .context("applying the container input filter")
+    // Next to its v4 twin and independent of whether a v6 bridge exists yet:
+    // the drop only matches the container ULA pool, and has to be there before
+    // the first container gets an address in it.
+    let plan_v6 =
+        ip6tables_available().then(|| container_input_plan_v6(&container_pools_v6(), v6_bridges));
+    tokio::task::spawn_blocking(move || {
+        apply_plan(&plan)?;
+        if let Some(plan_v6) = plan_v6 {
+            apply_plan(&plan_v6)?;
+        }
+        Ok::<_, cl_net::NetError>(())
+    })
+    .await
+    .context("iptables task panicked")?
+    .context("applying the container input filter")
 }
 
 /// Ports whose last warning is still current, so a held-back port warns once rather than every pass.
@@ -365,7 +488,7 @@ async fn open_published_ports(
 fn spawn_resolver(
     cluster: Arc<ClusterNode>,
     boot_cfg: ClusterConfig,
-) -> tokio::sync::watch::Receiver<BTreeMap<String, Vec<std::net::Ipv4Addr>>> {
+) -> tokio::sync::watch::Receiver<BTreeMap<String, Vec<IpAddr>>> {
     let (tx, rx) = tokio::sync::watch::channel(BTreeMap::new());
     tokio::spawn(async move {
         let mut resolver = HostResolver::default();
@@ -411,6 +534,9 @@ async fn ensure_restrictions(
                     cl_firewall::iptables::remove_chain(table, chain)?;
                 }
             }
+            if ip6tables_available() {
+                remove_wan_chain_v6()?;
+            }
             Ok::<_, cl_net::NetError>(())
         })
         .await
@@ -443,11 +569,22 @@ async fn ensure_restrictions(
         Vec::new()
     };
     let forward = forward_plan_with_wan(restricted, wan);
+    // The v6 side only exists for wan stacks (the overlay has no v6). Without
+    // any v6 source its chain is removed instead of left empty.
+    let forward_v6 = forward_plan_wan_v6(wan);
+    let has_v6 = forward_v6.chains.iter().any(|c| !c.rules.is_empty());
     // Without this node's own internal address there is nowhere to redirect
     // to; the forward filter alone still keeps the stack in.
     let redirect = local.map(|local| redirect_plan(restricted, &others, local, &proxy_ports));
     tokio::task::spawn_blocking(move || {
         apply_plan(&forward)?;
+        if ip6tables_available() {
+            if has_v6 {
+                apply_plan(&forward_v6)?;
+            } else {
+                remove_wan_chain_v6()?;
+            }
+        }
         if let Some(redirect) = redirect {
             apply_plan(&redirect)?;
         }
@@ -456,6 +593,18 @@ async fn ensure_restrictions(
     .await
     .context("iptables task panicked")?
     .context("applying the per-stack network restrictions")
+}
+
+/// Removes the v6 wan filter chain, if it is there.
+fn remove_wan_chain_v6() -> std::result::Result<(), cl_net::NetError> {
+    use cl_firewall::iptables::{list_chains_family, remove_chain_family, Family};
+    if list_chains_family(Family::V6, "filter")?
+        .iter()
+        .any(|c| c == FORWARD_CHAIN)
+    {
+        remove_chain_family(Family::V6, "filter", FORWARD_CHAIN)?;
+    }
+    Ok(())
 }
 
 /// Keeps an overlay container able to reach the other nodes' addresses on
@@ -519,6 +668,19 @@ async fn sweep_orphans(
         }
     }
 
+    // NAT66 chains are named after the docker bridge of their nat network, so
+    // the ones of every nat network still configured stay (see `Wanted`).
+    if ip6tables_available() {
+        for (network, net) in &cfg.networks {
+            if net.kind != NetworkKind::Nat {
+                continue;
+            }
+            if let Ok(Some(bridge)) = docker.network_bridge_name(&nat_docker_name(network)).await {
+                wanted.nat_bridges.insert(bridge);
+            }
+        }
+    }
+
     match docker.list_networks_of_stack(OWNER).await {
         Ok(names) => {
             for name in names {
@@ -541,8 +703,12 @@ async fn sweep_orphans(
                         .get(network)
                         .is_some_and(|net| net.kind == NetworkKind::Nat);
                     if !still_nat {
+                        // Read before the removal: with containers still on it
+                        // the network stays, and so must its NAT66 chains.
+                        let bridge = docker.network_bridge_name(&name).await.ok().flatten();
                         if let Err(e) = docker.remove_network(&name).await {
                             debug!(network = %network, error = %e, "cannot remove the nat docker network yet");
+                            wanted.nat_bridges.extend(bridge);
                         } else {
                             info!(network = %network, "removed the docker network of a nat network that no longer exists");
                         }
@@ -578,6 +744,15 @@ async fn sweep_orphans(
     }
 }
 
+/// What `ensure_tunnel` needs to apply a tunnel's ingress plan before the
+/// interface is addressed.
+#[derive(Clone, Copy)]
+struct TunnelIngress<'a> {
+    internal_addr: Option<IpAddr>,
+    iface_addr: &'a InterfaceAddress,
+    store: &'a WireguardIngressStore,
+}
+
 /// Open this node's sealed config for `network` and bring the tunnel
 /// interface up from it. A missing secret (nothing imported yet) or missing
 /// key both fail closed: no interface, so `ensure_one` below has nothing to
@@ -588,7 +763,9 @@ async fn ensure_tunnel(
     node_name: &str,
     network: &str,
     iface: &str,
-) -> Result<()> {
+    v6: bool,
+    ingress: TunnelIngress<'_>,
+) -> Result<Option<Ipv6Addr>> {
     let secret_name = wireguard_secret_name(network, node_name);
     let state = cluster.snapshot().await;
     let entry = state
@@ -606,17 +783,40 @@ async fn ensure_tunnel(
     let wg_cfg: WireguardConfig =
         parse_wg_quick(&text).with_context(|| format!("invalid wireguard config for {network}"))?;
 
+    // The tunnel's own v6 address: it is what gets a v6 default route and what
+    // the v6 ingress DNATs to. A v4-only tunnel has none.
+    let tunnel_v6 = wg_cfg.address_v6().and_then(|net| match net.addr() {
+        IpAddr::V6(addr) => Some(addr),
+        IpAddr::V4(_) => None,
+    });
+    // The ingress rules (above all the v6 default deny) go in before the
+    // interface carries a v6 address, so peers never get an unfiltered window
+    // on first bring-up. Rules naming a not-yet-existing interface are fine.
+    apply_ingress(
+        iface,
+        ingress.internal_addr,
+        v6.then_some(tunnel_v6),
+        network,
+        ingress.iface_addr,
+        ingress.store,
+    )
+    .await
+    .with_context(|| format!("applying the {network} ingress rules before bring-up"))?;
     let iface = iface.to_string();
-    tokio::task::spawn_blocking(move || ensure_wireguard_interface(&iface, &wg_cfg))
+    tokio::task::spawn_blocking(move || ensure_wireguard_interface(&iface, &wg_cfg, v6))
         .await
         .context("wireguard interface task panicked")?
         .with_context(|| format!("bringing up the {network} tunnel"))?;
-    Ok(())
+    Ok(tunnel_v6)
 }
 
+/// `v6_target` is `None` when v6 is off on this node, else the node's v6 tunnel
+/// address (itself `None` for a v4-only tunnel, which still gets the v6 default
+/// deny so nothing arrives unfiltered over v6).
 async fn apply_ingress(
     iface: &str,
     addr: Option<IpAddr>,
+    v6_target: Option<Option<Ipv6Addr>>,
     network: &str,
     iface_addr: &InterfaceAddress,
     store: &WireguardIngressStore,
@@ -640,10 +840,135 @@ async fn apply_ingress(
         target_port: open.port,
     }));
     let plan = wireguard_ingress_iptables_plan(iface, addr, &rules);
+    let plan_v6 = v6_target.map(|target| wireguard_ingress_iptables_plan_v6(iface, target, &rules));
+    tokio::task::spawn_blocking(move || -> Result<(), cl_net::NetError> {
+        apply_plan(&plan)?;
+        if let Some(plan_v6) = plan_v6 {
+            apply_plan(&plan_v6)?;
+        }
+        Ok(())
+    })
+    .await
+    .context("iptables task panicked")??;
+    Ok(())
+}
+
+/// What an egress or wireguard bridge needs on top of v4 when v6 is on.
+#[derive(Debug, Clone, Copy)]
+struct V6Mode {
+    /// A wireguard tunnel with a v6 address of its own; unused for egress,
+    /// whose route comes from the interface's default route.
+    tunnel_has_v6: bool,
+}
+
+/// The v6 half of an egress bridge: the bridge allowed to carry v6, its policy
+/// route and the kill-switch. Returns whether traffic is routed out `iface`.
+///
+/// Installed before and independent of the v4 half, so a v4 failure never leaves
+/// the v6 side without its kill-switch. Without a route the plan is only the
+/// bridge-wide drop, as in v4.
+async fn ensure_v6_egress(
+    network: &str,
+    bridge: &str,
+    iface: &str,
+    kind: NetworkKind,
+    mode: V6Mode,
+) -> Result<()> {
+    let table_id = cl_config::egress_table_id(network);
+    let subnet = egress_subnet_v6(network);
+    let (bridge_owned, iface_owned, network_owned) =
+        (bridge.to_string(), iface.to_string(), network.to_string());
+    let routed = tokio::task::spawn_blocking(move || -> Result<bool> {
+        host_v6::enable_on_bridge(&bridge_owned).ok();
+        ensure_policy_route_v6(
+            &network_owned,
+            &bridge_owned,
+            &iface_owned,
+            table_id,
+            kind == NetworkKind::Wireguard,
+            mode.tunnel_has_v6,
+        )
+    })
+    .await
+    .context("v6 policy routing task panicked")??;
+    if !routed {
+        warn!(network = %network, iface = %iface, "no v6 route out of this interface, v6 egress is blocked until it has one");
+    }
+    let plan = egress_iptables_plan_v6(bridge, subnet, routed.then_some(iface));
+    let bridge = bridge.to_string();
     tokio::task::spawn_blocking(move || apply_plan(&plan))
         .await
-        .context("iptables task panicked")??;
+        .context("iptables task panicked")?
+        .with_context(|| format!("applying the v6 kill-switch for {bridge}"))?;
     Ok(())
+}
+
+/// The `ip -6` twin of the v4 policy route in `ensure_one`: `default` in the
+/// network's own table and the `iif bridge` rule that selects it, idempotent
+/// and with stale rules of an older table id removed after. `Ok(false)` means
+/// there is no usable route (the rule is dropped, so the bridge cannot fall
+/// back to the main table).
+fn ensure_policy_route_v6(
+    network: &str,
+    bridge: &str,
+    iface: &str,
+    table_id: u32,
+    wireguard: bool,
+    tunnel_has_v6: bool,
+) -> Result<bool> {
+    let table = table_id.to_string();
+    let ip = |args: &[&str]| std::process::Command::new("ip").args(args).output();
+    let existing_rules = String::from_utf8_lossy(&ip(&["-6", "rule", "show"])?.stdout).into_owned();
+    let stale = cl_net::egress::plan_stale_rules_v6(
+        &cl_net::egress::parse_policy_rules(&existing_rules),
+        bridge,
+        table_id,
+    );
+    let remove_stale = || {
+        for failed in cl_net::egress::run_sweep(&stale).failed {
+            warn!(network = %network, "removing stale v6 egress routing: {failed}");
+        }
+    };
+    let rule_present = existing_rules.contains(&format!("iif {bridge} lookup {table}"));
+    let route_show = if wireguard {
+        String::new()
+    } else {
+        String::from_utf8_lossy(&ip(&["-6", "route", "show", "default", "dev", iface])?.stdout)
+            .into_owned()
+    };
+    match route_plan(wireguard, tunnel_has_v6, &route_show) {
+        RoutePlan::Blocked => {
+            if rule_present {
+                ip(&[
+                    "-6", "rule", "del", "iif", bridge, "lookup", &table, "priority", "5100",
+                ])
+                .ok();
+            }
+            remove_stale();
+            Ok(false)
+        }
+        RoutePlan::Routed { via } => {
+            let mut args = vec!["-6", "route", "replace", "default"];
+            if let Some(via) = &via {
+                args.extend(["via", via]);
+            }
+            args.extend(["dev", iface, "table", &table]);
+            if !ip(&args)?.status.success() {
+                anyhow::bail!("ip -6 route replace failed");
+            }
+            if !rule_present
+                && !ip(&[
+                    "-6", "rule", "add", "iif", bridge, "lookup", &table, "priority", "5100",
+                ])?
+                .status
+                .success()
+            {
+                anyhow::bail!("ip -6 rule add failed");
+            }
+            remove_stale();
+            Ok(true)
+        }
+    }
 }
 
 async fn ensure_one(
@@ -652,6 +977,7 @@ async fn ensure_one(
     network: &str,
     iface: &str,
     kind: NetworkKind,
+    v6: Option<V6Mode>,
 ) -> Result<()> {
     let Some(netlink) = netlink else {
         return Ok(());
@@ -685,6 +1011,10 @@ async fn ensure_one(
     .await
     .context("rp_filter task panicked")?
     .context("writing rp_filter sysctls")?;
+
+    if let Some(mode) = v6 {
+        ensure_v6_egress(network, &bridge, iface, kind, mode).await?;
+    }
 
     // Shared with config validation, which refuses two networks that land on
     // the same table.
@@ -842,6 +1172,7 @@ async fn ensure_one(
         .and_then(|s| s.trim().parse().ok())
         .unwrap_or(1500);
 
+    let subnet_v6 = v6.map(|_| egress_subnet_v6(network));
     let created = docker
         .ensure_network(&NetworkSpec {
             name: egress_docker_name(network),
@@ -851,6 +1182,8 @@ async fn ensure_one(
             mtu,
             stack: OWNER.to_string(),
             excluded: Vec::new(),
+            subnet_v6,
+            gateway_v6: subnet_v6.map(cl_net::egress::gateway_v6),
         })
         .await
         .with_context(|| format!("ensuring the {network} docker network"))?;
@@ -867,17 +1200,49 @@ async fn ensure_one(
 /// subnet is still ours to pick (see `cl_net::egress::nat_subnet`) so a same-node
 /// hairpin back into a gated route can be recognized and trusted
 /// (`proxy::trusted_overlay_subnets`).
-async fn ensure_nat(docker: &Docker, network: &str) -> Result<()> {
+///
+/// With `v6` the network also gets a ULA /64 (`nat_subnet_v6`), and NAT66 is
+/// applied for it: docker only masquerades v4. Without a v6 route on the host
+/// the traffic just fails, there is nothing to leak.
+async fn ensure_nat(docker: &Docker, network: &str, v6: bool) -> Result<Option<String>> {
     let name = nat_docker_name(network);
     let subnet = nat_subnet(network);
+    let subnet_v6 = v6.then(|| nat_subnet_v6(network));
     let created = docker
-        .ensure_nat_network(&name, OWNER, &subnet.to_string(), egress_gateway(subnet))
+        .ensure_nat_network(
+            &name,
+            OWNER,
+            &subnet.to_string(),
+            egress_gateway(subnet),
+            subnet_v6,
+            subnet_v6.map(cl_net::egress::gateway_v6),
+        )
         .await
         .with_context(|| format!("ensuring the {network} nat docker network"))?;
+    let mut v6_bridge = None;
+    if let Some(subnet_v6) = subnet_v6 {
+        let bridge = docker
+            .network_bridge_name(&name)
+            .await
+            .with_context(|| format!("looking up the {network} nat bridge"))?;
+        if let Some(bridge) = bridge {
+            // Before NAT66 and before any container is attached: the ULA
+            // forwarding must never exist without its input filter.
+            if let Err(e) = host_v6::enable_on_bridge(&bridge) {
+                warn!(network = %network, error = %e, "cannot enable v6 on the nat bridge");
+            }
+            let plan = nat66_plan(&bridge, subnet_v6);
+            v6_bridge = Some(bridge);
+            tokio::task::spawn_blocking(move || apply_plan(&plan))
+                .await
+                .context("iptables task panicked")?
+                .with_context(|| format!("applying NAT66 for {network}"))?;
+        }
+    }
     if created {
         info!(network = %network, docker_name = %name, %subnet, "nat network up");
     }
-    Ok(())
+    Ok(v6_bridge)
 }
 
 #[cfg(test)]

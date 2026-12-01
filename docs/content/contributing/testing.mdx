@@ -126,7 +126,7 @@ steps:
 
 `save_as` stores a value that a later step reads as `${name}`. The failover timings are tightened from the defaults so a scenario does not sleep through a real `node_timeout`, while the ordering that matters (fence before reschedule) is kept. Step verbs live in `tests/qemu/lib/steps.sh`, one `step_<verb>` function each; adding a verb means adding a function.
 
-Current scenarios in `tests/qemu/scenarios/`: `config-secret-propagation`, `dns-split`, `egress-network`, `formation`, `full-restart`, `image-scan`, `leader-failover-write`, `manager-outage`, `network-partition`, `online-node-join`, `publishing`, `quorum-loss-fencing`, `served-drive-nfs`, `served-drive`, `volume-migration` and `worker-outage`.
+Current scenarios in `tests/qemu/scenarios/`: `config-secret-propagation`, `dns-split`, `egress-network`, `formation`, `full-restart`, `image-scan`, `ipv6`, `leader-failover-write`, `manager-outage`, `network-partition`, `online-node-join`, `publishing`, `quorum-loss-fencing`, `served-drive-nfs`, `served-drive`, `volume-migration` and `worker-outage`.
 
 ### Reading a failure
 

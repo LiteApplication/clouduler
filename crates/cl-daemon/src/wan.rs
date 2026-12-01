@@ -3,8 +3,8 @@
 //! The bridge of such a network is shared by every stack on it, so a stack is
 //! recognised by the addresses its containers hold there ([`start`] reads them
 //! from docker every second, a new container being open to the world for as
-//! long as that takes). What a stack may reach is its list: IPv4 literals
-//! straight away, and hostnames (or `*.suffix` patterns) on whatever addresses
+//! long as that takes). What a stack may reach is its list: IP literals
+//! straight away (v4 or v6), and hostnames (or `*.suffix` patterns) on whatever addresses
 //! the stack's own DNS lookups of them return. The cluster resolver is what
 //! sees those lookups: [`WanFirewall`] is its [`AnswerObserver`], and it only
 //! lets the answer back to the container once the firewall carries the grant,
@@ -119,7 +119,7 @@ pub fn static_grants(entries: &[AllowedTarget]) -> Vec<WanGrant> {
 pub fn answer_grants(
     entries: &[AllowedTarget],
     name: &str,
-    answers: &[(Ipv4Addr, u32)],
+    answers: &[(IpAddr, u32)],
 ) -> Vec<(WanGrant, u32)> {
     let mut out = Vec::new();
     for entry in entries.iter().filter(|e| host_matches(&e.host, name)) {
@@ -148,7 +148,7 @@ fn scope_keys(s: &WanStack) -> impl Iterator<Item = Key> + '_ {
 #[derive(Default)]
 struct Inner {
     stacks: Vec<WanStack>,
-    sources: BTreeMap<Key, Vec<Ipv4Addr>>,
+    sources: BTreeMap<Key, Vec<IpAddr>>,
     dynamic: BTreeMap<Key, BTreeMap<WanGrant, Instant>>,
 }
 
@@ -218,7 +218,7 @@ impl WanFirewall {
         self.inner().stacks.iter().flat_map(scope_keys).collect()
     }
 
-    pub fn set_sources(&self, sources: BTreeMap<Key, Vec<Ipv4Addr>>) {
+    pub fn set_sources(&self, sources: BTreeMap<Key, Vec<IpAddr>>) {
         let mut inner = self.inner();
         if inner.sources == sources {
             return;
@@ -276,7 +276,7 @@ impl WanFirewall {
         now: Instant,
         client: Ipv4Addr,
         name: &str,
-        answers: &[(Ipv4Addr, u32)],
+        answers: &[(IpAddr, u32)],
     ) -> Option<u64> {
         let mut inner = self.inner();
         let Inner {
@@ -308,7 +308,9 @@ impl WanFirewall {
 
 #[async_trait::async_trait]
 impl AnswerObserver for WanFirewall {
-    async fn observe(&self, client: IpAddr, name: &str, answers: &[(Ipv4Addr, u32)]) {
+    async fn observe(&self, client: IpAddr, name: &str, answers: &[(IpAddr, u32)]) {
+        // Containers query the cluster resolver over v4, so the client is v4
+        // even when the answers are v6.
         let IpAddr::V4(client) = client else { return };
         let Some(version) = self.grant(Instant::now(), client, name, answers) else {
             return;
@@ -400,7 +402,7 @@ async fn read_sources(
     docker: &Docker,
     cfg: &ClusterConfig,
     wanted: &BTreeSet<Key>,
-) -> cl_docker::Result<BTreeMap<Key, Vec<Ipv4Addr>>> {
+) -> cl_docker::Result<BTreeMap<Key, Vec<IpAddr>>> {
     let owners: BTreeMap<String, (String, String)> = docker
         .list_managed()
         .await?
@@ -415,11 +417,11 @@ async fn read_sources(
             ))
         })
         .collect();
-    let mut sources: BTreeMap<Key, Vec<Ipv4Addr>> = BTreeMap::new();
+    let mut sources: BTreeMap<Key, Vec<IpAddr>> = BTreeMap::new();
     let networks: BTreeSet<&String> = wanted.iter().map(|(_, _, n)| n).collect();
     for network in networks {
-        for (id, addr) in docker
-            .network_members(&docker_network(cfg, network))
+        for (id, addr, addr_v6) in docker
+            .network_members_dual(&docker_network(cfg, network))
             .await?
         {
             let Some((stack, service)) = owners.get(&id) else {
@@ -436,7 +438,12 @@ async fn read_sources(
             } else {
                 continue;
             };
-            sources.entry(key).or_default().push(addr);
+            // The v6 address of the same container is a source too: the
+            // bridge NATs both families, and a v6 destination the list does
+            // not name must be dropped as much as a v4 one.
+            let slot = sources.entry(key).or_default();
+            slot.push(addr.into());
+            slot.extend(addr_v6.map(IpAddr::V6));
         }
     }
     for addrs in sources.values_mut() {
@@ -450,7 +457,11 @@ mod tests {
     use super::*;
     use cl_config::{PortRange, Protocol};
 
-    fn ip(s: &str) -> Ipv4Addr {
+    fn ip(s: &str) -> IpAddr {
+        s.parse().unwrap()
+    }
+
+    fn v4(s: &str) -> Ipv4Addr {
         s.parse().unwrap()
     }
 
@@ -546,13 +557,65 @@ mod tests {
     }
 
     #[test]
+    fn v6_literals_are_granted_from_the_start() {
+        let wan = firewall(&["2001:db8::1", "[2001:db8::2]:443"]);
+        let r = wan.restrictions(Instant::now());
+        assert!(r[0].grants.contains(&anywhere("2001:db8::1")));
+        assert!(r[0]
+            .grants
+            .iter()
+            .any(|g| g.addr == ip("2001:db8::2") && g.ports.is_some()));
+    }
+
+    #[test]
+    fn a_v6_answer_grants_like_a_v4_one() {
+        let list = entries(&["api.example.org:443"]);
+        let grants = answer_grants(
+            &list,
+            "api.example.org",
+            &[(ip("1.1.1.1"), 60), (ip("2606:4700::1111"), 30)],
+        );
+        assert_eq!(grants.len(), 2);
+        assert!(grants
+            .iter()
+            .any(|(g, ttl)| g.addr == ip("2606:4700::1111") && *ttl == 30));
+        // The v4 client is what attributes the lookup to a stack.
+        let wan = firewall(&["api.example.org"]);
+        let now = Instant::now();
+        assert!(wan
+            .grant(
+                now,
+                v4("10.244.1.5"),
+                "api.example.org",
+                &[(ip("2606:4700::1111"), 60)]
+            )
+            .is_some());
+        assert!(wan.restrictions(now)[0]
+            .grants
+            .contains(&anywhere("2606:4700::1111")));
+    }
+
+    #[test]
+    fn a_v6_container_address_is_a_source_too() {
+        let wan = firewall(&["api.example.org"]);
+        wan.set_sources(BTreeMap::from([(
+            ("blog".to_string(), None, "vpn".to_string()),
+            vec![ip("10.245.3.2"), ip("fd63:6c64:7200:f501::2")],
+        )]));
+        assert_eq!(
+            wan.restrictions(Instant::now())[0].sources,
+            vec![ip("10.245.3.2"), ip("fd63:6c64:7200:f501::2")]
+        );
+    }
+
+    #[test]
     fn a_lookup_grants_until_the_ttl_or_the_minimum_whichever_is_longer() {
         let wan = firewall(&["api.example.org"]);
         let now = Instant::now();
         let before = wan.version();
         let v = wan.grant(
             now,
-            ip("10.244.1.5"),
+            v4("10.244.1.5"),
             "api.example.org",
             &[(ip("1.1.1.1"), 10)],
         );
@@ -576,10 +639,10 @@ mod tests {
         let now = Instant::now();
         let answers = [(ip("1.1.1.1"), 60)];
         assert!(wan
-            .grant(now, ip("10.244.1.5"), "api.example.org", &answers)
+            .grant(now, v4("10.244.1.5"), "api.example.org", &answers)
             .is_some());
         assert!(wan
-            .grant(now, ip("10.244.1.5"), "api.example.org", &answers)
+            .grant(now, v4("10.244.1.5"), "api.example.org", &answers)
             .is_none());
     }
 
@@ -589,10 +652,10 @@ mod tests {
         let now = Instant::now();
         let answers = [(ip("1.1.1.1"), 60)];
         assert!(wan
-            .grant(now, ip("10.244.1.5"), "evil.example.org", &answers)
+            .grant(now, v4("10.244.1.5"), "evil.example.org", &answers)
             .is_none());
         assert!(wan
-            .grant(now, ip("10.244.7.5"), "api.example.org", &answers)
+            .grant(now, v4("10.244.7.5"), "api.example.org", &answers)
             .is_none());
         assert!(wan.restrictions(now)[0].grants.is_empty());
     }
@@ -618,7 +681,7 @@ mod tests {
         let now = Instant::now();
         wan.grant(
             now,
-            ip("10.244.1.5"),
+            v4("10.244.1.5"),
             "api.example.org",
             &[(ip("1.1.1.1"), 60)],
         );
@@ -635,7 +698,7 @@ mod tests {
         let lookup = tokio::spawn(async move {
             observer
                 .observe(
-                    IpAddr::V4(ip("10.244.1.5")),
+                    IpAddr::V4(v4("10.244.1.5")),
                     "api.example.org",
                     &[(ip("1.1.1.1"), 60)],
                 )

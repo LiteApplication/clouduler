@@ -76,6 +76,19 @@ The overlay MTU is the underlay MTU minus 50 bytes, so `1500` becomes `1450`. Th
 Overlay Docker networks are created with masquerade off. A service that must call out to the internet also needs an `egress`, `wireguard` or `nat` network. The simplest choice is `nat`.
 </Quirk>
 
+### IPv6 on nat, egress and wireguard networks
+
+The overlay stays IPv4. The bridges of `nat`, `egress` and `wireguard` networks also get an IPv6 address range, so a service on one of them can talk to IPv6 hosts. It is on automatically, with nothing to configure.
+
+- **Addressing.** Each bridge gets a /64 from the ULA range `fd63:6c64:7200::/48`: `fd63:6c64:7200:f5NN::/64` for egress and wireguard, `fd63:6c64:7200:f6NN::/64` for nat, where `NN` is the same per-network number that picks the IPv4 `10.245.NN.0/24` or `10.246.NN.0/24`. The gateway is `::1`, and containers take addresses from Docker's own IPAM (they are not pinned). The range is node-local, because each node translates it on its own and there is no IPv6 overlay, so every node uses the same addresses.
+- **NAT66.** Clouduler masquerades the ULA range out of the node, like the IPv4 side. A nat network masquerades out of whatever the node's IPv6 default route uses. If the node has no IPv6 default route, IPv6 traffic fails fast and IPv4 is unaffected.
+- **Egress kill-switch.** The `CLDR-FWD-BRIDGE` chain exists for IPv6 too. A service on an `egress` or `wireguard` network gets an IPv6 default route through the interface only when that interface has one: for `egress`, an IPv6 default route on the interface that names a gateway, for `wireguard`, an IPv6 address in the config's `Address` list. Otherwise nothing is routed, the kill-switch drops the traffic, and **IPv6 never leaves around a VPN that carries only IPv4**.
+- **The host stays closed.** The `CLDR-IN` rules have an IPv6 twin: a container's IPv6 address (anything in `fd63:6c64:7200::/48`) may reach nothing on the host except replies and IPv6 neighbour discovery. Containers keep using IPv4 for DNS and the proxy. Without it a container could reach every host listener that binds `[::]`, sshd included.
+- **Host settings.** On a node that implements any egress or wireguard network, or when the cluster has a nat network, Clouduler sets `net.ipv6.conf.all.forwarding=1` (re-checked every pass). Turning forwarding on makes the kernel ignore router advertisements, so first it sets `accept_ra=2` on each physical interface that has `accept_ra=1` (never on bridges, veths or tunnels), and a host that gets its IPv6 address and default route from SLAAC keeps them. It also sets `disable_ipv6=0` on its egress and wireguard bridges.
+- **`ip6tables` is required.** If the host has no `ip6tables`, Clouduler warns once and leaves the bridges IPv4-only: IPv6 is never enabled without the filter rules that contain it.
+- **Upgrading.** A nat, egress or wireguard Docker network created by an older version has no IPv6 range. Clouduler recreates it on the next pass (only once IPv6 is on for that node, so never without `ip6tables`): attached containers are disconnected and reconnected with their pinned IPv4 addresses, so each one has a brief network blip. Nothing is needed from you.
+- Inbound IPv6: see [`expose` on `[::]`](#publishing-a-service) and the [wireguard ingress](#wireguard-networks) rules, which are filtered for IPv6 as well.
+
 ## Declare a network
 
 Networks live in the cluster config, not in a stack. Each node says how it is attached to each network.
@@ -272,7 +285,7 @@ services:
 ```
 
 <Quirk title="expose opens the port on every node, whatever the network" severity="warn">
-`expose` binds `0.0.0.0:PUBLISHED` on every node (set `all_nodes: false` to bind it only on the nodes running the container). The `network:` only controls placement and validation. Even for an `internal` or `egress` network the port is open on all of each node's host addresses. Firewall it yourself if it should not be reachable.
+`expose` binds `0.0.0.0:PUBLISHED` on every node (set `all_nodes: false` to bind it only on the nodes running the container). The `network:` only controls placement and validation. Even for an `internal` or `egress` network the port is open on all of each node's host addresses. Firewall it yourself if it should not be reachable. On a node that has a public `ipv6` address on a public network, the port is also bound on `[::]` (IPv6 only, alongside the `0.0.0.0` listener), so IPv6 clients reach it too. The listener starts and stops when the node gains or loses that address.
 {/* TODO verify: code confirms `expose` binds 0.0.0.0 on every node regardless of network; ask the owner whether that is intended. */}
 </Quirk>
 
@@ -302,15 +315,17 @@ networks:
       - "*.example.net"           # wildcard host, no port
       - db.example.com:5432       # host:port, enforced by the firewall
       - 192.0.2.10:9000-9010/udp  # IPv4 literal with a port range and protocol
+      - "[2001:db8::1]:443"       # IPv6 literal: brackets when there is a port
 services:
   app:
     image: example/app:1
     networks: [lan]
 ```
 
-- Entries are `host`, `*.suffix`, `host:port`, `host:lo-hi`, `host:port/udp`, or an IPv4 literal. `allowed: []` denies everything. A bare `allowed:` with no value is an error.
+- Entries are `host`, `*.suffix`, `host:port`, `host:lo-hi`, `host:port/udp`, an IPv4 literal, or an IPv6 literal (`2001:db8::1`, and `[2001:db8::1]:443` or `[2001:db8::1]:443/udp` with a port: the brackets are required there). A bare literal with `::` followed by two or more groups, the last a number from 1 to 65535 (such as `::1:80`), is refused as ambiguous: write `[addr]:port` for a port or `[addr]` for the address alone). `allowed: []` denies everything. A bare `allowed:` with no value is an error.
 - **On an overlay network** (internal, private or public), hostname-only entries are enforced by the proxy: a blocked request gets `403 stack STACK may not reach HOST through network NET: it is not in the network's allowed list`. Entries with ports are enforced by the host firewall (`CLDR-ALLOW`).
 - **On an egress, wireguard or nat network**, every entry is enforced by the firewall, with hostnames resolved through the stack's DNS. The stack must also declare an internal, private or public network, otherwise you get `network NET has an allowed list ... the stack needs an internal, private or public network as well`.
+- An IPv6 literal only matters on an egress, wireguard or nat network: the overlay has no IPv6 route, so there is nothing for it to allow. On those networks, hostnames are granted both their A and AAAA answers.
 - A wildcard host cannot take a port on an overlay network: `a wildcard host is checked by the proxy here and cannot take a port`.
 - An allowed entry can only narrow what routing already carries. It cannot open a host port the firewall keeps closed.
 - A `host:port` entry whose host is the `hostname:` of another service that publishes that port with `x-clouduler.expose` resolves, inside the container, to the node's gateway address on the stack bridge (via `/etc/hosts`). The connection reaches this node's expose forwarder, which relays it to wherever the service runs and prepends the PROXY header when the `expose` entry sets `proxy_protocol`. The firewall opens that one port towards the gateway for a restricted stack, whichever list the entry is on. It applies when the stack's containers are next created.
@@ -380,7 +395,7 @@ See the [HTTP API reference](/docs/reference/http-api).
 <OptionTable rows={[
   {"key": "PUT /api/wireguard/NETWORK/NODE", "type": "body {content}", "reload": "live", "description": "Import a wg-quick config for one node. content is base64 text. Returns the interface name.", "quirks": "The node must hold the cluster key (otherwise: this node holds no cluster key). Limit 1 MiB."},
   {"key": "DELETE /api/wireguard/NETWORK/NODE", "type": "", "reload": "live", "description": "Remove the config. The tunnel is torn down on the next tick."},
-  {"key": "[Interface] PrivateKey, Address", "type": "str", "reload": "live", "required": true, "description": "Required. Address uses the first entry only."},
+  {"key": "[Interface] PrivateKey, Address", "type": "str", "reload": "live", "required": true, "description": "Required. Address may be comma-separated or repeated, and may mix IPv4 and IPv6 (`10.6.0.2/32, fd00::2/128`): every entry is installed on the interface.", "quirks": "A service gets an IPv6 default route through the tunnel only when an IPv6 Address is listed; without one IPv6 from the service is dropped by the kill-switch."},
   {"key": "[Peer] PublicKey", "type": "str", "reload": "live", "required": true, "description": "Required, and at least one [Peer]."},
   {"key": "[Peer] Endpoint, AllowedIPs, PresharedKey, PersistentKeepalive", "type": "", "reload": "live", "description": "Optional peer settings. AllowedIPs must be CIDRs."},
   {"key": "[Interface] ListenPort", "type": "u16", "reload": "live", "description": "Optional local UDP port."},
@@ -394,7 +409,7 @@ See the [HTTP API reference](/docs/reference/http-api).
 Import errors you may see (wrapped as `parsing wireguard config: ...`): `missing PrivateKey in [Interface]`, `missing Address in [Interface]`, `no [Peer] section found`, `a [Peer] section is missing PublicKey`, `invalid AllowedIPs entry ...`, `invalid Address ...`, `malformed line: ...`. Other errors: `NETWORK is not a wireguard network`, `wireguard config must be utf8`.
 
 <Quirk title="WireGuard ingress opens the tunnel only" severity="info">
-A rule opens the port on the tunnel interface only, not on the internal network or any other interface. Packets from the tunnel are dropped unless a rule or `open_ports` entry allows them.
+A rule opens the port on the tunnel interface only, not on the internal network or any other interface. Packets from the tunnel are dropped unless a rule or `open_ports` entry allows them. That holds for IPv6 too: the ingress chain has an `ip6tables` twin, and an IPv6 DNAT goes to the node's IPv6 tunnel address (a tunnel with no IPv6 `Address` gets the default deny and the port accepts, but no DNAT).
 </Quirk>
 
 ## Network access
@@ -446,7 +461,7 @@ Every node enforces `access` for each internal or private network that has an `a
 
 Replies to allowed connections always flow: established and related packets, loopback traffic and the dashboard port (`web.port`) are never dropped. Limits to know:
 
-- IPv4 only. A network with an IPv6 subnet is not enforced.
+- IPv4 only. A network with an IPv6 subnet is not enforced. (The IPv6 ranges of nat, egress and wireguard bridges are not subject to `access`.)
 - If two subnets overlap, that pair is not enforced and the daemon logs a warning.
 - Container networks as targets are not handled by the host firewall; they have their own chains.
 - With nothing to drop, both chains are removed.
@@ -746,16 +761,17 @@ Two container networks whose names derive the same packet mark or routing table 
 
 ## The firewall chains
 
-Clouduler manages host firewall rules with iptables. It only touches chains with its own names, rebuilds them every 10 seconds (so a hand edit to them is overwritten), and re-checks the jumps so they survive a Docker restart.
+Clouduler manages host firewall rules with iptables, and with `ip6tables` for IPv6 (same chain names, in the IPv6 tables). It only touches chains with its own names, rebuilds them every 10 seconds (so a hand edit to them is overwritten), and re-checks the jumps so they survive a Docker restart.
 
 | Chain | What it does |
 |---|---|
 | `CLDR-IN` (filter, `INPUT`) | Stops containers reaching the node's own listeners. From container addresses it accepts only: replies, DNS, the proxy's HTTP and HTTPS ports, every `expose` port, and ping. Everything else, including the API, raft, drive and relay ports, is dropped. Docker `-p` publishes bypass it. |
 | `CLDR-OVL-SNAT` (nat, `POSTROUTING`) | Masquerades overlay traffic to another node's proxy ports (and ping), so the remote proxy sees a node address and can apply its network gate. |
-| `CLDR-NAT-BRIDGE` (nat) | Masquerades an egress bridge out of its interface. |
-| `CLDR-FWD-BRIDGE` (filter) | The egress kill-switch: allow bridge to interface, drop everything else from the bridge. If the interface has no route, the bridge is locked down. |
-| `CLDR-WGIN-IFACE` (filter, nat) | Default deny from a WireGuard tunnel, then each ingress rule. Adds a DNAT to the node's internal IP when the target port differs. |
-| `CLDR-ALLOW` (filter, `DOCKER-USER`) | Enforces `allowed` entries with ports. Exists only when some stack has an `allowed` list. |
+| `CLDR-IN` (`ip6tables`, `INPUT`) | The IPv6 twin, installed whenever `ip6tables` exists: from `fd63:6c64:7200::/48` it accepts only replies and neighbour/router solicitation and neighbour advertisement. A container reaches nothing on the host over IPv6. |
+| `CLDR-NAT-BRIDGE` (nat) | Masquerades an egress bridge out of its interface. In `ip6tables` the same chain name masquerades the bridge's ULA range (NAT66); a nat network gets `CLDR-NAT-v6-BRIDGE` and `CLDR-FWD-v6-BRIDGE` there. |
+| `CLDR-FWD-BRIDGE` (filter) | The egress kill-switch: allow bridge to interface, drop everything else from the bridge. If the interface has no route, the bridge is locked down. Also in `ip6tables`: with no IPv6 route through the interface, container IPv6 is dropped. |
+| `CLDR-WGIN-IFACE` (filter, nat) | Default deny from a WireGuard tunnel, then each ingress rule. Adds a DNAT to the node's internal IP when the target port differs. Repeated in `ip6tables`, where the DNAT goes to the node's IPv6 tunnel address. |
+| `CLDR-ALLOW` (filter, `DOCKER-USER`) | Enforces `allowed` entries with ports. Exists only when some stack has an `allowed` list. On egress, wireguard and nat networks the same chain also exists in `ip6tables`: per restricted container IPv6 address, replies, then IPv6 grants (literals and AAAA answers), then a drop, so a stack with no IPv6 grant sends no IPv6 at all. |
 | `CLDR-ALLOW-NAT` (nat, `PREROUTING`) | Sends a restricted stack's proxy traffic to this node's own proxy so the proxy can tell stacks apart. |
 | `CLDR-NET` (filter, `INPUT`, before `CLDR-IN`) | [Network access](#network-access): drops traffic from a restricted network's subnet to this node's own address on a network it may not reach. Replies, loopback and the dashboard port are exempt. |
 | `CLDR-NETF` (filter, `DOCKER-USER`, else `FORWARD`) | The same for traffic routed between the two subnets. |
@@ -807,7 +823,7 @@ A bare IP on a public network is an error (`a public network takes an ipv4, ipv6
 </Quirk>
 
 <Quirk title="Fixed ranges" severity="info">
-The overlay pool (`10.244.0.0/16`, which also holds the segments of container networks), egress bridges (`10.245.x.0/24`), nat bridges (`10.246.x.0/24`) and the VXLAN port (4789) are fixed in the code. Keep them free on your LAN. They cannot be configured.
+The overlay pool (`10.244.0.0/16`, which also holds the segments of container networks), egress bridges (`10.245.x.0/24`), nat bridges (`10.246.x.0/24`), the IPv6 container range (`fd63:6c64:7200::/48`) and the VXLAN port (4789) are fixed in the code. Keep them free on your LAN. They cannot be configured.
 </Quirk>
 
 ## Related

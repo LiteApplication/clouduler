@@ -25,12 +25,12 @@
 //! nothing at all, and with no restricted stack none of these chains exist.
 
 use std::collections::BTreeSet;
-use std::net::Ipv4Addr;
+use std::net::{IpAddr, Ipv4Addr};
 
 use cl_config::{PortRange, Protocol};
 use ipnet::Ipv4Net;
 
-use crate::iptables::{ChainSpec, IptablesPlan, Jump};
+use crate::iptables::{ChainSpec, Family, IptablesPlan, Jump};
 
 pub const FORWARD_CHAIN: &str = "CLDR-ALLOW";
 
@@ -83,7 +83,7 @@ impl Restriction {
 /// IP entry means on a wan network.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub struct WanGrant {
-    pub addr: Ipv4Addr,
+    pub addr: IpAddr,
     pub ports: Option<(Protocol, PortRange)>,
 }
 
@@ -92,7 +92,7 @@ pub struct WanGrant {
 /// (`sources`) rather than by a subnet.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WanRestriction {
-    pub sources: Vec<Ipv4Addr>,
+    pub sources: Vec<IpAddr>,
     pub grants: Vec<WanGrant>,
 }
 
@@ -131,6 +131,9 @@ pub fn forward_plan(restrictions: &[Restriction]) -> IptablesPlan {
 /// rules (the egress kill-switch among them) and everything else is dropped.
 /// A container address with no grants at all is dropped entirely, which is how
 /// `allowed: []` denies the outside.
+///
+/// This is the IPv4 plan: only v4 sources and v4 grants take part. A stack's v6
+/// side is [`forward_plan_wan_v6`].
 pub fn forward_plan_with_wan(restrictions: &[Restriction], wan: &[WanRestriction]) -> IptablesPlan {
     let mut chain = ChainSpec::new("filter", FORWARD_CHAIN);
     for r in normalized(restrictions) {
@@ -166,8 +169,63 @@ pub fn forward_plan_with_wan(restrictions: &[Restriction], wan: &[WanRestriction
         }
         chain.push(&["-s", &src, "-j", "DROP"]);
     }
-    for (src, grants) in wan_sources(wan) {
-        let src = format!("{src}/32");
+    push_wan_rules(&mut chain, wan, Family::V4);
+    IptablesPlan {
+        family: Default::default(),
+        chains: vec![chain],
+        jumps: vec![
+            Jump::new("filter", &["DOCKER-USER", "FORWARD"], FORWARD_CHAIN, true)
+                // A managed network's accepts (CLDR-MNG) would end evaluation for
+                // traffic into its subnet before the stack's list is consulted.
+                .before(crate::managed::FORWARD_CHAIN)
+                // So would an egress or nat kill-switch chain's ACCEPT.
+                .before_prefix(crate::egress::FWD_CHAIN_PREFIX),
+        ],
+    }
+}
+
+/// The IPv6 twin of the wan part of [`forward_plan_with_wan`]: the same chain
+/// name in `ip6tables`, holding only v6 sources and v6 grants. A v6 source
+/// whose stack lists no v6 destination is dropped entirely, the same as an
+/// empty list, so a v4-only `allowed` list never opens the v6 side.
+///
+/// There are no overlay restrictions here: the overlay has no IPv6.
+pub fn forward_plan_wan_v6(wan: &[WanRestriction]) -> IptablesPlan {
+    let mut chain = ChainSpec::new("filter", FORWARD_CHAIN);
+    push_wan_rules(&mut chain, wan, Family::V6);
+    IptablesPlan {
+        family: Family::V6,
+        chains: vec![chain],
+        jumps: vec![
+            Jump::new("filter", &["DOCKER-USER", "FORWARD"], FORWARD_CHAIN, true)
+                .before(crate::managed::FORWARD_CHAIN)
+                // The nat66 and egress v6 chains accept what they forward, which
+                // would end evaluation before the stack's allowed list.
+                .before_prefix(crate::egress::FWD_CHAIN_PREFIX),
+        ],
+    }
+}
+
+/// `addr` as a single-host match.
+fn host_net(addr: IpAddr) -> String {
+    match addr {
+        IpAddr::V4(a) => format!("{a}/32"),
+        IpAddr::V6(a) => format!("{a}/128"),
+    }
+}
+
+fn in_family(addr: IpAddr, family: Family) -> bool {
+    matches!(
+        (addr, family),
+        (IpAddr::V4(_), Family::V4) | (IpAddr::V6(_), Family::V6)
+    )
+}
+
+/// The wan rules of one address family: per restricted source, replies, then
+/// the grants of that family, then the drop.
+fn push_wan_rules(chain: &mut ChainSpec, wan: &[WanRestriction], family: Family) {
+    for (src, grants) in wan_sources(wan, family) {
+        let src = host_net(src);
         chain.push(&[
             "-s",
             &src,
@@ -178,8 +236,8 @@ pub fn forward_plan_with_wan(restrictions: &[Restriction], wan: &[WanRestriction
             "-j",
             "RETURN",
         ]);
-        for g in &grants {
-            let dst = format!("{}/32", g.addr);
+        for g in grants.iter().filter(|g| in_family(g.addr, family)) {
+            let dst = host_net(g.addr);
             match g.ports {
                 None => chain.push(&["-s", &src, "-d", &dst, "-j", "RETURN"]),
                 Some((protocol, range)) => {
@@ -205,23 +263,18 @@ pub fn forward_plan_with_wan(restrictions: &[Restriction], wan: &[WanRestriction
         }
         chain.push(&["-s", &src, "-j", "DROP"]);
     }
-    IptablesPlan {
-        chains: vec![chain],
-        jumps: vec![
-            Jump::new("filter", &["DOCKER-USER", "FORWARD"], FORWARD_CHAIN, true)
-                // A managed network's accepts (CLDR-MNG) would end evaluation for
-                // traffic into its subnet before the stack's list is consulted.
-                .before(crate::managed::FORWARD_CHAIN),
-        ],
-    }
 }
 
-/// Every restricted bridge address with the sorted grants of the stack that
-/// owns it, in address order so the same input always yields the same rules.
-fn wan_sources(wan: &[WanRestriction]) -> std::collections::BTreeMap<Ipv4Addr, BTreeSet<WanGrant>> {
-    let mut out: std::collections::BTreeMap<Ipv4Addr, BTreeSet<WanGrant>> = Default::default();
+/// Every restricted bridge address of `family` with the sorted grants of the
+/// stack that owns it, in address order so the same input always yields the
+/// same rules.
+fn wan_sources(
+    wan: &[WanRestriction],
+    family: Family,
+) -> std::collections::BTreeMap<IpAddr, BTreeSet<WanGrant>> {
+    let mut out: std::collections::BTreeMap<IpAddr, BTreeSet<WanGrant>> = Default::default();
     for r in wan {
-        for src in &r.sources {
+        for src in r.sources.iter().filter(|s| in_family(**s, family)) {
             out.entry(*src)
                 .or_default()
                 .extend(r.grants.iter().copied());
@@ -281,6 +334,7 @@ pub fn redirect_plan(
         }
     }
     IptablesPlan {
+        family: Default::default(),
         chains: vec![chain],
         jumps: vec![Jump::new("nat", &["PREROUTING"], REDIRECT_CHAIN, true)],
     }
@@ -516,14 +570,14 @@ mod tests {
 
     fn wan_stack() -> WanRestriction {
         WanRestriction {
-            sources: vec![ip("10.245.3.2")],
+            sources: vec![ip("10.245.3.2").into()],
             grants: vec![
                 WanGrant {
-                    addr: ip("93.184.216.34"),
+                    addr: ip("93.184.216.34").into(),
                     ports: None,
                 },
                 WanGrant {
-                    addr: ip("140.82.112.3"),
+                    addr: ip("140.82.112.3").into(),
                     ports: Some((
                         Protocol::Tcp,
                         PortRange {
@@ -564,6 +618,65 @@ mod tests {
     }
 
     #[test]
+    fn the_wan_plans_split_by_family() {
+        let mixed = WanRestriction {
+            sources: vec![
+                ip("10.245.3.2").into(),
+                "fd63:6c64:7200:f503::2".parse().unwrap(),
+            ],
+            grants: vec![
+                WanGrant {
+                    addr: ip("93.184.216.34").into(),
+                    ports: None,
+                },
+                WanGrant {
+                    addr: "2001:db8::1".parse().unwrap(),
+                    ports: Some((
+                        Protocol::Tcp,
+                        PortRange {
+                            start: 443,
+                            end: 443,
+                        },
+                    )),
+                },
+            ],
+        };
+        let v4 = wan_rules(std::slice::from_ref(&mixed));
+        assert!(v4
+            .iter()
+            .all(|r| !r.contains(':') || r.contains("--ctstate")));
+        assert!(v4.contains(&"-s 10.245.3.2/32 -d 93.184.216.34/32 -j RETURN".to_string()));
+        assert_eq!(v4.last().unwrap(), "-s 10.245.3.2/32 -j DROP");
+
+        let plan = forward_plan_wan_v6(&[mixed]);
+        assert_eq!(plan.family, Family::V6);
+        assert_eq!(
+            chain_rules(&plan, FORWARD_CHAIN),
+            vec![
+                "-s fd63:6c64:7200:f503::2/128 -m conntrack --ctstate ESTABLISHED,RELATED -j RETURN",
+                "-s fd63:6c64:7200:f503::2/128 -d 2001:db8::1/128 -p tcp --dport 443 -j RETURN",
+                "-s fd63:6c64:7200:f503::2/128 -j DROP",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_v6_source_with_only_v4_grants_is_dropped_entirely() {
+        let plan = forward_plan_wan_v6(&[WanRestriction {
+            sources: vec!["fd63:6c64:7200:f503::2".parse().unwrap()],
+            grants: vec![WanGrant {
+                addr: ip("93.184.216.34").into(),
+                ports: None,
+            }],
+        }]);
+        let rules = chain_rules(&plan, FORWARD_CHAIN);
+        assert_eq!(rules.len(), 2);
+        assert_eq!(rules[1], "-s fd63:6c64:7200:f503::2/128 -j DROP");
+        // No v6 source, no v6 rule.
+        assert!(chain_rules(&forward_plan_wan_v6(&[wan_stack()]), FORWARD_CHAIN).is_empty());
+    }
+
+    #[test]
     fn other_addresses_on_the_bridge_are_left_alone() {
         let rules = wan_rules(&[wan_stack()]);
         assert_eq!(
@@ -575,7 +688,7 @@ mod tests {
     #[test]
     fn an_empty_wan_list_drops_everything_new() {
         let rules = wan_rules(&[WanRestriction {
-            sources: vec![ip("10.245.3.2")],
+            sources: vec![ip("10.245.3.2").into()],
             grants: vec![],
         }]);
         assert_eq!(
@@ -622,7 +735,7 @@ mod tests {
         let a = wan_stack();
         let mut b = wan_stack();
         b.grants.reverse();
-        b.sources = vec![ip("10.245.3.2")];
+        b.sources = vec![ip("10.245.3.2").into()];
         assert_eq!(wan_rules(&[a]), wan_rules(&[b]));
     }
 

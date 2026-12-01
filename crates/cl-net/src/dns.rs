@@ -333,8 +333,9 @@ impl ZoneHandler for OverrideZone {
 /// the grant in place by the time the container learns the address.
 #[async_trait::async_trait]
 pub trait AnswerObserver: Send + Sync {
-    /// `name` is lowercase without trailing dot; `answers` are IPv4 addresses with TTL seconds.
-    async fn observe(&self, client: IpAddr, name: &str, answers: &[(Ipv4Addr, u32)]);
+    /// `name` is lowercase without trailing dot; `answers` are the A and AAAA
+    /// addresses with TTL seconds, so a v6 destination can be granted too.
+    async fn observe(&self, client: IpAddr, name: &str, answers: &[(IpAddr, u32)]);
 }
 
 type ObserverSlot = Arc<StdRwLock<Option<Arc<dyn AnswerObserver>>>>;
@@ -378,12 +379,9 @@ impl ZoneHandler for ObservedForwarder {
         let (flow, ctx) = self.inner.search(request, lookup_options).await;
         let observer = self.observer.read().clone();
         if let (Some(observer), LookupControlFlow::Continue(Ok(lookup))) = (observer, &flow) {
-            let answers: Vec<(Ipv4Addr, u32)> = lookup
+            let answers: Vec<(IpAddr, u32)> = lookup
                 .iter()
-                .filter_map(|record| match &record.data {
-                    RData::A(a) => Some((a.0, record.ttl)),
-                    _ => None,
-                })
+                .filter_map(|record| answer_addr(&record.data).map(|ip| (ip, record.ttl)))
                 .collect();
             if !answers.is_empty() {
                 if let Ok(info) = request.request_info() {
@@ -406,6 +404,15 @@ impl ZoneHandler for ObservedForwarder {
         lookup_options: LookupOptions,
     ) -> LookupControlFlow<AuthLookup> {
         self.inner.nsec_records(name, lookup_options).await
+    }
+}
+
+/// The address an answer record carries, A or AAAA.
+fn answer_addr(data: &RData) -> Option<IpAddr> {
+    match data {
+        RData::A(a) => Some(IpAddr::V4(a.0)),
+        RData::AAAA(a) => Some(IpAddr::V6(a.0)),
+        _ => None,
     }
 }
 
@@ -436,9 +443,16 @@ const MAGIC_DNS: [IpAddr; 2] = [
 ];
 
 /// Resolvers a split-DNS target may forward to when the host has none left.
-const FALLBACK_UPSTREAMS: [IpAddr; 2] = [
+/// The v6 pair comes last: a host with no v6 route only loses a retry.
+const FALLBACK_UPSTREAMS: [IpAddr; 4] = [
     IpAddr::V4(Ipv4Addr::new(1, 1, 1, 1)),
     IpAddr::V4(Ipv4Addr::new(1, 0, 0, 1)),
+    IpAddr::V6(std::net::Ipv6Addr::new(
+        0x2606, 0x4700, 0x4700, 0, 0, 0, 0, 0x1111,
+    )),
+    IpAddr::V6(std::net::Ipv6Addr::new(
+        0x2606, 0x4700, 0x4700, 0, 0, 0, 0, 0x1001,
+    )),
 ];
 
 /// The resolvers a split-DNS listener forwards to. `explicit` (the
@@ -583,6 +597,22 @@ impl InternalDns {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn answer_addr_reads_a_and_aaaa_only() {
+        use hickory_server::proto::rr::rdata::{A, AAAA, TXT};
+        let v4 = std::net::Ipv4Addr::new(1, 2, 3, 4);
+        let v6: std::net::Ipv6Addr = "2001:db8::1".parse().unwrap();
+        assert_eq!(answer_addr(&RData::A(A(v4))), Some(IpAddr::V4(v4)));
+        assert_eq!(answer_addr(&RData::AAAA(AAAA(v6))), Some(IpAddr::V6(v6)));
+        assert_eq!(answer_addr(&RData::TXT(TXT::new(vec!["x".into()]))), None);
+    }
+
+    #[test]
+    fn fallback_upstreams_list_v4_before_v6() {
+        assert!(FALLBACK_UPSTREAMS[..2].iter().all(IpAddr::is_ipv4));
+        assert!(FALLBACK_UPSTREAMS[2..].iter().all(IpAddr::is_ipv6));
+    }
 
     #[test]
     fn split_dns_upstreams_skip_magic_dns_unless_told_otherwise() {

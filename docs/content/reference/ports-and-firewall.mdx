@@ -29,12 +29,12 @@ Clouduler does not open ports on your host firewall. If you run `ufw`, `firewall
 | 2049 | TCP | NFSv4, served drives only | Exported to the internal subnet | Nodes that mount a served drive | Other nodes only |
 | 53 (`proxy.dns_server.port`) | UDP and TCP | Cluster DNS server, only when `proxy.dns_server.enabled` | Node address on each listed network | LAN clients | Your LAN |
 | Your choice, 51820 in examples | UDP | WireGuard tunnel, `wireguard` networks only | The `wg-<network>` interface | Remote peers | The tunnel's peers |
-| Your choice | TCP or UDP | `x-clouduler.expose` published ports | `0.0.0.0` on every node | Whoever you intend | See the warning below |
+| Your choice | TCP or UDP | `x-clouduler.expose` published ports | `0.0.0.0` on every node, and `[::]` (IPv6 only) on a node with a public `ipv6` | Whoever you intend | See the warning below |
 
 `rpc_port` is configurable per node. A node with `rpc_port: 7373` occupies 7373 to 7375, so those three must be free. The VXLAN port, the relay offset and the address pools are fixed constants and cannot be changed.
 
 <Quirk title="expose binds on every node and every address" severity="warn">
-A raw `x-clouduler.expose` port is bound on `0.0.0.0` on **every** node, whatever network the entry names. The network only controls where the container is placed. Treat an `expose` port as open on every node and firewall it yourself if it should not be public. Docker `ports:` publishes behave the same way and are not managed by Clouduler.
+A raw `x-clouduler.expose` port is bound on `0.0.0.0` on **every** node (and on `[::]` too, IPv6 only, on a node that has a public `ipv6` address), whatever network the entry names. The network only controls where the container is placed. Treat an `expose` port as open on every node and firewall it yourself if it should not be public. Docker `ports:` publishes behave the same way and are not managed by Clouduler.
 </Quirk>
 
 <Quirk title="Port 80 or 443 already taken" severity="info">
@@ -162,17 +162,18 @@ Each node needs outbound TCP 443 to: Let's Encrypt (when `proxy.acme.enabled`), 
 
 ## The CLDR chains Clouduler manages
 
-Clouduler keeps its own iptables chains for container traffic. They are applied with `iptables -w` and replaced atomically, and the jumps into them are checked every 10 seconds so they survive a Docker restart. Only chains with the `CLDR-` prefix belong to Clouduler. Your own rules are not touched, but **a hand edit to a `CLDR-` chain is overwritten within about 10 seconds**.
+Clouduler keeps its own iptables chains for container traffic. They are applied with `iptables -w` (and `ip6tables -w` for the IPv6 rules) and replaced atomically, and the jumps into them are checked every 10 seconds so they survive a Docker restart. Only chains with the `CLDR-` prefix belong to Clouduler. Your own rules are not touched, but **a hand edit to a `CLDR-` chain is overwritten within about 10 seconds**.
 
 | Chain | Table and hook | What it does |
 |---|---|---|
 | `CLDR-IN` | filter, `INPUT` position 1 | Stops containers from reaching the host's own listeners (dashboard API, raft, drive and relay ports). For packets from the overlay, egress and nat address pools it accepts: established and related traffic, DNS (port 53) to the overlay pool, the proxy's HTTP and HTTPS ports, every `x-clouduler.expose` port published on this node, and ICMP echo. Everything else is dropped. Docker `-p` publishes are not affected. |
+| `CLDR-IN` (IPv6) | `ip6tables` filter, `INPUT` position 1 | The IPv6 twin. Containers on nat, egress and wireguard networks have addresses in `fd63:6c64:7200::/48`; from there only established and related traffic and IPv6 neighbour discovery (neighbour and router solicitation, neighbour advertisement) are accepted, so a container reaches no host listener over IPv6 (sshd and anything else bound on `[::]` included). Containers use IPv4 for DNS and the proxy. |
 | `CLDR-OVL-SNAT` | nat, `POSTROUTING` | Masquerades overlay traffic going to another node, only for TCP to the proxy ports and ICMP echo, so the remote proxy sees a node address and the [network gate](/docs/features/proxy-and-tls) passes. |
 | `CLDR-MNG` | filter, first in `DOCKER-USER`, else `FORWARD` | [Managed private networks](/docs/features/networking#managed-private-networks): anything routed into a managed subnet from outside its bridge is dropped, apart from replies to connections a container opened. Returns instead of accepting, so later chains still apply. |
 | `CLDR-MNG-IN` | filter, first in `INPUT` | What may reach this node's address on a managed network: the host and the bridge pass, replies pass, the open ports (and 80/443 with `proxy: true`) and ping pass for sources in a network whose `access` allows the managed network, and the rest is dropped. |
-| `CLDR-NAT-<bridge>` | nat, `POSTROUTING` | Masquerades an egress or nat network's bridge out of its host interface. |
-| `CLDR-FWD-<bridge>` | filter, `DOCKER-USER` (else `FORWARD`) | Egress kill-switch: accept bridge to interface, drop the rest from the bridge. |
-| `CLDR-WGIN-<iface>` | filter and nat | WireGuard ingress: default deny for new packets from the tunnel, accept only the opened ports. Ports that differ from their target get a DNAT to the node's internal address. |
+| `CLDR-NAT-<bridge>` | nat, `POSTROUTING` | Masquerades an egress or nat network's bridge out of its host interface. Also in `ip6tables`, where it translates the bridge's ULA range (NAT66); a nat network uses `CLDR-NAT-v6-<bridge>` and `CLDR-FWD-v6-<bridge>` there. |
+| `CLDR-FWD-<bridge>` | filter, `DOCKER-USER` (else `FORWARD`) | Egress kill-switch: accept bridge to interface, drop the rest from the bridge. Also in `ip6tables`: an egress or wireguard interface without an IPv6 route drops container IPv6 instead of letting it out another way. |
+| `CLDR-WGIN-<iface>` | filter and nat | WireGuard ingress: default deny for new packets from the tunnel, accept only the opened ports. Ports that differ from their target get a DNAT to the node's internal address. Also in `ip6tables`, with the DNAT to the node's IPv6 tunnel address. |
 | `CLDR-ALLOW` | filter, `DOCKER-USER` first | Per-stack `allowed` enforcement for routed packets. Exists only when some stack has an `allowed` list. Jumped ahead of `CLDR-MNG`, so it also limits what a restricted stack sends into a managed subnet. |
 | `CLDR-ALLOW-NAT` | nat, `PREROUTING` first | Redirects proxy traffic from a restricted stack to another node to this node's own proxy, so the proxy can tell the stack apart by source address. |
 | `CLDR-NET` | filter, `INPUT` before `CLDR-IN` | [Network access](/docs/features/networking#network-access): drops traffic from a network with an `access` list to this node's own address on a network it may not reach. Replies, loopback and `web.port` are exempt. Removed when nothing is restricted. |
@@ -191,7 +192,8 @@ What this means for you:
 - A container can reach the proxy (80/443) on any node, DNS on its overlay gateway, and `expose` ports on any node. It cannot reach 8443, 7373 to 7375 or any other host listener.
 - A container reaching another node's address is only NATed for TCP to the proxy ports and ICMP echo. Its other traffic there is dropped.
 - Managed networks add no routes. A node holds its node address on a node port of each managed bridge (a veth with its own MAC), plus a `/32` route per other node's address through it; a packet that enters for another node's address is source NATed (`CLDR-MNG-SNAT`) and forwarded over the VXLAN, for the open ports and ping only (`CLDR-MNG`), and only the ports in the network's `open_ports` (plus 80/443 with `proxy: true`) answer on it, for sources in a network whose `access` allows it. Containers on managed subnets get the same host-input restrictions as the overlay (`CLDR-IN`), and DNS to the managed gateway is allowed. Routing from clients to the node addresses is yours (for example a static route on your router).- A container network also uses policy routing rules (priority 5050 for replies, 5200 and above for the router-bound routes) and two routing tables per network. Inspect them with `ip rule` and `ip route show table N`. The segment uses the same VXLAN port (4789) as every overlay, and a veth `clch-<net>` on each node.
-- You can inspect the rules with `sudo iptables -S CLDR-IN` and `sudo iptables -t nat -S CLDR-OVL-SNAT`. Do not edit them.
+- IPv6 is enabled on nat, egress and wireguard bridges only if `ip6tables` is installed on the host. Without it the bridges stay IPv4-only, and Clouduler warns once. To make IPv6 work it also sets `net.ipv6.conf.all.forwarding=1` (and `accept_ra=2` on physical interfaces that had `accept_ra=1`, so a SLAAC default route survives). The ULA range `fd63:6c64:7200::/48` is fixed in the code, like the IPv4 pools.
+- You can inspect the rules with `sudo iptables -S CLDR-IN`, `sudo ip6tables -S CLDR-IN` and `sudo iptables -t nat -S CLDR-OVL-SNAT`. Do not edit them.
 
 ## Quirks and gotchas
 

@@ -2,11 +2,11 @@
 //! tunnel interface and the ports opened through it.
 
 use std::collections::BTreeSet;
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv6Addr};
 
 use cl_config::Protocol;
 
-use crate::iptables::{ChainSpec, IptablesPlan, Jump};
+use crate::iptables::{ChainSpec, Family, IptablesPlan, Jump};
 use crate::names::{short_name, CHAIN_USABLE};
 
 /// One allowed inbound port on a wireguard network's tunnel, forwarded to a
@@ -104,12 +104,28 @@ pub fn wireguard_ingress_iptables_plan(
     filter.push(&["-i", iface, "-j", "DROP"]);
 
     IptablesPlan {
+        family: Default::default(),
         chains: vec![filter, nat],
         jumps: vec![
             Jump::new("filter", &["INPUT"], &name, true),
             Jump::new("filter", &["DOCKER-USER", "FORWARD"], &name, true),
             Jump::new("nat", &["PREROUTING"], &name, false),
         ],
+    }
+}
+
+/// The IPv6 twin of [`wireguard_ingress_iptables_plan`], applied with
+/// `ip6tables`: the same chain names, ESTABLISHED accept, per-port accepts,
+/// DNAT to the node's v6 tunnel address and the default `-i iface -j DROP`.
+/// Without it a v6 packet through the tunnel would meet no filter at all.
+pub fn wireguard_ingress_iptables_plan_v6(
+    iface: &str,
+    target_addr: Option<Ipv6Addr>,
+    rules: &[IngressRule],
+) -> IptablesPlan {
+    IptablesPlan {
+        family: Family::V6,
+        ..wireguard_ingress_iptables_plan(iface, target_addr.map(IpAddr::V6), rules)
     }
 }
 
@@ -207,6 +223,37 @@ mod tests {
         let chain = wireguard_ingress_chain("wg-a-very-long-wireguard-network-name");
         assert!(chain.len() <= CHAIN_USABLE);
         assert!(chain.starts_with(INGRESS_CHAIN_PREFIX));
+    }
+
+    #[test]
+    fn the_v6_twin_drops_everything_else_and_dnats_to_a_bracketed_address() {
+        let plan = wireguard_ingress_iptables_plan_v6(
+            "wg-vpn",
+            Some("fd00::5".parse().unwrap()),
+            &[IngressRule {
+                port: 2222,
+                protocol: Protocol::Tcp,
+                target_port: 22,
+            }],
+        );
+        assert_eq!(plan.family, Family::V6);
+        assert_eq!(
+            filter_rules(&plan),
+            vec![
+                "-i wg-vpn -m conntrack --ctstate ESTABLISHED,RELATED -j ACCEPT",
+                "-i wg-vpn -p tcp -m conntrack --ctorigdstport 2222 -j ACCEPT",
+                "-i wg-vpn -j DROP"
+            ]
+        );
+        assert_eq!(
+            nat_rules(&plan),
+            vec!["-i wg-vpn -p tcp --dport 2222 -j DNAT --to-destination [fd00::5]:22"]
+        );
+        assert_eq!(plan.jumps.len(), 3);
+        // Default deny with no rules and no address, as in v4.
+        let bare = wireguard_ingress_iptables_plan_v6("wg-vpn", None, &[]);
+        assert_eq!(filter_rules(&bare).last().unwrap(), "-i wg-vpn -j DROP");
+        assert!(nat_rules(&bare).is_empty());
     }
 
     fn plan(rules: &[IngressRule]) -> IptablesPlan {

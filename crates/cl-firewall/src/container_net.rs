@@ -314,6 +314,7 @@ pub fn filter_iptables_plan(input: &FilterInput<'_>) -> IptablesPlan {
     }
 
     IptablesPlan {
+        family: Default::default(),
         chains: vec![inp, fwd, nat, masq],
         jumps: vec![
             Jump::new("filter", &["INPUT"], &in_name, true)
@@ -418,6 +419,7 @@ pub fn mangle_iptables_plan(
         );
     }
     IptablesPlan {
+        family: Default::default(),
         chains: vec![pre, out, post, raw],
         jumps: vec![
             Jump::new("raw", &["PREROUTING"], &raw_name, true),
@@ -459,6 +461,7 @@ pub fn l2_isolation_plan(
         "-i", bridge, "-o", bridge, "-s", &subnet, "-d", &subnet, "-j", "DROP",
     ]);
     IptablesPlan {
+        family: Default::default(),
         chains: vec![chain],
         jumps: vec![Jump::new(
             "filter",

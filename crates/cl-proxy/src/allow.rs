@@ -109,6 +109,18 @@ impl StackPolicy {
     }
 }
 
+/// The container ULA pool (`fd63:6c64:7200::/48`), mirroring
+/// `cl_firewall::egress::CONTAINER_V6_POOL`; kept local so the proxy does not
+/// depend on the firewall crate for one constant.
+const CONTAINER_V6_POOL: ipnet::Ipv6Net = ipnet::Ipv6Net::new_assert(
+    std::net::Ipv6Addr::new(0xfd63, 0x6c64, 0x7200, 0, 0, 0, 0, 0),
+    48,
+);
+
+fn in_container_v6_pool(ip: std::net::Ipv6Addr) -> bool {
+    CONTAINER_V6_POOL.contains(&ip)
+}
+
 /// Overlay subnet -> the policy of the stack living on it. Swapped whole.
 #[derive(Default)]
 pub struct PeerPolicies {
@@ -152,8 +164,20 @@ impl PeerPolicies {
             return None;
         }
         let route_network = route_network?;
-        let IpAddr::V4(ip) = peer.to_canonical() else {
-            return None;
+        let ip = match peer.to_canonical() {
+            IpAddr::V4(ip) => ip,
+            // Stack policies are keyed by overlay IPv4 subnets, so no v6 peer
+            // can be matched to one. A v6 peer inside the container pool is
+            // still one of ours whose stack is unknown: refuse it rather
+            // than let it skip its stack's list. Anything else is an
+            // external client, which stack policies never applied to.
+            IpAddr::V6(ip) => {
+                return in_container_v6_pool(ip).then(|| Denied {
+                    stack: String::new(),
+                    network: route_network.to_string(),
+                    host: strip_port(host).to_string(),
+                });
+            }
         };
         let (_, policy) = entries.iter().find(|(subnet, _)| subnet.contains(&ip))?;
         policy.check(route_network, host)
@@ -336,6 +360,35 @@ mod tests {
             .is_none());
         assert!(p
             .check(peer("::1"), Some("wan"), "evil.example.org")
+            .is_none());
+        // An external v6 client is no stack's peer.
+        assert!(p
+            .check(peer("2001:db8::9"), Some("wan"), "evil.example.org")
+            .is_none());
+    }
+
+    #[test]
+    fn a_container_pool_v6_peer_is_denied() {
+        let p = policies();
+        let denied = p
+            .check(
+                peer("fd63:6c64:7200:1::5"),
+                Some("wan"),
+                "auth.example.org:443",
+            )
+            .expect("denied");
+        assert_eq!(denied.network, "wan");
+        assert_eq!(denied.host, "auth.example.org");
+        // Just outside the /48 is an ordinary v6 peer.
+        assert!(p
+            .check(peer("fd63:6c64:7201::5"), Some("wan"), "x.example.org")
+            .is_none());
+        // Nothing to enforce without a route network or any policy.
+        assert!(p
+            .check(peer("fd63:6c64:7200:1::5"), None, "x.example.org")
+            .is_none());
+        assert!(PeerPolicies::new()
+            .check(peer("fd63:6c64:7200:1::5"), Some("wan"), "x.example.org")
             .is_none());
     }
 

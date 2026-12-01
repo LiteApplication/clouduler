@@ -86,9 +86,13 @@ networks:
   on the stack's own subnets and never reaches the proxy. A request to the
   stack's *own* route by hostname (`https://app.home.example.org`) goes through
   the proxy but is allowed too, on the network that route is published on.
-* Names in `host:port` entries are resolved by the node every 10 seconds (IPv4
-  only). A name that does not resolve, and has never resolved, grants nothing.
-* An IPv4 literal is accepted in both forms.
+* Names in `host:port` entries on `internal`, `private` and `public` networks are
+  resolved by the node every 10 seconds; only the IPv4 addresses become grants
+  (the overlay has no IPv6). A name that does not resolve, and has never resolved, grants nothing.
+* An IPv4 or IPv6 literal is accepted in both forms. With a port an IPv6
+  literal needs brackets (`[2001:db8::1]:443/tcp`); without one it is bare
+  (`2001:db8::1`, brackets optional). A bare literal such as `::1:80` that could be address plus port is rejected: write `[addr]:port` or `[addr]`. The overlay has no IPv6, so an IPv6 entry only does anything
+  on an `egress`, `wireguard` or `nat` network.
 * The restriction is per stack and applies to every service in it.
 * On `internal`, `private` and `public` networks, a `host:port` entry must sit
   on the network the stack's containers live on (the internal or private
@@ -117,7 +121,7 @@ Things to know before relying on it:
   network the containers live on.
 * A hostname that is not a route this cluster publishes matches nothing: the
   list limits what the proxy serves, it does not make the name reachable.
-* The firewall covers IPv4 and TCP/UDP only. Every other protocol (ICMP, SCTP)
+* The firewall covers TCP/UDP only (IPv4 on overlay networks). Every other protocol (ICMP, SCTP)
   leaving the stack is dropped; ICMP echo to the node is the one exception.
 * Name resolution (DNS) and the proxy ports stay reachable so hostnames and
   routes work at all.
@@ -151,6 +155,7 @@ networks:
       - "*.githubusercontent.com"     # any name below it, never the apex
       - "*.docker.io:443"             # a wildcard may take a port here
       - 192.0.2.10                    # an IPv4 literal, any port
+      - "[2001:db8::1]:443"            # an IPv6 literal needs brackets with a port
       - "198.51.100.7:5432"           # literal plus port
       - "registry.example.org:443/tcp"
 ```
@@ -174,8 +179,10 @@ networks:
   nothing else on the bridge. Containers are recognised by the address they
   hold on the bridge, read once a second, so a new container can reach anything
   for up to a second after it starts.
-* IPv4 and the stack's own DNS only: IPv6 is not routed out these networks, and
-  names resolved by anything other than the cluster resolver are not seen.
+* The stack's own DNS only: names resolved by anything other than the cluster
+  resolver are not seen. A name is granted both its A and AAAA answers; IPv6 is
+  routed out these networks as described in networking.md, and an IPv6 literal
+  is accepted.
 * A route this cluster publishes on a `public` network (`auth.example.org`) is
   not an outside destination for this purpose: the cluster resolver answers it
   with the node's own proxy, not from upstream, so no grant is ever made for it

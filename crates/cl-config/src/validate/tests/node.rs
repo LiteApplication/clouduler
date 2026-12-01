@@ -123,3 +123,16 @@ fn a_client_is_classified_by_its_address() {
     assert_eq!(cfg.client_network(ip("203.0.113.9")), Some("wan"));
     assert_eq!(cfg.client_network(ip("127.0.0.1")), None);
 }
+
+/// A global IPv6 client is a public-network client; ULA and link-local ones
+/// (container pool, host-local) are nobody's client.
+#[test]
+fn a_v6_client_is_public_only_when_global() {
+    let cfg = ClusterConfig::parse(BASE).unwrap();
+    let ip = |s: &str| s.parse::<std::net::IpAddr>().unwrap();
+    assert_eq!(cfg.client_network(ip("2001:db8::9")), Some("wan"));
+    assert_eq!(cfg.client_network(ip("fd63:6c64:7200:1::5")), None);
+    assert_eq!(cfg.client_network(ip("fd00::1")), None);
+    assert_eq!(cfg.client_network(ip("fe80::1")), None);
+    assert_eq!(cfg.client_network(ip("::1")), None);
+}

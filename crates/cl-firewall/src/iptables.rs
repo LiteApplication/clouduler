@@ -18,6 +18,7 @@
 
 use std::io::Write;
 use std::process::{Command, Stdio};
+use std::sync::OnceLock;
 
 use crate::error::{FirewallError, Result};
 
@@ -60,6 +61,9 @@ pub struct Jump {
     /// `first` jumps does not order them (whichever was applied last sits on
     /// top), so a chain whose verdicts the other would pre-empt names it here.
     pub before: Option<String>,
+    /// Like `before`, for every clouduler chain whose name starts with this
+    /// (the per-bridge egress and nat66 chains have dynamic names).
+    pub before_prefix: Option<String>,
 }
 
 impl Jump {
@@ -70,7 +74,13 @@ impl Jump {
             chain: chain.to_string(),
             first,
             before: None,
+            before_prefix: None,
         }
+    }
+
+    pub fn before_prefix(mut self, prefix: &str) -> Self {
+        self.before_prefix = Some(prefix.to_string());
+        self
     }
 
     pub fn before(mut self, chain: &str) -> Self {
@@ -79,8 +89,51 @@ impl Jump {
     }
 }
 
+/// Which netfilter a plan is for. IPv4 and IPv6 rules live in separate
+/// kernel tables behind separate binaries, so the same chain name may exist in
+/// both without clashing.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Family {
+    #[default]
+    V4,
+    V6,
+}
+
+impl Family {
+    pub fn iptables(self) -> &'static str {
+        match self {
+            Family::V4 => "iptables",
+            Family::V6 => "ip6tables",
+        }
+    }
+
+    pub fn iptables_restore(self) -> &'static str {
+        match self {
+            Family::V4 => "iptables-restore",
+            Family::V6 => "ip6tables-restore",
+        }
+    }
+}
+
+/// Whether `ip6tables` works on this host, checked once. A host without it
+/// (no binary, or a kernel without ip6 netfilter) is simply v4-only: callers
+/// skip their v6 plans rather than fail every reconcile tick.
+pub fn ip6tables_available() -> bool {
+    static AVAILABLE: OnceLock<bool> = OnceLock::new();
+    *AVAILABLE.get_or_init(|| {
+        Command::new("ip6tables")
+            .args(["-w", "-L", "-n"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
+    })
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct IptablesPlan {
+    pub family: Family,
     pub chains: Vec<ChainSpec>,
     pub jumps: Vec<Jump>,
 }
@@ -135,6 +188,7 @@ fn jump_state(
     chain: &str,
     first: bool,
     before: Option<&str>,
+    before_prefix: Option<&str>,
 ) -> Option<bool> {
     let prefix = format!("-A {parent} ");
     let mut only_ours_before = true;
@@ -148,7 +202,9 @@ fn jump_state(
         if target == Some(chain) {
             return Some((!first || only_ours_before) && !passed_before);
         }
-        if before.is_some() && target == before {
+        if (before.is_some() && target == before)
+            || before_prefix.is_some_and(|p| target.is_some_and(|t| t.starts_with(p)))
+        {
             passed_before = true;
         }
         if !target.is_some_and(|t| t.starts_with("CLDR-")) {
@@ -185,6 +241,7 @@ pub fn jump_commands(jump: &Jump, listing: &dyn Fn(&str) -> Option<String>) -> V
             &jump.chain,
             jump.first,
             jump.before.as_deref(),
+            jump.before_prefix.as_deref(),
         );
         if *parent == target {
             match state {
@@ -223,34 +280,44 @@ fn table_args(table: &str, args: &[&str]) -> Vec<String> {
 
 pub fn apply_plan(plan: &IptablesPlan) -> Result<()> {
     if !plan.chains.is_empty() {
-        iptables_restore(&restore_payload(&plan.chains))?;
+        iptables_restore(plan.family, &restore_payload(&plan.chains))?;
     }
     for jump in &plan.jumps {
-        apply_jump(jump)?;
+        apply_jump(plan.family, jump)?;
     }
     Ok(())
 }
 
-fn apply_jump(jump: &Jump) -> Result<()> {
+fn apply_jump(family: Family, jump: &Jump) -> Result<()> {
     let table = jump.table;
-    let listing = |parent: &str| iptables_output(&table_args(table, &["-S", parent])).ok();
+    let listing =
+        |parent: &str| iptables_output_family(family, &table_args(table, &["-S", parent])).ok();
     for command in jump_commands(jump, &listing) {
-        run_iptables(&command)?;
+        run_iptables_family(family, &command)?;
     }
     Ok(())
 }
 
 pub fn run_iptables(args: &[String]) -> Result<()> {
-    iptables_output(args).map(|_| ())
+    run_iptables_family(Family::V4, args)
+}
+
+pub fn run_iptables_family(family: Family, args: &[String]) -> Result<()> {
+    iptables_output_family(family, args).map(|_| ())
 }
 
 pub fn iptables_output(args: &[String]) -> Result<String> {
-    let output = Command::new("iptables")
+    iptables_output_family(Family::V4, args)
+}
+
+pub fn iptables_output_family(family: Family, args: &[String]) -> Result<String> {
+    let bin = family.iptables();
+    let output = Command::new(bin)
         .arg("-w")
         .args(args)
         .output()
         .map_err(|e| FirewallError::Io {
-            context: format!("iptables -w {}", args.join(" ")),
+            context: format!("{bin} -w {}", args.join(" ")),
             source: e,
         })?;
     if output.status.success() {
@@ -258,24 +325,25 @@ pub fn iptables_output(args: &[String]) -> Result<String> {
     } else {
         Err(FirewallError::Io {
             context: format!(
-                "iptables -w {}: {}",
+                "{bin} -w {}: {}",
                 args.join(" "),
                 String::from_utf8_lossy(&output.stderr)
             ),
-            source: std::io::Error::other("iptables exited non-zero"),
+            source: std::io::Error::other(format!("{bin} exited non-zero")),
         })
     }
 }
 
-fn iptables_restore(payload: &str) -> Result<()> {
-    let mut child = Command::new("iptables-restore")
+fn iptables_restore(family: Family, payload: &str) -> Result<()> {
+    let bin = family.iptables_restore();
+    let mut child = Command::new(bin)
         .args(["-w", "--noflush"])
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| FirewallError::Io {
-            context: "iptables-restore".to_string(),
+            context: bin.to_string(),
             source: e,
         })?;
     // Dropping the handle closes the pipe, which is what tells restore the
@@ -285,7 +353,7 @@ fn iptables_restore(payload: &str) -> Result<()> {
         .take()
         .map(|mut stdin| stdin.write_all(payload.as_bytes()));
     let output = child.wait_with_output().map_err(|e| FirewallError::Io {
-        context: "iptables-restore".to_string(),
+        context: bin.to_string(),
         source: e,
     })?;
     if let Some(Err(e)) = write {
@@ -298,11 +366,8 @@ fn iptables_restore(payload: &str) -> Result<()> {
         Ok(())
     } else {
         Err(FirewallError::Io {
-            context: format!(
-                "iptables-restore: {}",
-                String::from_utf8_lossy(&output.stderr)
-            ),
-            source: std::io::Error::other("iptables-restore exited non-zero"),
+            context: format!("{bin}: {}", String::from_utf8_lossy(&output.stderr)),
+            source: std::io::Error::other(format!("{bin} exited non-zero")),
         })
     }
 }
@@ -336,16 +401,24 @@ pub fn parse_jump_deletions(listing: &str, chain: &str) -> Vec<Vec<String>> {
 }
 
 pub fn list_chains(table: &str) -> Result<Vec<String>> {
-    Ok(parse_chain_names(&iptables_output(&table_args(
-        table,
-        &["-S"],
-    ))?))
+    list_chains_family(Family::V4, table)
+}
+
+pub fn list_chains_family(family: Family, table: &str) -> Result<Vec<String>> {
+    Ok(parse_chain_names(&iptables_output_family(
+        family,
+        &table_args(table, &["-S"]),
+    )?))
 }
 
 /// Remove a chain along with every jump to it: unhook, flush, delete. A chain
 /// still referenced cannot be deleted, so the jumps go first.
 pub fn remove_chain(table: &str, chain: &str) -> Result<()> {
-    let listing = iptables_output(&table_args(table, &["-S"]))?;
+    remove_chain_family(Family::V4, table, chain)
+}
+
+pub fn remove_chain_family(family: Family, table: &str, chain: &str) -> Result<()> {
+    let listing = iptables_output_family(family, &table_args(table, &["-S"]))?;
     for deletion in parse_jump_deletions(&listing, chain) {
         let mut args = Vec::new();
         if table != "filter" {
@@ -353,10 +426,10 @@ pub fn remove_chain(table: &str, chain: &str) -> Result<()> {
             args.push(table.to_string());
         }
         args.extend(deletion);
-        run_iptables(&args)?;
+        run_iptables_family(family, &args)?;
     }
-    run_iptables(&table_args(table, &["-F", chain]))?;
-    run_iptables(&table_args(table, &["-X", chain]))
+    run_iptables_family(family, &table_args(table, &["-F", chain]))?;
+    run_iptables_family(family, &table_args(table, &["-X", chain]))
 }
 
 #[cfg(test)]
@@ -454,6 +527,22 @@ mod tests {
         assert!(
             jump_commands(&jump, &listings(&[("INPUT", "-A INPUT -j CLDR-CTN-a\n")])).is_empty()
         );
+    }
+
+    #[test]
+    fn a_jump_that_must_precede_a_prefix_is_moved_ahead_of_every_match() {
+        let jump =
+            Jump::new("filter", &["DOCKER-USER"], "CLDR-ALLOW", true).before_prefix("CLDR-FWD-");
+        let late = "-A DOCKER-USER -j CLDR-FWD-a\n-A DOCKER-USER -j CLDR-ALLOW\n";
+        assert_eq!(
+            jump_commands(&jump, &listings(&[("DOCKER-USER", late)])),
+            vec![
+                argv(&["-D", "DOCKER-USER", "-j", "CLDR-ALLOW"]),
+                argv(&["-I", "DOCKER-USER", "1", "-j", "CLDR-ALLOW"]),
+            ]
+        );
+        let ok = "-A DOCKER-USER -j CLDR-ALLOW\n-A DOCKER-USER -j CLDR-FWD-a\n";
+        assert!(jump_commands(&jump, &listings(&[("DOCKER-USER", ok)])).is_empty());
     }
 
     #[test]

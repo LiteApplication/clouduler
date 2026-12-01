@@ -13,13 +13,16 @@
 //! needs CAP_NET_ADMIN and a real `iptables` binary.
 
 use std::collections::BTreeSet;
-use std::net::{IpAddr, Ipv4Addr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::process::Command;
 
 use cl_config::{EGRESS_POOL_BASE, NAT_POOL_BASE};
-use ipnet::Ipv4Net;
+use ipnet::{Ipv4Net, Ipv6Net};
 
-use cl_firewall::egress::{egress_fwd_chain, egress_nat_chain, FWD_CHAIN_PREFIX, NAT_CHAIN_PREFIX};
+use cl_firewall::egress::{
+    egress_fwd_chain, egress_nat_chain, nat66_chain, nat66_fwd_chain, CONTAINER_V6_POOL,
+    FWD_CHAIN_PREFIX, NAT_CHAIN_PREFIX,
+};
 use cl_firewall::iptables;
 pub(crate) use cl_firewall::names::{short_name, IFNAMSIZ_USABLE};
 
@@ -60,6 +63,40 @@ pub fn egress_subnet(network: &str) -> Ipv4Net {
 pub fn nat_subnet(network: &str) -> Ipv4Net {
     let second_octet = cl_config::subnet_octet(network);
     Ipv4Net::new_assert(Ipv4Addr::new(10, NAT_POOL_BASE, second_octet, 0), 24)
+}
+
+/// First three groups of `CONTAINER_V6_POOL` (`fd63:6c64:7200::/48`), the ULA
+/// space every container bridge's IPv6 /64 is carved from.
+fn container_v6_prefix() -> [u16; 3] {
+    let [a, b, c, ..] = CONTAINER_V6_POOL.network().segments();
+    [a, b, c]
+}
+
+/// Group four of a v6 container /64: `f5NN` for egress, `f6NN` for nat, `NN`
+/// being the same per-network octet the v4 subnets use.
+fn container_subnet_v6(group_base: u16, network: &str) -> Ipv6Net {
+    let [a, b, c] = container_v6_prefix();
+    let group = group_base | u16::from(cl_config::subnet_octet(network));
+    Ipv6Net::new_assert(Ipv6Addr::new(a, b, c, group, 0, 0, 0, 0), 64)
+}
+
+/// The ULA /64 of an egress network's bridge, the v6 twin of `egress_subnet`.
+/// Node-local like the v4 one: NAT66 runs per node and there is no v6 overlay, so
+/// every node deriving the same range is harmless.
+pub fn egress_subnet_v6(network: &str) -> Ipv6Net {
+    container_subnet_v6(0xf500, network)
+}
+
+/// The ULA /64 of a nat network's docker bridge, the v6 twin of `nat_subnet`.
+pub fn nat_subnet_v6(network: &str) -> Ipv6Net {
+    container_subnet_v6(0xf600, network)
+}
+
+/// The bridge's own address in a v6 container /64: `::1`.
+pub fn gateway_v6(subnet: Ipv6Net) -> Ipv6Addr {
+    let mut octets = subnet.network().octets();
+    octets[15] = 1;
+    Ipv6Addr::from(octets)
 }
 
 pub fn egress_gateway(subnet: Ipv4Net) -> Ipv4Addr {
@@ -130,6 +167,9 @@ pub struct Wanted {
     pub container_networks: BTreeSet<String>,
     /// Their routing tables (`container_net::container_tables`, both of each).
     pub container_tables: BTreeSet<u32>,
+    /// Bridges of nat networks that carry NAT66 chains (the docker bridge
+    /// names, which are not `clex-` ones and so are not in `bridges`).
+    pub nat_bridges: BTreeSet<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -144,20 +184,38 @@ pub struct HostObjects {
     pub filter_chains: Vec<String>,
     pub nat_chains: Vec<String>,
     pub policy_rules: Vec<PolicyRule>,
+    /// The `ip -6 rule` ones; empty on a host without `ip6tables`.
+    pub policy_rules_v6: Vec<PolicyRule>,
     pub bridges: Vec<String>,
     pub wg_links: Vec<String>,
     pub mangle_chains: Vec<String>,
     pub raw_chains: Vec<String>,
     pub container_rules: Vec<crate::container_net::IpRule>,
     pub container_links: Vec<String>,
+    /// Chains of the `ip6tables` filter and nat tables. Empty on a host
+    /// without `ip6tables`.
+    pub v6_filter_chains: Vec<String>,
+    pub v6_nat_chains: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SweepAction {
-    RemoveChain { table: &'static str, chain: String },
+    RemoveChain {
+        table: &'static str,
+        chain: String,
+    },
+    /// The same, in `ip6tables`.
+    RemoveChain6 {
+        table: &'static str,
+        chain: String,
+    },
     DelRule(PolicyRule),
+    /// The same, in `ip -6 rule`.
+    DelRule6(PolicyRule),
     DelIpRule(crate::container_net::IpRule),
     FlushTable(u32),
+    /// The same, for the IPv6 routes of the table.
+    FlushTable6(u32),
     DelLink(String),
 }
 
@@ -194,6 +252,13 @@ pub fn plan_sweep(host: &HostObjects, wanted: &Wanted) -> Vec<SweepAction> {
             wanted_chains.insert(chain);
         }
     }
+    // The v6 chains share the names of the v4 egress and wireguard ones, plus
+    // NAT66's own for nat bridges.
+    let mut wanted_chains_v6 = wanted_chains.clone();
+    for bridge in &wanted.nat_bridges {
+        wanted_chains_v6.insert(nat66_chain(bridge));
+        wanted_chains_v6.insert(nat66_fwd_chain(bridge));
+    }
 
     let mut actions = Vec::new();
     for (table, chains) in [
@@ -212,6 +277,20 @@ pub fn plan_sweep(host: &HostObjects, wanted: &Wanted) -> Vec<SweepAction> {
         }
     }
 
+    for (table, chains) in [
+        ("filter", &host.v6_filter_chains),
+        ("nat", &host.v6_nat_chains),
+    ] {
+        for chain in chains {
+            if is_swept_chain(chain) && !wanted_chains_v6.contains(chain) {
+                actions.push(SweepAction::RemoveChain6 {
+                    table,
+                    chain: chain.clone(),
+                });
+            }
+        }
+    }
+
     let mut flushed = BTreeSet::new();
     for rule in &host.policy_rules {
         if rule.priority == POLICY_RULE_PRIORITY
@@ -221,6 +300,20 @@ pub fn plan_sweep(host: &HostObjects, wanted: &Wanted) -> Vec<SweepAction> {
             actions.push(SweepAction::DelRule(rule.clone()));
             if flushed.insert(rule.table) {
                 actions.push(SweepAction::FlushTable(rule.table));
+            }
+        }
+    }
+
+    // The v6 policy rules of egress bridges, same conditions, own tables.
+    let mut flushed6 = BTreeSet::new();
+    for rule in &host.policy_rules_v6 {
+        if rule.priority == POLICY_RULE_PRIORITY
+            && rule.iif.starts_with("clex-")
+            && !wanted.bridges.contains(&rule.iif)
+        {
+            actions.push(SweepAction::DelRule6(rule.clone()));
+            if flushed6.insert(rule.table) {
+                actions.push(SweepAction::FlushTable6(rule.table));
             }
         }
     }
@@ -297,6 +390,19 @@ pub fn plan_stale_rules(rules: &[PolicyRule], bridge: &str, table: u32) -> Vec<S
     actions
 }
 
+/// [`plan_stale_rules`] for the `ip -6 rule` side: the same decision, carried
+/// out against the v6 rules and routing table.
+pub fn plan_stale_rules_v6(rules: &[PolicyRule], bridge: &str, table: u32) -> Vec<SweepAction> {
+    plan_stale_rules(rules, bridge, table)
+        .into_iter()
+        .map(|action| match action {
+            SweepAction::DelRule(rule) => SweepAction::DelRule6(rule),
+            SweepAction::FlushTable(table) => SweepAction::FlushTable6(table),
+            other => other,
+        })
+        .collect()
+}
+
 /// Parse `ip rule show`: `5100:\tfrom all iif clex-vpn lookup 5123`.
 pub fn parse_policy_rules(output: &str) -> Vec<PolicyRule> {
     output
@@ -341,6 +447,14 @@ pub fn scan_host() -> Result<HostObjects> {
         .collect(),
         ..HostObjects::default()
     };
+    if iptables::ip6tables_available() {
+        host.v6_filter_chains = iptables::list_chains_family(iptables::Family::V6, "filter")?;
+        host.v6_nat_chains = iptables::list_chains_family(iptables::Family::V6, "nat")?;
+        // Best effort: a host whose `ip -6` fails simply has no v6 rules to sweep.
+        if let Ok(rules6) = Command::new("ip").args(["-6", "rule", "show"]).output() {
+            host.policy_rules_v6 = parse_policy_rules(&String::from_utf8_lossy(&rules6.stdout));
+        }
+    }
     if let Ok(entries) = std::fs::read_dir("/sys/class/net") {
         for entry in entries.flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
@@ -375,9 +489,28 @@ pub fn run_sweep(actions: &[SweepAction]) -> SweepReport {
                 format!("{table} chain {chain}"),
                 iptables::remove_chain(table, chain).map_err(NetError::from),
             ),
+            SweepAction::RemoveChain6 { table, chain } => (
+                format!("ip6 {table} chain {chain}"),
+                iptables::remove_chain_family(iptables::Family::V6, table, chain)
+                    .map_err(NetError::from),
+            ),
             SweepAction::DelRule(rule) => (
                 format!("ip rule for {}", rule.iif),
                 run_ip(&[
+                    "rule",
+                    "del",
+                    "iif",
+                    &rule.iif,
+                    "lookup",
+                    &rule.table.to_string(),
+                    "priority",
+                    &rule.priority.to_string(),
+                ]),
+            ),
+            SweepAction::DelRule6(rule) => (
+                format!("ip -6 rule for {}", rule.iif),
+                run_ip(&[
+                    "-6",
                     "rule",
                     "del",
                     "iif",
@@ -397,6 +530,10 @@ pub fn run_sweep(actions: &[SweepAction]) -> SweepReport {
             SweepAction::FlushTable(table) => (
                 format!("routing table {table}"),
                 run_ip(&["route", "flush", "table", &table.to_string()]),
+            ),
+            SweepAction::FlushTable6(table) => (
+                format!("ipv6 routing table {table}"),
+                run_ip(&["-6", "route", "flush", "table", &table.to_string()]),
             ),
             SweepAction::DelLink(name) => (format!("link {name}"), run_ip(&["link", "del", name])),
         };
@@ -433,6 +570,54 @@ fn run_ip(args: &[&str]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn v6_subnets_are_ula_slash_64s_keyed_by_the_v4_octet() {
+        let octet = cl_config::subnet_octet("vpn");
+        let e = egress_subnet_v6("vpn");
+        let n = nat_subnet_v6("vpn");
+        assert_eq!(e.prefix_len(), 64);
+        assert_eq!(
+            e.network(),
+            Ipv6Addr::new(
+                0xfd63,
+                0x6c64,
+                0x7200,
+                0xf500 | u16::from(octet),
+                0,
+                0,
+                0,
+                0
+            )
+        );
+        assert_eq!(
+            n.network(),
+            Ipv6Addr::new(
+                0xfd63,
+                0x6c64,
+                0x7200,
+                0xf600 | u16::from(octet),
+                0,
+                0,
+                0,
+                0
+            )
+        );
+        assert_ne!(e, n);
+        assert_eq!(
+            gateway_v6(e),
+            Ipv6Addr::new(
+                0xfd63,
+                0x6c64,
+                0x7200,
+                0xf500 | u16::from(octet),
+                0,
+                0,
+                0,
+                1
+            )
+        );
+    }
     use cl_firewall::egress::{
         container_pools, overlay_pool, CONTAINER_INPUT_CHAIN, OVERLAY_SNAT_CHAIN,
     };
@@ -553,6 +738,75 @@ mod tests {
     }
 
     #[test]
+    fn the_v6_sweep_removes_dead_bridge_rules_and_their_tables() {
+        let host = HostObjects {
+            policy_rules_v6: parse_policy_rules(
+                "5100:\tfrom all iif clex-live lookup 5001\n\
+                 5100:\tfrom all iif clex-dead lookup 5002\n\
+                 5100:\tfrom all iif eth9 lookup 5003\n",
+            ),
+            ..HostObjects::default()
+        };
+        let actions = plan_sweep(&host, &wanted());
+        let dead = PolicyRule {
+            priority: 5100,
+            iif: "clex-dead".into(),
+            table: 5002,
+        };
+        assert_eq!(
+            actions,
+            vec![SweepAction::DelRule6(dead), SweepAction::FlushTable6(5002)]
+        );
+    }
+
+    #[test]
+    fn stale_v6_rules_are_planned_as_v6_actions() {
+        let rules = parse_policy_rules("5100:\tfrom all iif clex-live lookup 5777\n");
+        let actions = plan_stale_rules_v6(&rules, "clex-live", 5001);
+        assert!(matches!(actions[0], SweepAction::DelRule6(_)));
+        assert_eq!(actions[1], SweepAction::FlushTable6(5777));
+    }
+
+    #[test]
+    fn the_v6_sweep_removes_only_unwanted_prefixed_chains() {
+        let live = egress_bridge_name("live");
+        let dead = egress_bridge_name("dead");
+        let host = HostObjects {
+            v6_filter_chains: vec![
+                egress_fwd_chain(&live),
+                egress_fwd_chain(&dead),
+                nat66_fwd_chain("br-live"),
+                nat66_fwd_chain("br-dead"),
+                CONTAINER_INPUT_CHAIN.into(),
+                "DOCKER-USER".into(),
+            ],
+            v6_nat_chains: vec![egress_nat_chain(&dead), nat66_chain("br-live")],
+            ..HostObjects::default()
+        };
+        let wanted = Wanted {
+            nat_bridges: ["br-live".to_string()].into(),
+            ..wanted()
+        };
+        assert_eq!(
+            plan_sweep(&host, &wanted),
+            vec![
+                SweepAction::RemoveChain6 {
+                    table: "filter",
+                    chain: egress_fwd_chain(&dead)
+                },
+                SweepAction::RemoveChain6 {
+                    table: "filter",
+                    chain: nat66_fwd_chain("br-dead")
+                },
+                SweepAction::RemoveChain6 {
+                    table: "nat",
+                    chain: egress_nat_chain(&dead)
+                },
+            ]
+        );
+    }
+
+    #[test]
     fn a_stale_rule_on_a_wanted_bridge_is_removed_with_its_table() {
         let rules = parse_policy_rules(
             "5100:\tfrom all iif clex-live lookup 5001\n\
@@ -627,9 +881,9 @@ mod tests {
     fn the_sweep_orders_chains_before_rules_before_links() {
         let actions = plan_sweep(&host(), &wanted());
         let rank = |a: &SweepAction| match a {
-            SweepAction::RemoveChain { .. } => 0,
-            SweepAction::DelRule(_) | SweepAction::DelIpRule(_) => 1,
-            SweepAction::FlushTable(_) => 2,
+            SweepAction::RemoveChain { .. } | SweepAction::RemoveChain6 { .. } => 0,
+            SweepAction::DelRule(_) | SweepAction::DelRule6(_) | SweepAction::DelIpRule(_) => 1,
+            SweepAction::FlushTable(_) | SweepAction::FlushTable6(_) => 2,
             SweepAction::DelLink(_) => 3,
         };
         assert!(actions.windows(2).all(|w| rank(&w[0]) <= rank(&w[1])));
