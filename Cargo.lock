@@ -895,7 +895,7 @@ dependencies = [
 
 [[package]]
 name = "cl-config"
-version = "0.24.1"
+version = "0.24.2"
 dependencies = [
  "hcl-rs",
  "humantime-serde",
@@ -913,7 +913,7 @@ dependencies = [
 
 [[package]]
 name = "cl-daemon"
-version = "0.24.1"
+version = "0.24.2"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1066,7 +1066,7 @@ dependencies = [
 
 [[package]]
 name = "cl-net"
-version = "0.22.1"
+version = "0.24.2"
 dependencies = [
  "async-trait",
  "cl-config",
@@ -1276,7 +1276,7 @@ checksum = "1c133bc6a41be0d194c306b5506d15e6feeea7b1d6604bd3f8310dfb2ca96486"
 
 [[package]]
 name = "clouduler"
-version = "0.24.1"
+version = "0.24.2"
 dependencies = [
  "anyhow",
  "cl-api",
