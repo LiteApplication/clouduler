@@ -42,7 +42,12 @@ pub fn start(
     tokio::spawn(async move { run(cluster, cfg, node_name, dialer).await })
 }
 
-async fn run(cluster: Arc<ClusterNode>, boot_cfg: ClusterConfig, node_name: String, dialer: Dialer) {
+async fn run(
+    cluster: Arc<ClusterNode>,
+    boot_cfg: ClusterConfig,
+    node_name: String,
+    dialer: Dialer,
+) {
     let routes = Routes::new();
     // Keyed by port, protocol *and* proxy-protocol setting: see the loop body.
     let mut listening: BTreeMap<(u16, Protocol, bool), tokio::task::JoinHandle<()>> =
@@ -226,8 +231,13 @@ fn desired(
 
 /// Whether `local_node` currently runs the service, which is what an
 /// `all_nodes: false` entry needs to be bound here.
-fn binds_here(state: &ClusterState, placement: &crate::placement::ServicePlacement, local_node: &str) -> bool {
-    crate::placement::service_nodes(state, &placement.stack, &placement.service).contains(local_node)
+fn binds_here(
+    state: &ClusterState,
+    placement: &crate::placement::ServicePlacement,
+    local_node: &str,
+) -> bool {
+    crate::placement::service_nodes(state, &placement.stack, &placement.service)
+        .contains(local_node)
 }
 
 #[cfg(test)]
@@ -266,7 +276,10 @@ mod tests {
 
     #[test]
     fn an_all_nodes_false_port_binds_only_where_the_container_runs() {
-        let spec = SPEC.replace("published: 2222", "published: 2222\n          all_nodes: false");
+        let spec = SPEC.replace(
+            "published: 2222",
+            "published: 2222\n          all_nodes: false",
+        );
         let state = state_with(&spec, 1);
         assert!(desired(&state, &cluster_config(), "n1").contains_key(&(2222, Protocol::Tcp)));
         assert!(desired(&state, &cluster_config(), "n2").is_empty());
