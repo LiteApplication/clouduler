@@ -72,3 +72,23 @@ services:
     let err = StackFile::parse(raw).unwrap_err();
     assert!(err.to_string().contains("already published by"));
 }
+
+#[test]
+fn expose_ports_may_be_shared_only_when_all_nodes_is_false() {
+    let spec = |a: &str, b: &str| {
+        format!(
+            "services:\n  a:\n    image: x\n    x-clouduler:\n      expose:\n        - {{ port: 22, published: 2222, network: lan{a} }}\n  b:\n    image: x\n    x-clouduler:\n      expose:\n        - {{ port: 22, published: 2222, network: lan{b} }}\n"
+        )
+    };
+    let local = ", all_nodes: false";
+    let cluster = ClusterConfig::parse(include_str!("../../../../../../examples/cluster.yaml"))
+        .expect("reference cluster is valid");
+    StackFile::parse(&spec(local, local))
+        .unwrap()
+        .validate(&cluster)
+        .unwrap();
+    for (a, b) in [("", ""), (local, ""), ("", local)] {
+        let err = StackFile::parse(&spec(a, b)).unwrap_err();
+        assert!(err.to_string().contains("already published by"), "{err}");
+    }
+}

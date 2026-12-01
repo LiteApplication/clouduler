@@ -192,7 +192,9 @@ impl StackFile {
     }
 
     pub(super) fn validate_no_duplicate_ports(&self) -> Result<()> {
-        let mut seen: BTreeMap<(Protocol, u16), String> = BTreeMap::new();
+        // The bool is true for an expose entry bound on only the nodes running its container
+        // (`all_nodes: false`); two of those may share a port, as each node binds just its own.
+        let mut seen: BTreeMap<(Protocol, u16), (String, bool)> = BTreeMap::new();
 
         for (name, svc) in &self.services {
             for (idx, port) in svc.ports.iter().enumerate() {
@@ -201,7 +203,8 @@ impl StackFile {
                 };
                 for p in published.start..=published.end {
                     let at = format!("services.{name}.ports[{idx}]");
-                    if let Some(existing) = seen.insert((port.protocol, p), at.clone()) {
+                    if let Some(existing) = seen.insert((port.protocol, p), (at.clone(), false)) {
+                        let (existing, _) = existing;
                         return Err(ConfigError::invalid(
                             at,
                             format!(
@@ -215,16 +218,20 @@ impl StackFile {
             if let Some(ext) = &svc.x_clouduler {
                 for (idx, expose) in ext.expose.iter().enumerate() {
                     let at = format!("services.{name}.x-clouduler.expose[{idx}]");
-                    if let Some(existing) =
-                        seen.insert((expose.protocol, expose.published), at.clone())
-                    {
-                        return Err(ConfigError::invalid(
-                            at,
-                            format!(
-                                "port {}/{} is already published by {existing}",
-                                expose.published, expose.protocol
-                            ),
-                        ));
+                    let local_only = !expose.all_nodes;
+                    if let Some((existing, existing_local)) = seen.insert(
+                        (expose.protocol, expose.published),
+                        (at.clone(), local_only),
+                    ) {
+                        if !(local_only && existing_local) {
+                            return Err(ConfigError::invalid(
+                                at,
+                                format!(
+                                    "port {}/{} is already published by {existing}",
+                                    expose.published, expose.protocol
+                                ),
+                            ));
+                        }
                     }
                     // Rejected rather than ignored: silently dropping it would leave someone
                     // believing the backend sees real client addresses.

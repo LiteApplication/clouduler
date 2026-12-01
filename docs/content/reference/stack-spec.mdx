@@ -380,7 +380,7 @@ The format is `invalid config at PATH: MESSAGE`, where PATH is a dotted path suc
 - `env_file is not supported in a stack file; move its entries into environment, or paste it in the web UI's stack editor to import it`
 - `network NET is not declared in this stack's top-level networks`
 - `no service named DEP in this stack`, `a service cannot depend on itself`, `dependency cycle: a -> b -> a`
-- `port P/PROTO is already published by services.X.ports[I]`
+- `port P/PROTO is already published by services.X.ports[I]` (two `expose` entries may share a published port only if both set `all_nodes: false`)
 - `bind mounts are not supported, volumes must live on a drive so they can be replicated and migrated`
 - `"SRC" must use drive/volume syntax, e.g. fast/gitlab-data`
 - `mode: ingress is not supported, clouduler has no swarm-style ingress mesh; ...`
