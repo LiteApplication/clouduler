@@ -217,8 +217,7 @@ impl Orchestrator {
                         continue;
                     }
                 }
-                self.restart_one(&mut run, &name, &state).await;
-                return self.save(run, revision).await;
+                return self.restart_one(&mut run, &name, &state, revision).await;
             }
         }
         if waiting_for_ui {
@@ -387,12 +386,16 @@ impl Orchestrator {
         }
     }
 
+    /// Records `Restarting` in the run *before* asking the node, so a request that got through
+    /// but whose bookkeeping then failed (quorum lost as the node went down) is never sent twice.
+    /// Saves the run itself: nothing is sent unless the save went through.
     async fn restart_one(
         &self,
         run: &mut UpdateRunState,
         name: &str,
         state: &cl_raft::ClusterState,
-    ) {
+        revision: u64,
+    ) -> Result<(), String> {
         // Already on the target binary: a restart would prove nothing (the
         // hash cannot change) and only risks quorum, so skip it. This is also
         // what keeps `check_restart_progress` honest: it confirms a restart
@@ -407,35 +410,59 @@ impl Orchestrator {
                     node = name,
                     "already running the target binary, not restarting"
                 );
-                return;
+                return self.save(run.clone(), revision).await;
             }
         }
         let Some(base_url) = peers::base_url(&self.cluster_config, name) else {
             run.fail(format!("no address on record for {name}"), now());
-            return;
+            return self.save(run.clone(), revision).await;
         };
         let Some(key) = self.cluster_key.borrow().clone() else {
             run.fail(
                 "this node has no cluster key to sign the restart request with",
                 now(),
             );
-            return;
+            return self.save(run.clone(), revision).await;
         };
+        run.per_node.insert(name.to_string(), NodePhase::Restarting);
+        run.restart_started_at = Some(now());
+        run.restart_prev_started_at = state.nodes.get(name).map(|n| n.started_at);
+        self.save(run.clone(), revision).await?;
         match internal_client::trigger_restart(&self.http, &base_url, &key).await {
             Ok(()) => {
-                run.per_node.insert(name.to_string(), NodePhase::Restarting);
-                run.restart_started_at = Some(now());
-                run.restart_prev_started_at = state.nodes.get(name).map(|n| n.started_at);
                 info!(node = name, "triggered restart");
+                Ok(())
             }
-            Err(e) => {
-                run.per_node.insert(
-                    name.to_string(),
-                    NodePhase::RestartFailed { reason: e.clone() },
-                );
-                run.fail(format!("could not trigger restart on {name}: {e}"), now());
-            }
+            Err(e) => self.restart_request_failed(name, e).await,
         }
+    }
+
+    /// The restart request errored after `Restarting` was stored. The node may still have taken
+    /// it (the answer can be lost as it shuts down), so only a node that is up and has not
+    /// restarted counts as a failure; otherwise `check_restart_progress` decides, and times out.
+    async fn restart_request_failed(&self, name: &str, error: String) -> Result<(), String> {
+        let state = self.cluster.snapshot().await;
+        let Some((mut run, revision)) = load_run_revision(&state) else {
+            return Ok(());
+        };
+        if run.per_node.get(name) != Some(&NodePhase::Restarting) {
+            return Ok(());
+        }
+        if restart_may_have_happened(&state, &run, name) {
+            warn!(node = name, %error, "restart request failed but the node is down or restarted, waiting for it");
+            return Ok(());
+        }
+        run.per_node.insert(
+            name.to_string(),
+            NodePhase::RestartFailed {
+                reason: error.clone(),
+            },
+        );
+        run.fail(
+            format!("could not trigger restart on {name}: {error}"),
+            now(),
+        );
+        self.save(run, revision).await
     }
 
     fn leader_name(&self, state: &cl_raft::ClusterState) -> Option<String> {
@@ -476,6 +503,20 @@ fn restarted(node: &NodeState, run: &UpdateRunState) -> bool {
         || run
             .restart_prev_started_at
             .is_none_or(|prev| node.started_at > prev)
+}
+
+/// Whether `name` may have taken the restart `run` asked of it: it is unreachable now, or it has
+/// started since the request.
+fn restart_may_have_happened(
+    state: &cl_raft::ClusterState,
+    run: &UpdateRunState,
+    name: &str,
+) -> bool {
+    state.unreachable.contains(name)
+        || match (state.nodes.get(name), run.restart_prev_started_at) {
+            (Some(node), Some(prev)) => node.started_at > prev,
+            _ => false,
+        }
 }
 
 /// Whether `node` serves the ui `run` rolls out. Workers serve none, and a release without a
@@ -569,6 +610,26 @@ mod tests {
         assert!(!restarted(&n, &run));
         n.started_at = 160;
         assert!(restarted(&n, &run));
+    }
+
+    #[test]
+    fn a_failed_restart_request_is_inconclusive_for_a_node_that_is_down_or_restarted() {
+        let mut run = UpdateRunState::new("r".into(), [], 0);
+        run.restart_prev_started_at = Some(100);
+        let mut n = node("n1", Role::Worker, "x86_64");
+        n.started_at = 100;
+        let mut state = cl_raft::ClusterState::default();
+        state.nodes.insert("n1".into(), n.clone());
+        // Up and not restarted: the request really failed.
+        assert!(!restart_may_have_happened(&state, &run, "n1"));
+        // Down: the request may have got through before it went away.
+        state.unreachable.insert("n1".into());
+        assert!(restart_may_have_happened(&state, &run, "n1"));
+        // Back up with a later start.
+        state.unreachable.clear();
+        n.started_at = 160;
+        state.nodes.insert("n1".into(), n);
+        assert!(restart_may_have_happened(&state, &run, "n1"));
     }
 
     #[test]
