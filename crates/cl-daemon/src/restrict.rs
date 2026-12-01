@@ -13,7 +13,7 @@ use std::net::Ipv4Addr;
 use std::time::Duration;
 
 use cl_config::{qualify, AllowedHost, AllowedTarget, ClusterConfig, StackFile};
-use cl_net::restrict::{PortGrant, Restriction};
+use cl_firewall::restrict::{PortGrant, Restriction};
 use cl_net::Allocations;
 use cl_proxy::{HostAllow, StackPolicy};
 use cl_raft::state::ClusterState;

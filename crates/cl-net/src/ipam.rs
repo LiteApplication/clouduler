@@ -17,7 +17,7 @@ use crate::error::{NetError, Result};
 /// Default overlay pool, carved into per-network `/24`s. Away from common RFC1918 LAN ranges so the default never needs touching.
 pub const DEFAULT_OVERLAY_POOL: &str = "10.244.0.0/16";
 
-pub const DEFAULT_OVERLAY_NET: Ipv4Net = Ipv4Net::new_assert(Ipv4Addr::new(10, 244, 0, 0), 16);
+pub const DEFAULT_OVERLAY_NET: Ipv4Net = cl_firewall::egress::OVERLAY_POOL;
 
 pub const DEFAULT_SUBNET_PREFIX: u8 = 24;
 

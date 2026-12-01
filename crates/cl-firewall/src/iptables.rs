@@ -19,7 +19,7 @@
 use std::io::Write;
 use std::process::{Command, Stdio};
 
-use crate::error::{NetError, Result};
+use crate::error::{FirewallError, Result};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChainSpec {
@@ -249,14 +249,14 @@ pub fn iptables_output(args: &[String]) -> Result<String> {
         .arg("-w")
         .args(args)
         .output()
-        .map_err(|e| NetError::Io {
+        .map_err(|e| FirewallError::Io {
             context: format!("iptables -w {}", args.join(" ")),
             source: e,
         })?;
     if output.status.success() {
         Ok(String::from_utf8_lossy(&output.stdout).into_owned())
     } else {
-        Err(NetError::Io {
+        Err(FirewallError::Io {
             context: format!(
                 "iptables -w {}: {}",
                 args.join(" "),
@@ -274,7 +274,7 @@ fn iptables_restore(payload: &str) -> Result<()> {
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| NetError::Io {
+        .map_err(|e| FirewallError::Io {
             context: "iptables-restore".to_string(),
             source: e,
         })?;
@@ -284,12 +284,12 @@ fn iptables_restore(payload: &str) -> Result<()> {
         .stdin
         .take()
         .map(|mut stdin| stdin.write_all(payload.as_bytes()));
-    let output = child.wait_with_output().map_err(|e| NetError::Io {
+    let output = child.wait_with_output().map_err(|e| FirewallError::Io {
         context: "iptables-restore".to_string(),
         source: e,
     })?;
     if let Some(Err(e)) = write {
-        return Err(NetError::Io {
+        return Err(FirewallError::Io {
             context: "writing iptables-restore input".to_string(),
             source: e,
         });
@@ -297,7 +297,7 @@ fn iptables_restore(payload: &str) -> Result<()> {
     if output.status.success() {
         Ok(())
     } else {
-        Err(NetError::Io {
+        Err(FirewallError::Io {
             context: format!(
                 "iptables-restore: {}",
                 String::from_utf8_lossy(&output.stderr)

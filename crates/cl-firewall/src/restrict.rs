@@ -10,7 +10,7 @@
 //! * [`FORWARD_CHAIN`] (`filter`, first in `DOCKER-USER`): packets routed
 //!   through the host. The stack's own subnets, replies and `host:port`
 //!   grants return to the normal rules; the rest is dropped.
-//! * `CLDR-IN` rules (see `egress::container_input_plan`): packets addressed
+//! * `CLDR-IN` rules (see `crate::egress::container_input_plan`): packets addressed
 //!   to the host itself. Only DNS, the proxy and ICMP echo, plus explicit
 //!   grants on ports clouduler already publishes.
 //! * [`REDIRECT_CHAIN`] (`nat`, first in `PREROUTING`): proxy traffic to

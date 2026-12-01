@@ -113,7 +113,7 @@ pub fn start(
 /// The ranges the relay may dial into: the overlay pool, plus the subnet of every managed
 /// network (a container there is as much a relay target as one on a stack overlay).
 fn relay_pools(cfg: &ClusterConfig) -> Vec<IpNet> {
-    let mut allowed = vec![IpNet::V4(cl_net::egress::overlay_pool())];
+    let mut allowed = vec![IpNet::V4(cl_firewall::egress::overlay_pool())];
     allowed.extend(
         cfg.managed_networks()
             .into_iter()
@@ -165,7 +165,7 @@ web: {{ address: cloud, network: internal }}
         let plain = cfg("10.10.0.0/24", "10.10.0.1");
         assert_eq!(
             relay_pools(&plain),
-            vec![IpNet::V4(cl_net::egress::overlay_pool())]
+            vec![IpNet::V4(cl_firewall::egress::overlay_pool())]
         );
         let mut live = plain;
         live.networks.insert(

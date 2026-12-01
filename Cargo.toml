@@ -7,6 +7,7 @@ members = [
     "crates/cl-config",
     "crates/cl-daemon",
     "crates/cl-docker",
+    "crates/cl-firewall",
     "crates/cl-dockerapi",
     "crates/cl-dns",
     "crates/cl-init",
@@ -39,6 +40,7 @@ cl-dns = { path = "crates/cl-dns" }
 cl-docker = { path = "crates/cl-docker" }
 cl-dockerapi = { path = "crates/cl-dockerapi" }
 cl-drive = { path = "crates/cl-drive" }
+cl-firewall = { path = "crates/cl-firewall" }
 cl-init = { path = "crates/cl-init" }
 cl-net = { path = "crates/cl-net" }
 cl-proxy = { path = "crates/cl-proxy" }

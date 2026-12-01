@@ -294,7 +294,7 @@ attached keeps its bridge and kill-switch until they are gone.
 
 A stack that declares `allowed` on its overlay network (`docs/stacks.md`,
 "Restricting what a stack can reach") has its containers held in by the host
-firewall. This is `cl_net::restrict`; `crates/cl-daemon/src/restrict.rs` derives
+firewall. This is `cl_firewall::restrict`; `crates/cl-daemon/src/restrict.rs` derives
 the inputs from replicated state, so every node computes the same rules. Per
 packet the kernel evaluates a short rule list and clouduler does nothing. When
 no stack uses the feature the chains below do not exist.
@@ -661,7 +661,7 @@ Reaching a node *other than the local one* also needs a source NAT, because
 overlay networks are created with docker's own masquerade off and the
 underlay drops a packet that still carries an overlay source address. Every
 node therefore keeps a `CLDR-OVL-SNAT` chain in `nat/POSTROUTING`
-(`cl_net::egress::overlay_snat_plan`, applied by the egress reconcile loop)
+(`cl_firewall::egress::overlay_snat_plan`, applied by the egress reconcile loop)
 that masquerades only the overlay pool towards the *other* nodes' internal
 addresses, so the remote proxy sees this node's internal address and the
 network gate lets it through. This applies to every overlay container, not

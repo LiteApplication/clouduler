@@ -32,21 +32,22 @@ use anyhow::{Context, Result};
 use cl_api::wireguard::{wireguard_secret_name, WireguardIngressStore};
 use cl_config::{ClusterConfig, InterfaceAddress, NetworkKind, NodeAddress, Protocol};
 use cl_docker::{Docker, NetworkSpec};
-use cl_net::egress::{
-    container_input_plan, container_pools, egress_bridge_name, egress_docker_name, egress_gateway,
-    egress_iptables_plan, egress_subnet, ensure_egress_bridge, nat_docker_name, nat_subnet,
-    overlay_pool, overlay_snat_plan, HostServices, Wanted,
+use cl_firewall::egress::{
+    container_input_plan, container_pools, egress_iptables_plan, overlay_pool, overlay_snat_plan,
+    HostServices,
 };
-use cl_net::iptables::apply_plan;
-use cl_net::restrict::{
+use cl_firewall::iptables::apply_plan;
+use cl_firewall::restrict::{
     forward_plan_with_wan, redirect_plan, Restriction, WanRestriction, FORWARD_CHAIN,
     REDIRECT_CHAIN,
 };
-use cl_net::vxlan::Overlay;
-use cl_net::wireguard::{
-    ensure_wireguard_interface, parse_wg_quick, wireguard_ingress_iptables_plan, IngressRule,
-    WireguardConfig,
+use cl_firewall::wireguard::{wireguard_ingress_iptables_plan, IngressRule};
+use cl_net::egress::{
+    egress_bridge_name, egress_docker_name, egress_gateway, egress_subnet, ensure_egress_bridge,
+    nat_docker_name, nat_subnet, Wanted,
 };
+use cl_net::vxlan::Overlay;
+use cl_net::wireguard::{ensure_wireguard_interface, parse_wg_quick, WireguardConfig};
 use cl_raft::node::ClusterNode;
 use cl_secret::{ClusterKey, Sealed};
 use tracing::{debug, info, warn};
@@ -281,7 +282,7 @@ pub fn start(
 }
 
 /// Keeps containers from reaching the host's own listeners. See
-/// `cl_net::egress::container_input_plan` for exactly what is let through.
+/// `cl_firewall::egress::container_input_plan` for exactly what is let through.
 async fn ensure_container_input(
     state: &cl_raft::state::ClusterState,
     cfg: &ClusterConfig,
@@ -403,11 +404,11 @@ async fn ensure_restrictions(
         }
         tokio::task::spawn_blocking(|| {
             for (table, chain) in [("filter", FORWARD_CHAIN), ("nat", REDIRECT_CHAIN)] {
-                if cl_net::iptables::list_chains(table)?
+                if cl_firewall::iptables::list_chains(table)?
                     .iter()
                     .any(|c| c == chain)
                 {
-                    cl_net::iptables::remove_chain(table, chain)?;
+                    cl_firewall::iptables::remove_chain(table, chain)?;
                 }
             }
             Ok::<_, cl_net::NetError>(())
@@ -459,7 +460,7 @@ async fn ensure_restrictions(
 
 /// Keeps an overlay container able to reach the other nodes' addresses on
 /// the internal network, where each node's reverse proxy answers. See
-/// `cl_net::egress::overlay_snat_plan` for why this needs a source NAT.
+/// `cl_firewall::egress::overlay_snat_plan` for why this needs a source NAT.
 async fn ensure_overlay_snat(cfg: &ClusterConfig, node_name: &str) -> Result<()> {
     let others: Vec<std::net::Ipv4Addr> = cfg
         .nodes

@@ -12,8 +12,8 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use cl_config::{ClusterConfig, NetworkKind};
-use cl_net::iptables::{apply_plan, list_chains, remove_chain};
-use cl_net::netaccess::{
+use cl_firewall::iptables::{apply_plan, list_chains, remove_chain};
+use cl_firewall::netaccess::{
     net_access_plan, Denied, NetAccessInput, NetAccessPlan, SourceRules, FORWARD_CHAIN, INPUT_CHAIN,
 };
 use cl_raft::node::ClusterNode;

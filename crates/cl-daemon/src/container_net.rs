@@ -21,12 +21,14 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use cl_api::container_router::{allocations_of, router_status, RouterState, RouterStatus};
 use cl_config::{ClusterConfig, Protocol, StackFile};
-use cl_net::container_net::{
-    apply_routing, container_bridge_name, filter_iptables_plan, host_peer_name, host_port_mac,
-    host_veth_name, l2_isolation_plan, mangle_iptables_plan, node_routing_plan, routing_ranks,
-    FilterInput, RoutingInput, RoutingPlan,
+use cl_firewall::container_net::{
+    filter_iptables_plan, l2_isolation_plan, mangle_iptables_plan, FilterInput,
 };
-use cl_net::iptables::apply_plan;
+use cl_firewall::iptables::apply_plan;
+use cl_net::container_net::{
+    apply_routing, container_bridge_name, host_peer_name, host_port_mac, host_veth_name,
+    node_routing_plan, routing_ranks, RoutingInput, RoutingPlan,
+};
 use cl_net::vxlan::{bridge_name, Overlay};
 use cl_net::Allocations;
 use cl_raft::node::ClusterNode;

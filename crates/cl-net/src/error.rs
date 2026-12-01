@@ -42,6 +42,9 @@ pub enum NetError {
     #[error("dns error: {0}")]
     Dns(String),
 
+    #[error(transparent)]
+    Firewall(#[from] cl_firewall::FirewallError),
+
     #[error("io error on {context}: {source}")]
     Io {
         context: String,

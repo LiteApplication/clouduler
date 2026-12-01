@@ -13,6 +13,7 @@ cl-dns.workspace = true
 cl-docker.workspace = true
 cl-dockerapi.workspace = true
 cl-drive.workspace = true
+cl-firewall.workspace = true
 cl-init.workspace = true
 cl-net.workspace = true
 cl-proxy.workspace = true

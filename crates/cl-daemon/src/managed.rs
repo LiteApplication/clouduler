@@ -21,12 +21,12 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use cl_config::{ClusterConfig, NetworkKind, Protocol};
-use cl_net::expose::{serve_tcp, serve_udp, Routes};
-use cl_net::iptables::{apply_plan, list_chains, remove_chain};
-use cl_net::managed::port_veth_name;
-use cl_net::managed::{
+use cl_firewall::iptables::{apply_plan, list_chains, remove_chain};
+use cl_firewall::managed::{
     managed_plan, ManagedInput, ManagedNetRules, FORWARD_CHAIN, INPUT_CHAIN, SNAT_CHAIN,
 };
+use cl_net::expose::{serve_tcp, serve_udp, Routes};
+use cl_net::managed::port_veth_name;
 use cl_net::relay::Dialer;
 use cl_net::vxlan::bridge_name;
 use cl_net::{managed_key, Allocations};

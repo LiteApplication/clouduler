@@ -12,7 +12,7 @@
 //!
 //! The firewall rules themselves are written by the egress reconcile loop,
 //! into the same chain as the overlay restrictions (see
-//! `cl_net::restrict::forward_plan_with_wan`): this module only holds the
+//! `cl_firewall::restrict::forward_plan_with_wan`): this module only holds the
 //! state and wakes that loop when it changes.
 
 use std::collections::hash_map::DefaultHasher;
@@ -26,9 +26,9 @@ use std::time::{Duration, Instant};
 
 use cl_config::{AllowedHost, AllowedTarget, ClusterConfig, NetworkKind};
 use cl_docker::{Docker, LABEL_SERVICE, LABEL_STACK};
+use cl_firewall::restrict::{WanGrant, WanRestriction};
 use cl_net::dns::AnswerObserver;
 use cl_net::egress::{egress_docker_name, nat_docker_name};
-use cl_net::restrict::{WanGrant, WanRestriction};
 use cl_raft::state::ClusterState;
 use cl_raft::ClusterNode;
 use ipnet::Ipv4Net;
