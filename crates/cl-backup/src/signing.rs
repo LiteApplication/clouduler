@@ -147,18 +147,31 @@ pub fn verify_range(
             Err("unsupported signature format".to_string())
         };
         if let Err(why) = verdict {
-            return Ok(Some(format!("commit {short} is not signed by an allowed key: {why}")));
+            return Ok(Some(format!(
+                "commit {short} is not signed by an allowed key: {why}"
+            )));
         }
     }
     Ok(None)
 }
 
-fn verify_ssh(sig_pem: &str, data: &[u8], signers: &AllowedSigners) -> std::result::Result<(), String> {
+fn verify_ssh(
+    sig_pem: &str,
+    data: &[u8],
+    signers: &AllowedSigners,
+) -> std::result::Result<(), String> {
     let sig = SshSig::from_pem(sig_pem).map_err(|e| format!("unreadable ssh signature: {e}"))?;
     if sig.namespace() != SSH_NAMESPACE {
-        return Err(format!("ssh signature has namespace {:?}, not \"git\"", sig.namespace()));
+        return Err(format!(
+            "ssh signature has namespace {:?}, not \"git\"",
+            sig.namespace()
+        ));
     }
-    let Some(key) = signers.ssh.iter().find(|k| k.key_data() == sig.public_key()) else {
+    let Some(key) = signers
+        .ssh
+        .iter()
+        .find(|k| k.key_data() == sig.public_key())
+    else {
         let fp = PublicKey::from(sig.public_key().clone()).fingerprint(HashAlg::Sha256);
         return Err(format!("ssh key {fp} is not in allowed_signers"));
     };
@@ -226,7 +239,11 @@ fn verify_pgp(home: &Path, sig: &str, data: &[u8]) -> std::result::Result<(), St
     let data_arg = data_path.to_string_lossy().into_owned();
     let out = run_gpg(home, &["--verify", &sig_arg, &data_arg], b"").map_err(|e| e.to_string())?;
     let status = String::from_utf8_lossy(&out.stdout);
-    let has = |tag: &str| status.lines().any(|l| l.starts_with(&format!("[GNUPG:] {tag} ")));
+    let has = |tag: &str| {
+        status
+            .lines()
+            .any(|l| l.starts_with(&format!("[GNUPG:] {tag} ")))
+    };
     // Only GOODSIG: expired and revoked keys report EXPKEYSIG / REVKEYSIG instead.
     if out.status.success() && has("GOODSIG") && has("VALIDSIG") {
         return Ok(());
@@ -247,15 +264,25 @@ mod tests {
 
     fn commit(repo: &Repository, parents: &[Oid], msg: &str, key: Option<&PrivateKey>) -> Oid {
         let sig = Signature::now("t", "t@localhost").unwrap();
-        let tree = repo.find_tree(repo.treebuilder(None).unwrap().write().unwrap()).unwrap();
-        let parents: Vec<_> = parents.iter().map(|p| repo.find_commit(*p).unwrap()).collect();
+        let tree = repo
+            .find_tree(repo.treebuilder(None).unwrap().write().unwrap())
+            .unwrap();
+        let parents: Vec<_> = parents
+            .iter()
+            .map(|p| repo.find_commit(*p).unwrap())
+            .collect();
         let parent_refs: Vec<&git2::Commit> = parents.iter().collect();
         match key {
-            None => repo.commit(None, &sig, &sig, msg, &tree, &parent_refs).unwrap(),
+            None => repo
+                .commit(None, &sig, &sig, msg, &tree, &parent_refs)
+                .unwrap(),
             Some(key) => {
-                let buf = repo.commit_create_buffer(&sig, &sig, msg, &tree, &parent_refs).unwrap();
+                let buf = repo
+                    .commit_create_buffer(&sig, &sig, msg, &tree, &parent_refs)
+                    .unwrap();
                 let armored = ssh_sign(key, &buf).unwrap();
-                repo.commit_signed(std::str::from_utf8(&buf).unwrap(), &armored, None).unwrap()
+                repo.commit_signed(std::str::from_utf8(&buf).unwrap(), &armored, None)
+                    .unwrap()
             }
         }
     }
@@ -265,7 +292,10 @@ mod tests {
     }
 
     fn signers_for(keys: &[&PrivateKey]) -> AllowedSigners {
-        let text: Vec<String> = keys.iter().map(|k| k.public_key().to_openssh().unwrap()).collect();
+        let text: Vec<String> = keys
+            .iter()
+            .map(|k| k.public_key().to_openssh().unwrap())
+            .collect();
         AllowedSigners::parse(&text.join("\n")).unwrap()
     }
 
@@ -291,22 +321,31 @@ mod tests {
         let a = commit(&repo, &[base], "a", Some(&good));
         let b = commit(&repo, &[a], "b", Some(&good));
         let signers = signers_for(&[&good]);
-        assert_eq!(verify_range(&repo, b, Some(base), &signers, &home).unwrap(), None);
+        assert_eq!(
+            verify_range(&repo, b, Some(base), &signers, &home).unwrap(),
+            None
+        );
 
         // An unsigned commit in the middle fails even though the tip is signed.
         let unsigned = commit(&repo, &[a], "u", None);
         let tip = commit(&repo, &[unsigned], "tip", Some(&good));
-        let why = verify_range(&repo, tip, Some(base), &signers, &home).unwrap().unwrap();
+        let why = verify_range(&repo, tip, Some(base), &signers, &home)
+            .unwrap()
+            .unwrap();
         assert!(why.contains("is not signed"), "{why}");
 
         // A signature by a key outside the allowlist fails.
         let evil = commit(&repo, &[a], "evil", Some(&other));
-        let why = verify_range(&repo, evil, Some(base), &signers, &home).unwrap().unwrap();
+        let why = verify_range(&repo, evil, Some(base), &signers, &home)
+            .unwrap()
+            .unwrap();
         assert!(why.contains("not in allowed_signers"), "{why}");
 
         // No baseline: only the tip is checked.
         assert_eq!(verify_range(&repo, b, None, &signers, &home).unwrap(), None);
-        assert!(verify_range(&repo, unsigned, None, &signers, &home).unwrap().is_some());
+        assert!(verify_range(&repo, unsigned, None, &signers, &home)
+            .unwrap()
+            .is_some());
     }
 
     #[test]
@@ -323,7 +362,10 @@ mod tests {
     }
 
     fn gpg_available() -> bool {
-        Command::new("gpg").arg("--version").output().is_ok_and(|o| o.status.success())
+        Command::new("gpg")
+            .arg("--version")
+            .output()
+            .is_ok_and(|o| o.status.success())
     }
 
     #[test]
@@ -342,36 +384,80 @@ mod tests {
         }
         let gen = |args: &[&str]| {
             Command::new("gpg")
-                .arg("--homedir").arg(&signer_home)
-                .args(["--batch", "--no-tty", "--pinentry-mode", "loopback", "--passphrase", ""])
+                .arg("--homedir")
+                .arg(&signer_home)
+                .args([
+                    "--batch",
+                    "--no-tty",
+                    "--pinentry-mode",
+                    "loopback",
+                    "--passphrase",
+                    "",
+                ])
                 .args(args)
                 .output()
                 .unwrap()
         };
-        assert!(gen(&["--quick-generate-key", "t@localhost", "ed25519", "sign", "never"]).status.success());
-        let public = String::from_utf8(gen(&["--armor", "--export", "t@localhost"]).stdout).unwrap();
+        assert!(gen(&[
+            "--quick-generate-key",
+            "t@localhost",
+            "ed25519",
+            "sign",
+            "never"
+        ])
+        .status
+        .success());
+        let public =
+            String::from_utf8(gen(&["--armor", "--export", "t@localhost"]).stdout).unwrap();
 
         let repo = Repository::init_bare(dir.path().join("r")).unwrap();
         let sig = Signature::now("t", "t@localhost").unwrap();
-        let tree = repo.find_tree(repo.treebuilder(None).unwrap().write().unwrap()).unwrap();
-        let buf = repo.commit_create_buffer(&sig, &sig, "pgp", &tree, &[]).unwrap();
+        let tree = repo
+            .find_tree(repo.treebuilder(None).unwrap().write().unwrap())
+            .unwrap();
+        let buf = repo
+            .commit_create_buffer(&sig, &sig, "pgp", &tree, &[])
+            .unwrap();
         let mut child = Command::new("gpg")
-            .arg("--homedir").arg(&signer_home)
-            .args(["--batch", "--no-tty", "--pinentry-mode", "loopback", "--passphrase", "", "--armor", "--detach-sign", "-u", "t@localhost"])
-            .stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+            .arg("--homedir")
+            .arg(&signer_home)
+            .args([
+                "--batch",
+                "--no-tty",
+                "--pinentry-mode",
+                "loopback",
+                "--passphrase",
+                "",
+                "--armor",
+                "--detach-sign",
+                "-u",
+                "t@localhost",
+            ])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
         child.stdin.take().unwrap().write_all(&buf).unwrap();
         let armored = String::from_utf8(child.wait_with_output().unwrap().stdout).unwrap();
-        let oid = repo.commit_signed(std::str::from_utf8(&buf).unwrap(), &armored, None).unwrap();
+        let oid = repo
+            .commit_signed(std::str::from_utf8(&buf).unwrap(), &armored, None)
+            .unwrap();
 
         let home = dir.path().join("verify");
         let allowed = AllowedSigners::parse(&public).unwrap();
-        assert_eq!(verify_range(&repo, oid, None, &allowed, &home).unwrap(), None);
+        assert_eq!(
+            verify_range(&repo, oid, None, &allowed, &home).unwrap(),
+            None
+        );
 
         // A keyring without that key rejects it.
         let other = key();
         let mut denied = signers_for(&[&other]);
         denied.pgp.push(public.replace("t@localhost", "x"));
-        let denied = AllowedSigners { ssh: denied.ssh, pgp: Vec::new() };
+        let denied = AllowedSigners {
+            ssh: denied.ssh,
+            pgp: Vec::new(),
+        };
         assert!(verify_range(&repo, oid, None, &denied, &home).is_err());
     }
 }

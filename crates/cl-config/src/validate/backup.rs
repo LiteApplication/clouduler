@@ -41,6 +41,8 @@ fn has_signer_key(text: &str) -> bool {
         l.starts_with("-----BEGIN PGP PUBLIC KEY BLOCK-----")
             || (!l.is_empty()
                 && !l.starts_with('#')
-                && l.split_whitespace().any(|t| t.starts_with("ssh-") || t.starts_with("ecdsa-") || t.starts_with("sk-")))
+                && l.split_whitespace().any(|t| {
+                    t.starts_with("ssh-") || t.starts_with("ecdsa-") || t.starts_with("sk-")
+                }))
     })
 }

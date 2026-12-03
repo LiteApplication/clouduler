@@ -306,9 +306,11 @@ async fn an_unpinned_join_needs_the_operator_to_confirm_the_fingerprint() {
     assert_eq!(pin, server.fingerprint);
 
     let mut no = super::prompt::Prompt::new("\n".as_bytes(), Vec::new(), true);
-    assert!(super::confirm_unpinned_certificate(&mut no, &server.address)
-        .await
-        .is_err());
+    assert!(
+        super::confirm_unpinned_certificate(&mut no, &server.address)
+            .await
+            .is_err()
+    );
 }
 
 #[tokio::test]

@@ -25,9 +25,9 @@ use tracing::{debug, warn};
 use cl_raft::{KeyWatch, VolumeId};
 use cl_secret::stream_auth;
 
+use crate::beneath::{self, Parent, Volume};
 use crate::delta::off_runtime;
 use crate::error::{DriveError, Result};
-use crate::beneath::{self, Parent, Volume};
 use crate::registry::DriveRegistry;
 use crate::scan::{self, Manifest};
 
@@ -607,11 +607,12 @@ pub async fn receive(stream: TcpStream, registry: &DriveRegistry) -> Result<()> 
                                 ),
                             });
                         }
-                        let parent = volume.parent(&path, true)?.ok_or_else(|| {
-                            DriveError::Transfer {
-                                message: format!("no parent directory for {path}"),
-                            }
-                        })?;
+                        let parent =
+                            volume
+                                .parent(&path, true)?
+                                .ok_or_else(|| DriveError::Transfer {
+                                    message: format!("no parent directory for {path}"),
+                                })?;
                         let tmp = parent.temp_name();
                         let file = parent.create_temp(&tmp)?;
                         Ok(ChunkedWrite {
@@ -757,12 +758,15 @@ pub async fn receive(stream: TcpStream, registry: &DriveRegistry) -> Result<()> 
                 let vol = root.clone();
                 off_runtime("applying a delta", move || {
                     let volume = Volume::open(&vol)?;
-                    let parent = volume.parent(&path, true)?.ok_or_else(|| {
-                        DriveError::Transfer {
-                            message: format!("no parent directory for {path}"),
-                        }
-                    })?;
-                    let base = parent.read_base(crate::delta::MAX_DELTA_FILE).unwrap_or_default();
+                    let parent =
+                        volume
+                            .parent(&path, true)?
+                            .ok_or_else(|| DriveError::Transfer {
+                                message: format!("no parent directory for {path}"),
+                            })?;
+                    let base = parent
+                        .read_base(crate::delta::MAX_DELTA_FILE)
+                        .unwrap_or_default();
                     write_temp_then_rename_with(&parent, mode, uid, gid, mtime_nanos, |file| {
                         let mut out = io::BufWriter::new(file);
                         // The sender only diffs files of at most MAX_DELTA_FILE, so
@@ -799,20 +803,16 @@ pub async fn receive(stream: TcpStream, registry: &DriveRegistry) -> Result<()> 
                     let Some(src) = volume.parent(&src_rel, false)? else {
                         return Ok(false);
                     };
-                    let dst = volume.parent(&dst_rel, true)?.ok_or_else(|| {
-                        DriveError::Transfer {
-                            message: format!("no parent directory for {dst_rel}"),
-                        }
-                    })?;
+                    let dst =
+                        volume
+                            .parent(&dst_rel, true)?
+                            .ok_or_else(|| DriveError::Transfer {
+                                message: format!("no parent directory for {dst_rel}"),
+                            })?;
                     if !src.rename_to(&dst)? {
                         return Ok(false);
                     }
-                    dst.stamp(
-                        mode,
-                        uid,
-                        gid,
-                        scan::nanos_to_filetime(mtime_nanos),
-                    )?;
+                    dst.stamp(mode, uid, gid, scan::nanos_to_filetime(mtime_nanos))?;
                     Ok(true)
                 })
                 .await?;
@@ -832,11 +832,12 @@ pub async fn receive(stream: TcpStream, registry: &DriveRegistry) -> Result<()> 
                     if beneath::parts(&path)?.is_empty() {
                         return volume.stamp_root(mode, uid, gid);
                     }
-                    let parent = volume.parent(&path, true)?.ok_or_else(|| {
-                        DriveError::Transfer {
-                            message: format!("no parent directory for {path}"),
-                        }
-                    })?;
+                    let parent =
+                        volume
+                            .parent(&path, true)?
+                            .ok_or_else(|| DriveError::Transfer {
+                                message: format!("no parent directory for {path}"),
+                            })?;
                     parent.make_dir(mode, uid, gid)
                 })
                 .await?;
@@ -981,7 +982,6 @@ pub async fn request_partial_manifest(
     .map_err(io_err)?;
     expect_ready(&mut conn).await
 }
-
 
 /// The receiver's copy of a file as the base for a signature and its delta. Both
 /// sides of the exchange use this, so they agree: a missing, unreadable or
@@ -1155,7 +1155,7 @@ mod tests {
             uid: 1000,
             gid: 1000,
             mtime_nanos: 123,
- size: 1024,
+            size: 1024,
         });
         msg_round_trip(Message::WholeFileChunk {
             data: vec![1, 2, 3],
@@ -1317,7 +1317,7 @@ mod receive_tests {
                     uid,
                     gid,
                     mtime_nanos: 0,
- size: 1024,
+                    size: 1024,
                 },
             ),
             (
@@ -1477,7 +1477,13 @@ mod receive_tests {
         let victim = tmp.path().join("victim");
         std::fs::write(&victim, b"keep").unwrap();
         let target = tmp.path().join("f");
-        std::os::unix::fs::symlink(&victim, tmp.path().join(".f.tmp-").with_file_name(format!(".f.tmp-{}", std::process::id()))).unwrap();
+        std::os::unix::fs::symlink(
+            &victim,
+            tmp.path()
+                .join(".f.tmp-")
+                .with_file_name(format!(".f.tmp-{}", std::process::id())),
+        )
+        .unwrap();
 
         write_whole(
             tmp.path(),
@@ -1743,7 +1749,7 @@ mod receive_tests {
                 uid,
                 gid,
                 mtime_nanos: 0,
- size: 1024,
+                size: 1024,
             },
         )
         .await
@@ -1805,7 +1811,7 @@ mod receive_tests {
                 uid,
                 gid,
                 mtime_nanos: 0,
- size: 1024,
+                size: 1024,
             },
             Message::WholeFileChunk {
                 data: b"big".to_vec(),
@@ -1849,7 +1855,7 @@ mod receive_tests {
                     uid,
                     gid,
                     mtime_nanos: 0,
- size: 1024,
+                    size: 1024,
                 },
             )
             .await

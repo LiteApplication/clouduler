@@ -36,7 +36,13 @@ fn backup_requiring_signed_commits_needs_a_signer_key() {
     .expect("valid");
     assert!(cfg.backup.expect("backup").require_signed_commits);
     // Off by default.
-    assert!(!with_backup(base).expect("valid").backup.expect("backup").require_signed_commits);
+    assert!(
+        !with_backup(base)
+            .expect("valid")
+            .backup
+            .expect("backup")
+            .require_signed_commits
+    );
 }
 
 #[test]

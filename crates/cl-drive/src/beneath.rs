@@ -160,12 +160,7 @@ impl DirFlagsExt for std::fs::OpenOptions {
     }
 }
 
-fn open_child_dir(
-    dir: &impl AsFd,
-    part: &str,
-    create: bool,
-    rel: &str,
-) -> Result<Option<OwnedFd>> {
+fn open_child_dir(dir: &impl AsFd, part: &str, create: bool, rel: &str) -> Result<Option<OwnedFd>> {
     let mut created = false;
     loop {
         match openat(dir, part, dir_flags(), Mode::empty()) {
@@ -219,11 +214,7 @@ impl Parent {
         let fd = openat(
             &self.dir,
             tmp,
-            OFlag::O_WRONLY
-                | OFlag::O_CREAT
-                | OFlag::O_EXCL
-                | OFlag::O_NOFOLLOW
-                | OFlag::O_CLOEXEC,
+            OFlag::O_WRONLY | OFlag::O_CREAT | OFlag::O_EXCL | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC,
             Mode::from_bits_truncate(0o600),
         )
         .map_err(|e| self.err(e))?;
@@ -314,7 +305,11 @@ impl Parent {
                     .map_err(|e| self.err(e))?;
             }
         }
-        match mkdirat(&self.dir, self.name.as_str(), Mode::from_bits_truncate(0o755)) {
+        match mkdirat(
+            &self.dir,
+            self.name.as_str(),
+            Mode::from_bits_truncate(0o755),
+        ) {
             Ok(()) | Err(Errno::EEXIST) => {}
             Err(e) => return Err(self.err(e)),
         }
@@ -381,12 +376,7 @@ impl Parent {
     /// `Ok(false)` when the source is gone.
     pub fn rename_to(&self, to: &Parent) -> Result<bool> {
         to.clear_dir_in_the_way()?;
-        match renameat(
-            &self.dir,
-            self.name.as_str(),
-            &to.dir,
-            to.name.as_str(),
-        ) {
+        match renameat(&self.dir, self.name.as_str(), &to.dir, to.name.as_str()) {
             Ok(()) => Ok(true),
             Err(Errno::ENOENT) => Ok(false),
             Err(e) => Err(to.err(e)),
@@ -396,9 +386,7 @@ impl Parent {
 
 /// Stamp mode (sanitized) and owner through an open handle.
 pub fn chmod_chown_fd(file: &File, mode: u32, uid: u32, gid: u32, is_dir: bool) -> io::Result<()> {
-    file.set_permissions(std::fs::Permissions::from_mode(sanitize_mode(
-        mode, is_dir,
-    )))?;
+    file.set_permissions(std::fs::Permissions::from_mode(sanitize_mode(mode, is_dir)))?;
     std::os::unix::fs::fchown(file, Some(uid), Some(gid))
 }
 

@@ -537,10 +537,13 @@ impl DeltaEngine {
         // Size of the handle we stream from, not the scan's: the receiver refuses
         // more than this, so a file that grew since the scan is cut at the announced
         // size (its new mtime makes the next pass resend it).
-        let announced = file.metadata().map_err(|source| DriveError::Io {
-            path: full_path.clone(),
-            source,
-        })?.len();
+        let announced = file
+            .metadata()
+            .map_err(|source| DriveError::Io {
+                path: full_path.clone(),
+                source,
+            })?
+            .len();
         let mut remaining = announced;
         transport::send(
             conn,
