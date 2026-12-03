@@ -122,6 +122,7 @@ impl Orchestrator {
             &self_update.release_url,
             token.as_deref(),
             self_update.prereleases,
+            self_update.release_public_key.as_deref(),
         )
         .await
         {
@@ -303,7 +304,14 @@ impl Orchestrator {
             },
             None => self_update.release_url.clone(),
         };
-        match release::resolve_with(&source, token.as_deref(), self_update.prereleases).await {
+        match release::resolve_with(
+            &source,
+            token.as_deref(),
+            self_update.prereleases,
+            self_update.release_public_key.as_deref(),
+        )
+        .await
+        {
             Ok(resolved) => {
                 run.release_tag = Some(resolved.tag.clone());
                 run.owner = Some(resolved.owner);

@@ -57,6 +57,7 @@ export function SettingsUpdate() {
   const [repo, setRepo] = useState<SelfUpdateConfig | null>(null);
   const [releaseUrl, setReleaseUrl] = useState(DEFAULT_RELEASE_URL);
   const [tokenInput, setTokenInput] = useState('');
+  const [keyInput, setKeyInput] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -130,6 +131,42 @@ export function SettingsUpdate() {
           </>
         )}
       </Panel>
+
+      {repo && (
+        <Panel title="Release signing key" actions={<Tag tone={repo.release_public_key ? 'warn' : 'ok'}>{repo.release_public_key ? 'custom key' : 'built-in key'}</Tag>}>
+          <p className="cl-sm cl-muted">
+            Every release is verified against a minisign signature of its manifest, and unsigned releases are refused. Leave empty to
+            trust the key built into this binary, or paste another minisign public key (for example your fork's) to trust it instead.
+            To print a public key, run <code>cat ~/.minisign/clouduler.pub</code> on the signing machine, or{' '}
+            <code>minisign -R -s ~/.minisign/clouduler.key -p /dev/stdout</code> to derive it from the secret key; paste the line
+            starting with <code>RWQ</code>.
+          </p>
+          <TextField
+            label="Public key"
+            mono
+            placeholder="RWQ... (empty: built-in key)"
+            value={keyInput ?? repo.release_public_key ?? ''}
+            onChange={(e) => setKeyInput(e.target.value)}
+            disabled={!isAdmin}
+          />
+          {isAdmin && (
+            <Button
+              variant="secondary"
+              disabled={busy || keyInput === null || keyInput.trim() === (repo.release_public_key ?? '')}
+              onClick={() =>
+                void attempt(async () => {
+                  await api.setSelfUpdatePublicKey({ public_key: (keyInput ?? '').trim() });
+                  setRepo(await api.selfUpdateRepo());
+                  setKeyInput(null);
+                  toast('Saved the release signing key.');
+                }, 'Could not save the key.')
+              }
+            >
+              Save key
+            </Button>
+          )}
+        </Panel>
+      )}
 
       {repo && (
         <Panel title="Automatic checks" actions={<Tag tone={checking ? 'ok' : undefined}>{checking ? 'on' : 'off'}</Tag>}>

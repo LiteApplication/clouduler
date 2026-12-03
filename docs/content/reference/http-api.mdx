@@ -309,6 +309,7 @@ curl -N -H "Authorization: Bearer $KEY" \
 | POST | `/api/self-update/internal/ui` | node key | `{"force"?}` | `{version, hash}` | Downloads and stages the UI of the running version before answering. |
 | GET, PUT | `/api/self-update/repo` | user, admin | `{"release_url": "..."}` | config or null, 204 | Write-once. |
 | PUT | `/api/self-update/prereleases` | admin | `{"enabled": bool}` | 200 | Follow master pre-releases instead of the latest stable release; `GET /api/self-update/releases` then lists them too. 409 without a self-update release. |
+| PUT | `/api/self-update/public-key` | admin | `{"public_key": "RWQ..."}` | 200 | Minisign public key release manifests are verified with; empty restores the built-in key. 400 when it does not parse. |
 | PUT | `/api/self-update/check` | admin | `{"enabled": bool, "interval"?: string}` | 204 | Interval at least 1h. |
 | GET | `/api/self-update/latest` | user | none | `{tag, architectures, source, running_version, fetched_at}` | Cached 5 minutes. |
 | GET | `/api/self-update/releases` | any identity | none | `{tags}` | Stable (non-draft, non-prerelease) release tags of the configured repo, newest first. Cached 5 minutes. 409 if no release source is configured. |

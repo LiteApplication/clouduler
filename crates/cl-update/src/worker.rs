@@ -77,6 +77,7 @@ impl Worker {
         match crate::ui_bootstrap::fetch_running_ui(
             &self_update.release_url,
             token.as_deref(),
+            self_update.release_public_key.as_deref(),
             &self.data_dir,
             version,
             false,
@@ -184,7 +185,13 @@ impl Worker {
         token: Option<&str>,
         running_hash: &str,
     ) -> Result<(), String> {
-        let recorded = run.arch_hashes.get(arch).cloned();
+        // Hashes only ever come from a signed manifest; a run without one is refused.
+        let recorded = Some(
+            run.arch_hashes
+                .get(arch)
+                .cloned()
+                .ok_or_else(|| format!("the release publishes no signed hash for {arch}"))?,
+        );
         if let Some(recorded) = &recorded {
             // A lost save race re-enters this step with the same run id, and an unchanged
             // backend needs no download at all: report what is already there.

@@ -15,12 +15,13 @@ use crate::{release, ui};
 pub async fn fetch_running_ui(
     release_url: &str,
     token: Option<&str>,
+    public_key: Option<&str>,
     data_dir: &Path,
     version: &str,
     force: bool,
 ) -> Result<String, String> {
     let resolved = release::resolve_backend_release(release_url, version, |s| async move {
-        release::resolve(&s, token).await
+        release::resolve(&s, token, public_key).await
     })
     .await?;
     let (Some(manifest), Some(asset)) = (resolved.manifest.as_ref(), resolved.ui.as_ref()) else {

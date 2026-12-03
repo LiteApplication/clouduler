@@ -23,11 +23,14 @@ pub(crate) trait ReleaseFetcher {
 
 /// Anonymous: the optional GitHub token is a sealed cluster secret, which only
 /// exists once the cluster is running.
-pub(crate) struct GithubFetcher;
+pub(crate) struct GithubFetcher {
+    /// `self_update.release_public_key`; `None` uses the built-in key.
+    pub public_key: Option<String>,
+}
 
 impl ReleaseFetcher for GithubFetcher {
     async fn resolve(&self, source: &str) -> Result<ResolvedRelease, String> {
-        release::resolve(source, None).await
+        release::resolve(source, None, self.public_key.as_deref()).await
     }
 
     async fn download(

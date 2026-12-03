@@ -786,7 +786,12 @@ async fn setup_ui<R: BufRead, W: Write>(
 ) -> Result<()> {
     let ui_dir_override = std::env::var_os("CL_UI_DIR").is_some_and(|d| !d.is_empty());
     if let Some(line) = ui_download::download_ui(
-        &ui_download::GithubFetcher,
+        &ui_download::GithubFetcher {
+            public_key: config
+                .self_update
+                .as_ref()
+                .and_then(|s| s.release_public_key.clone()),
+        },
         config,
         node_name,
         ui_dir_override,

@@ -465,6 +465,7 @@ export const api = {
   setSelfUpdateGithubToken: (token: string) => put<void>('/api/self-update/github-token', { token }),
   setSelfUpdateRepo: (body: SelfUpdateConfig) => put<void>('/api/self-update/repo', body),
   setSelfUpdateCheck: (body: { enabled: boolean; interval?: string }) => put<void>('/api/self-update/check', body),
+  setSelfUpdatePublicKey: (body: { public_key: string }) => put<void>('/api/self-update/public-key', body),
   setSelfUpdatePrereleases: (body: { enabled: boolean }) => put<void>('/api/self-update/prereleases', body),
   selfUpdateLatest: () => get<SelfUpdateLatest>('/api/self-update/latest'),
   selfUpdateRepo: () => get<SelfUpdateConfig | null>('/api/self-update/repo'),

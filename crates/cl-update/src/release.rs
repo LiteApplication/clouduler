@@ -15,6 +15,52 @@ fn asset_name(arch: &str) -> String {
 /// Asset names of the ui bundle and the manifest tying the release's pieces together.
 pub const UI_ASSET: &str = "clouduler-ui.zip";
 pub const MANIFEST_ASSET: &str = "manifest.json";
+/// The detached minisign signature of `manifest.json`, uploaded by `release.sh`.
+pub const SIGNATURE_ASSET: &str = "manifest.json.minisig";
+
+/// The maintainer's minisign public key (`minisign.pub`), compiled in. The cluster setting
+/// `self_update.release_public_key` overrides it. While the file still holds the placeholder it
+/// does not parse, and updates fail closed.
+const BUILT_IN_PUBLIC_KEY: &str = include_str!("../release.pub");
+
+/// Parses a minisign public key: the two-line `minisign.pub` file or just its base64 line.
+pub fn parse_public_key(text: &str) -> Result<minisign_verify::PublicKey, String> {
+    let mut lines = text
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with("untrusted comment:"));
+    let (Some(line), None) = (lines.next(), lines.next()) else {
+        return Err("expected a minisign public key (the base64 line of minisign.pub)".into());
+    };
+    minisign_verify::PublicKey::from_base64(line)
+        .map_err(|e| format!("not a minisign public key: {e}"))
+}
+
+/// The key manifests are verified against: `custom` (the cluster setting) when set, else the
+/// built-in one.
+fn signing_key(custom: Option<&str>) -> Result<minisign_verify::PublicKey, String> {
+    match custom.map(str::trim).filter(|k| !k.is_empty()) {
+        Some(key) => parse_public_key(key)
+            .map_err(|e| format!("self_update.release_public_key is invalid: {e}")),
+        None => parse_public_key(BUILT_IN_PUBLIC_KEY).map_err(|e| {
+            format!(
+                "no release signing key configured ({e}); set self_update.release_public_key to the maintainer's minisign public key"
+            )
+        }),
+    }
+}
+
+/// Checks `signature` (the text of `manifest.json.minisig`) over the raw manifest bytes.
+fn verify_manifest(
+    raw: &[u8],
+    signature: &str,
+    key: &minisign_verify::PublicKey,
+) -> Result<(), String> {
+    let signature = minisign_verify::Signature::decode(signature)
+        .map_err(|e| format!("{SIGNATURE_ASSET} is malformed: {e}"))?;
+    key.verify(raw, &signature, true)
+        .map_err(|e| format!("{MANIFEST_ASSET} has no valid signature from the release key: {e}"))
+}
 
 /// The one manifest schema this code understands.
 const MANIFEST_SCHEMA: u32 = 1;
@@ -286,10 +332,11 @@ pub async fn validate_pinned<'a>(
     source: &str,
     tag: &str,
     token: Option<&str>,
+    public_key: Option<&str>,
     arches: impl IntoIterator<Item = &'a str>,
 ) -> Result<ResolvedRelease, String> {
     let pinned = pinned_source(source, tag)?;
-    let resolved = resolve(&pinned, token).await?;
+    let resolved = resolve(&pinned, token, public_key).await?;
     let missing = missing_arches(&resolved.assets, arches);
     if !missing.is_empty() {
         return Err(format!(
@@ -339,8 +386,12 @@ where
     Err(last_error)
 }
 
-pub async fn resolve(source: &str, token: Option<&str>) -> Result<ResolvedRelease, String> {
-    resolve_with(source, token, false).await
+pub async fn resolve(
+    source: &str,
+    token: Option<&str>,
+    public_key: Option<&str>,
+) -> Result<ResolvedRelease, String> {
+    resolve_with(source, token, false, public_key).await
 }
 
 /// Like [`resolve`]; with `prereleases` a repo url (no pinned tag) resolves to the newest
@@ -349,22 +400,28 @@ pub async fn resolve_with(
     source: &str,
     token: Option<&str>,
     prereleases: bool,
+    public_key: Option<&str>,
 ) -> Result<ResolvedRelease, String> {
-    tokio::time::timeout(RESOLVE_TIMEOUT, resolve_inner(source, token, prereleases))
-        .await
-        .map_err(|_| {
-            format!(
-                "github did not answer within {}s",
-                RESOLVE_TIMEOUT.as_secs()
-            )
-        })?
+    tokio::time::timeout(
+        RESOLVE_TIMEOUT,
+        resolve_inner(source, token, prereleases, public_key),
+    )
+    .await
+    .map_err(|_| {
+        format!(
+            "github did not answer within {}s",
+            RESOLVE_TIMEOUT.as_secs()
+        )
+    })?
 }
 
 async fn resolve_inner(
     source: &str,
     token: Option<&str>,
     prereleases: bool,
+    public_key: Option<&str>,
 ) -> Result<ResolvedRelease, String> {
+    let key = signing_key(public_key)?;
     let repo_ref = parse_source(source)?;
     let octocrab = client(token)?;
     let repo_handler = octocrab.repos(&repo_ref.owner, &repo_ref.repo);
@@ -410,19 +467,44 @@ async fn resolve_inner(
         .iter()
         .map(|a| (a.name.clone(), a.id.0))
         .collect();
-    let manifest = match published.iter().find(|(n, _)| n == MANIFEST_ASSET) {
-        Some((name, id)) => {
-            let asset = ReleaseAsset {
+    // Unsigned and manifest-less releases are refused: the signed manifest is the only source of
+    // the hashes nodes verify downloads against.
+    let fetch = |name: &str| {
+        published
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(n, id)| ReleaseAsset {
                 id: *id,
-                name: name.clone(),
-            };
-            let client = download_client()?;
-            let raw =
-                download_asset(&client, &repo_ref.owner, &repo_ref.repo, &asset, token).await?;
-            Some(parse_manifest(&raw)?)
-        }
-        None => None,
+                name: n.clone(),
+            })
+            .ok_or_else(|| {
+                format!(
+                    "release {} has no {name}; unsigned releases are refused",
+                    release.tag_name
+                )
+            })
     };
+    let manifest_asset = fetch(MANIFEST_ASSET)?;
+    let signature_asset = fetch(SIGNATURE_ASSET)?;
+    let client = download_client()?;
+    let raw = download_asset(
+        &client,
+        &repo_ref.owner,
+        &repo_ref.repo,
+        &manifest_asset,
+        token,
+    )
+    .await?;
+    let signature = download_asset(
+        &client,
+        &repo_ref.owner,
+        &repo_ref.repo,
+        &signature_asset,
+        token,
+    )
+    .await?;
+    verify_manifest(&raw, &String::from_utf8_lossy(&signature), &key)?;
+    let manifest = Some(parse_manifest(&raw)?);
     let (assets, ui) = pick_assets(&published, manifest.as_ref())?;
     if assets.is_empty() {
         return Err(format!(
@@ -523,6 +605,47 @@ mod tests {
             missing_arches(&assets, ["aarch64", "x86_64", "aarch64"]),
             vec!["aarch64".to_string()]
         );
+    }
+
+    const TEST_KEY: &str = "RWQf6LRCGA9i53mlYecO4IzT51TGPpvWucNSCh1CBM0QTaLn73Y7GFO3";
+    const TEST_SIG: &str = "untrusted comment: signature from minisign secret key
+RWQf6LRCGA9i59SLOFxz6NxvASXDJeRtuZykwQepbDEGt87ig1BNpWaVWuNrm73YiIiJbq71Wi+dP9eKL8OC351vwIasSSbXxwA=
+trusted comment: timestamp:1555779966\tfile:test
+QtKMXWyYcwdpZAlPF7tE2ENJkRd1ujvKjlj1m9RtHTBnZPa5WKU5uWRs5GoP5M/VqE81QFuMKI5k/SfNQUaOAA==";
+
+    #[test]
+    fn a_signed_manifest_verifies_and_a_tampered_one_does_not() {
+        let key = signing_key(Some(TEST_KEY)).unwrap();
+        assert!(verify_manifest(b"test", TEST_SIG, &key).is_ok());
+        assert!(verify_manifest(b"Test", TEST_SIG, &key).is_err());
+        assert!(verify_manifest(b"test", "garbage", &key)
+            .unwrap_err()
+            .contains("malformed"));
+    }
+
+    #[test]
+    fn a_public_key_parses_as_a_file_or_a_bare_line() {
+        let file = format!("untrusted comment: minisign public key E7620F1842B4E81F\n{TEST_KEY}\n");
+        assert!(parse_public_key(&file).is_ok());
+        assert!(parse_public_key(&format!("  {TEST_KEY}  ")).is_ok());
+        assert!(parse_public_key("").is_err());
+        assert!(parse_public_key("not a key").is_err());
+        assert!(parse_public_key(&format!("{TEST_KEY}\n{TEST_KEY}")).is_err());
+    }
+
+    #[test]
+    fn the_placeholder_built_in_key_fails_closed_and_the_setting_overrides_it() {
+        // release.pub still holds the placeholder until the maintainer's key is committed.
+        if parse_public_key(BUILT_IN_PUBLIC_KEY).is_err() {
+            assert!(signing_key(None)
+                .unwrap_err()
+                .contains("no release signing key configured"));
+            assert!(signing_key(Some("  ")).is_err());
+        }
+        assert!(signing_key(Some(TEST_KEY)).is_ok());
+        assert!(signing_key(Some("junk"))
+            .unwrap_err()
+            .contains("release_public_key is invalid"));
     }
 
     fn sample_manifest() -> Manifest {

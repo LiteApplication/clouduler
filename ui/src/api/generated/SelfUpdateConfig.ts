@@ -24,4 +24,9 @@ check_interval: string,
  * Track every push to master (pre-releases, unoptimised debug builds) instead of the latest
  * stable release, and list pre-releases as rollback targets. Discouraged.
  */
-prereleases: boolean, };
+prereleases: boolean, 
+/**
+ * Minisign public key (the base64 line of `minisign.pub`) that release manifests must be
+ * signed with. Unset or empty uses the key built into the binary.
+ */
+release_public_key?: string | null, };

@@ -1231,6 +1231,10 @@ export function buildHttpRoutes(): HttpRoute[] {
         prereleases: db.selfUpdate.repo?.prereleases ?? false,
       };
     }),
+    route('PUT', '/api/self-update/public-key', ({ db, body }) => {
+      const key = String(body?.public_key ?? '').trim();
+      if (db.selfUpdate.repo) db.selfUpdate.repo = { ...db.selfUpdate.repo, release_public_key: key || null };
+    }),
     route('PUT', '/api/self-update/prereleases', ({ db, body }) => {
       if (db.selfUpdate.repo) db.selfUpdate.repo = { ...db.selfUpdate.repo, prereleases: Boolean(body?.enabled) };
     }),

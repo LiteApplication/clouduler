@@ -94,6 +94,10 @@ pub struct SelfUpdateConfig {
     /// stable release, and list pre-releases as rollback targets. Discouraged.
     #[serde(default)]
     pub prereleases: bool,
+    /// Minisign public key (the base64 line of `minisign.pub`) that release manifests must be
+    /// signed with. Unset or empty uses the key built into the binary.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub release_public_key: Option<String>,
 }
 
 /// Where and how the cluster mirrors its state into git.

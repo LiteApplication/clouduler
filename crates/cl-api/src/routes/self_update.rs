@@ -39,6 +39,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/self-update/repo", put(set_repo).get(get_repo))
         .route("/api/self-update/check", put(set_check))
         .route("/api/self-update/prereleases", put(set_prereleases))
+        .route("/api/self-update/public-key", put(set_public_key))
         .route("/api/self-update/latest", get(latest))
         .route("/api/self-update/releases", get(releases))
         .route("/api/self-update/run", post(start_run).get(get_run))
@@ -135,6 +136,7 @@ async fn set_repo(
         check_updates: true,
         check_interval: std::time::Duration::from_secs(24 * 60 * 60),
         prereleases: false,
+        release_public_key: None,
     });
     super::config::apply_config(&state, &config).await?;
     Ok(StatusCode::OK)
@@ -191,6 +193,35 @@ async fn set_prereleases(
     };
     self_update.prereleases = body.enabled;
     super::config::apply_config(&state, &config).await?;
+    Ok(StatusCode::OK)
+}
+
+#[derive(Deserialize)]
+struct SetPublicKeyRequest {
+    /// A minisign public key; empty restores the key built into the binary.
+    public_key: String,
+}
+
+async fn set_public_key(
+    _admin: RequireAdmin,
+    State(state): State<AppState>,
+    Json(body): Json<SetPublicKeyRequest>,
+) -> Result<StatusCode, ApiError> {
+    let key = body.public_key.trim();
+    if !key.is_empty() {
+        cl_update::release::parse_public_key(key)
+            .map_err(|e| ApiError::BadRequest(format!("public_key: {e}")))?;
+    }
+    let mut config = state.cluster_config.read().await.clone();
+    let Some(self_update) = config.self_update.as_mut() else {
+        return Err(ApiError::Conflict(
+            "no self-update release is configured".into(),
+        ));
+    };
+    self_update.release_public_key = (!key.is_empty()).then(|| key.to_string());
+    super::config::apply_config(&state, &config).await?;
+    // The cached lookup was verified against the old key.
+    *latest_cache().lock() = None;
     Ok(StatusCode::OK)
 }
 
@@ -364,19 +395,20 @@ async fn internal_fetch_ui(
         serde_json::from_slice(&body)
             .map_err(|e| ApiError::BadRequest(format!("invalid body: {e}")))?
     };
-    let release_url = state
+    let (release_url, public_key) = state
         .cluster_config
         .read()
         .await
         .self_update
         .as_ref()
-        .map(|s| s.release_url.clone())
+        .map(|s| (s.release_url.clone(), s.release_public_key.clone()))
         .ok_or_else(|| ApiError::Conflict("no self-update release is configured".into()))?;
     let version = cl_config::version();
     let token = unseal_github_token(&state).await;
     let hash = cl_update::ui_bootstrap::fetch_running_ui(
         &release_url,
         token.as_deref(),
+        public_key.as_deref(),
         &state.data_dir,
         version,
         req.force,
@@ -498,13 +530,19 @@ async fn latest(
     _identity: Identity,
     State(state): State<AppState>,
 ) -> Result<Json<SelfUpdateLatest>, ApiError> {
-    let (source, prereleases) = state
+    let (source, prereleases, public_key) = state
         .cluster_config
         .read()
         .await
         .self_update
         .as_ref()
-        .map(|c| (c.release_url.clone(), c.prereleases))
+        .map(|c| {
+            (
+                c.release_url.clone(),
+                c.prereleases,
+                c.release_public_key.clone(),
+            )
+        })
         .ok_or_else(|| ApiError::Conflict("no self-update release is configured".into()))?;
     if let Some((at, cached)) = latest_cache().lock().clone() {
         if at.elapsed() < LATEST_TTL && cached.source == source && cached.prereleases == prereleases
@@ -513,9 +551,14 @@ async fn latest(
         }
     }
     let token = unseal_github_token(&state).await;
-    let resolved = cl_update::release::resolve_with(&source, token.as_deref(), prereleases)
-        .await
-        .map_err(ApiError::Unavailable)?;
+    let resolved = cl_update::release::resolve_with(
+        &source,
+        token.as_deref(),
+        prereleases,
+        public_key.as_deref(),
+    )
+    .await
+    .map_err(ApiError::Unavailable)?;
     let (ui_version, ui_blake3) = ui_of(&resolved);
     let serving = cl_update::ui::serving_dir(&state.data_dir, cl_config::version())
         .and_then(|d| d.file_name().map(|n| n.to_string_lossy().into_owned()));

@@ -435,6 +435,7 @@ The API token is a sealed secret set from **Settings > Network > Cloudflare DNS*
   {"key": "self_update.release_url", "type": "URL", "reload": "live", "description": "A repository URL (tracks the latest release) or a release tag URL (pins it). For the official releases use https://github.com/LiteApplication/clouduler.", "quirks": "Required when self_update is set."},
   {"key": "self_update.check_updates", "type": "bool", "default": "true", "reload": "live", "description": "Whether the leader looks up the latest release on an interval."},
   {"key": "self_update.prereleases", "type": "bool", "default": "false", "reload": "live", "description": "Discouraged. Follow every push to master (pre-releases) instead of the latest stable release, and list pre-releases as rollback targets."},
+  {"key": "self_update.release_public_key", "type": "string", "default": "built-in key", "reload": "live", "description": "Minisign public key (the base64 line of `minisign.pub`) that release manifests must be signed with. Empty or absent uses the key built into the binary. The web UI validates the format; a key in the config file that does not parse makes updates fail closed."},
   {"key": "self_update.check_interval", "type": "duration", "default": "24h", "reload": "live", "description": "How often the lookup runs.", "quirks": "The API enforces at least 1h; the file does not."},
 ]} />
 

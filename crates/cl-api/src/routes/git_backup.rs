@@ -1345,6 +1345,7 @@ async fn run_reset(
                 &self_update.release_url,
                 tag,
                 token.as_deref(),
+                self_update.release_public_key.as_deref(),
                 arches.iter().map(String::as_str),
             )
             .await
