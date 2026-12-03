@@ -38,7 +38,7 @@ Some commands never contact a daemon: `init`, `daemon`, `check`, `node list`, `d
 |---|---|---|---|
 | `--config PATH` | `/etc/clouduler/cluster.yaml` | `CLOUDULER_CONFIG` | No short form (`-c` belongs to `folder-import --copy`). |
 | `--data-dir PATH` | unset | `CLOUDULER_DATA` | Only `daemon`, `emergency` and `restore` read it. |
-| `--log FILTER` | `info,openraft=warn,hickory_server=warn` | `CLOUDULER_LOG` | `RUST_LOG` syntax. |
+| `--log FILTER` | `info,openraft=warn,hickory_server=error` | `CLOUDULER_LOG` | `RUST_LOG` syntax. |
 | `-v`, `--verbose` | off | none | Prefixes the filter with `debug,`. May not do anything with the default filter, see warnings. |
 | `--version` | | | Prints the version. |
 

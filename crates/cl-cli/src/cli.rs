@@ -28,12 +28,13 @@ pub struct Cli {
 
     /// Log filter, syntax as in RUST_LOG. openraft is quieted by default because
     /// it logs every raft message at info, and hickory_server because it logs
-    /// every DNS query and response at info regardless of outcome.
+    /// every DNS query and response at info regardless of outcome, and warns
+    /// "unexpected lookup skip" on every forwarded query (capped at error).
     #[arg(
         long,
         global = true,
         env = "CLOUDULER_LOG",
-        default_value = "info,openraft=warn,hickory_server=warn"
+        default_value = "info,openraft=warn,hickory_server=error"
     )]
     pub log: String,
 
