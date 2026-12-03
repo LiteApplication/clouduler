@@ -22,7 +22,7 @@ tracing.workspace = true
 walkdir.workspace = true
 bytes.workspace = true
 rand.workspace = true
-nix = { workspace = true, features = ["user", "fs", "mount"] }
+nix = { workspace = true, features = ["user", "fs", "mount", "dir"] }
 filetime.workspace = true
 
 [dev-dependencies]

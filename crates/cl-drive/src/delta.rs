@@ -534,6 +534,14 @@ impl DeltaEngine {
         let Some(mut file) = file else {
             return Ok(());
         };
+        // Size of the handle we stream from, not the scan's: the receiver refuses
+        // more than this, so a file that grew since the scan is cut at the announced
+        // size (its new mtime makes the next pass resend it).
+        let announced = file.metadata().map_err(|source| DriveError::Io {
+            path: full_path.clone(),
+            source,
+        })?.len();
+        let mut remaining = announced;
         transport::send(
             conn,
             &Message::WholeFileBegin {
@@ -542,6 +550,7 @@ impl DeltaEngine {
                 uid: meta.uid,
                 gid: meta.gid,
                 mtime_nanos: meta.mtime_nanos,
+                size: announced,
             },
         )
         .await
@@ -552,12 +561,13 @@ impl DeltaEngine {
         let mut buf = bytes::BytesMut::new();
         loop {
             let at = full_path.clone();
+            let want = remaining.min(transport::WHOLE_FILE_CHUNK as u64) as usize;
             let (returned_file, returned_buf, n) =
                 off_runtime("reading a chunk to send", move || {
                     let mut file = file;
                     let mut buf = buf;
                     buf.clear();
-                    buf.resize(transport::CHUNK_HEADER_LEN + transport::WHOLE_FILE_CHUNK, 0);
+                    buf.resize(transport::CHUNK_HEADER_LEN + want, 0);
                     match std::io::Read::read(&mut file, &mut buf[transport::CHUNK_HEADER_LEN..]) {
                         Ok(n) => Ok((file, buf, n)),
                         Err(source) => Err(DriveError::Io { path: at, source }),
@@ -569,6 +579,7 @@ impl DeltaEngine {
             if n == 0 {
                 break;
             }
+            remaining -= n as u64;
             buf.truncate(transport::CHUNK_HEADER_LEN + n);
             buf[..transport::CHUNK_HEADER_LEN].copy_from_slice(&transport::chunk_header(n));
             // The codec copies the frame, so the allocation is reclaimed by the next

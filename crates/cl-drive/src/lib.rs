@@ -13,6 +13,7 @@
 //! with a direct `mount(2)` call (`served::mount`). `migration` drives the
 //! raft-recorded handoff when an instance moves nodes.
 
+pub mod beneath;
 pub mod delta;
 pub mod error;
 pub mod migration;

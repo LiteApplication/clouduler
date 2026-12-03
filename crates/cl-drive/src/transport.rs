@@ -11,12 +11,11 @@
 
 use std::io::{self, Read, Write};
 use std::net::SocketAddr;
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use fast_rsync::{apply, Signature, SignatureOptions};
+use fast_rsync::{apply_limited, Signature, SignatureOptions};
 use futures::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
 use tokio::net::{TcpListener, TcpStream};
@@ -28,7 +27,8 @@ use cl_secret::stream_auth;
 
 use crate::delta::off_runtime;
 use crate::error::{DriveError, Result};
-use crate::registry::{resolve_no_follow, DriveRegistry};
+use crate::beneath::{self, Parent, Volume};
+use crate::registry::DriveRegistry;
 use crate::scan::{self, Manifest};
 
 /// Refuse anything absurd so a corrupt length prefix can't cause a huge allocation.
@@ -129,6 +129,10 @@ pub enum Message {
         uid: u32,
         gid: u32,
         mtime_nanos: i64,
+        /// Bytes the sender will stream. The receiver refuses more than this in
+        /// total (and more than the disk has free), so a peer can't fill the disk
+        /// with an endless transfer.
+        size: u64,
     },
     WholeFileChunk {
         data: Vec<u8>,
@@ -478,12 +482,15 @@ async fn recv_within(
 /// (replacement, dropped connection, failed write, timeout) just drops it, so
 /// none can leave a half-written `.tmp` behind.
 struct ChunkedWrite {
-    target: PathBuf,
-    tmp: PathBuf,
+    parent: Parent,
+    tmp: String,
     mode: u32,
     uid: u32,
     gid: u32,
     mtime_nanos: i64,
+    /// Announced in `WholeFileBegin`: the most this transfer may write.
+    expected: u64,
+    written: u64,
     file: Option<std::fs::File>,
     armed: bool,
 }
@@ -501,7 +508,7 @@ impl Drop for ChunkedWrite {
         if self.armed {
             // A single unlink; the explicit replacement path in `receive` drops
             // off the runtime, the remaining drops are error exits.
-            remove_file_logged(&self.tmp, "removing an abandoned temp file");
+            self.parent.remove_temp(&self.tmp);
         }
     }
 }
@@ -580,31 +587,42 @@ pub async fn receive(stream: TcpStream, registry: &DriveRegistry) -> Result<()> 
                 uid,
                 gid,
                 mtime_nanos,
+                size,
             }) => {
                 // Drop (deleting the temp of) an unfinished transfer first: the same
                 // target would use the same temp name.
                 let previous = chunked.take();
-                let target = resolve_no_follow(&root, &path)?;
+                let vol = root.clone();
                 // The old temp's unlink, the parent mkdir and the temp creation all
                 // touch the filesystem: blocking pool, not a runtime thread.
                 chunked = Some(
                     off_runtime("starting a chunked file", move || {
                         drop(previous);
-                        if let Some(parent) = target.parent() {
-                            std::fs::create_dir_all(parent).map_err(|source| DriveError::Io {
-                                path: parent.to_path_buf(),
-                                source,
-                            })?;
+                        let volume = Volume::open(&vol)?;
+                        let free = volume.available_bytes()?;
+                        if size > free {
+                            return Err(DriveError::Transfer {
+                                message: format!(
+                                    "{path}: announced {size} bytes but only {free} are free"
+                                ),
+                            });
                         }
-                        let tmp = temp_path(&target);
-                        let file = create_temp(&tmp)?;
+                        let parent = volume.parent(&path, true)?.ok_or_else(|| {
+                            DriveError::Transfer {
+                                message: format!("no parent directory for {path}"),
+                            }
+                        })?;
+                        let tmp = parent.temp_name();
+                        let file = parent.create_temp(&tmp)?;
                         Ok(ChunkedWrite {
-                            target,
+                            parent,
                             tmp,
                             mode,
                             uid,
                             gid,
                             mtime_nanos,
+                            expected: size,
+                            written: 0,
                             file: Some(file),
                             armed: true,
                         })
@@ -616,6 +634,17 @@ pub async fn receive(stream: TcpStream, registry: &DriveRegistry) -> Result<()> 
                 let mut state = chunked.take().ok_or_else(|| DriveError::Transfer {
                     message: "WholeFileChunk with no WholeFileBegin in progress".into(),
                 })?;
+                // Past what the sender announced: end the transfer (dropping \`state\`
+                // removes the temp).
+                state.written = state.written.saturating_add(data.len() as u64);
+                if state.written > state.expected {
+                    return Err(DriveError::Transfer {
+                        message: format!(
+                            "chunked file exceeds its announced size of {} bytes",
+                            state.expected
+                        ),
+                    });
+                }
                 // Writes go through the blocking pool, off runtime threads.
                 chunked = Some(
                     off_runtime("writing a chunk", move || {
@@ -623,7 +652,7 @@ pub async fn receive(stream: TcpStream, registry: &DriveRegistry) -> Result<()> 
                             message: "chunk received after the file was finished".into(),
                         })?;
                         file.write_all(&data).map_err(|source| DriveError::Io {
-                            path: state.tmp.clone(),
+                            path: PathBuf::from(&state.tmp),
                             source,
                         })?;
                         Ok(state)
@@ -648,22 +677,17 @@ pub async fn receive(stream: TcpStream, registry: &DriveRegistry) -> Result<()> 
                         state.mtime_nanos,
                     )?;
                     drop(file);
-                    clear_dir_in_the_way(&state.target)?;
-                    std::fs::rename(&state.tmp, &state.target).map_err(|source| {
-                        DriveError::Io {
-                            path: state.target.clone(),
-                            source,
-                        }
-                    })?;
+                    state.parent.commit_temp(&state.tmp)?;
                     state.disarm();
                     Ok(())
                 })
                 .await?;
             }
             Some(Message::SignatureRequest(path)) => {
-                let target = resolve_no_follow(&root, &path)?;
+                let vol = root.clone();
+                let rel = path.clone();
                 let data = off_runtime("building a signature", move || {
-                    let data = read_base(&target);
+                    let data = read_base(&vol, &rel)?;
                     Ok(Signature::calculate(&data, signature_options()).into_serialized())
                 })
                 .await?;
@@ -672,7 +696,15 @@ pub async fn receive(stream: TcpStream, registry: &DriveRegistry) -> Result<()> 
                     .map_err(io_err)?;
             }
             Some(Message::HashRequest(path)) => {
-                resolve_no_follow(&root, &path)?;
+                // A symlinked ancestor is refused here (PathEscape), as for every
+                // other request; the hash itself also opens beneath the root.
+                let check_root = root.clone();
+                let check_rel = path.clone();
+                off_runtime("checking a hash path", move || {
+                    Volume::open(&check_root)?.parent(&check_rel, false)?;
+                    Ok(())
+                })
+                .await?;
                 // Streamed, not `fs::read`: hashes are requested for every file the
                 // sender dropped, whatever the size. A symlink has no content to hash
                 // and must not be read through.
@@ -722,14 +754,27 @@ pub async fn receive(stream: TcpStream, registry: &DriveRegistry) -> Result<()> 
                 mtime_nanos,
                 data,
             }) => {
-                let target = resolve_no_follow(&root, &path)?;
+                let vol = root.clone();
                 off_runtime("applying a delta", move || {
-                    let base = read_base(&target);
-                    write_temp_then_rename_with(&target, mode, uid, gid, mtime_nanos, |file| {
+                    let volume = Volume::open(&vol)?;
+                    let parent = volume.parent(&path, true)?.ok_or_else(|| {
+                        DriveError::Transfer {
+                            message: format!("no parent directory for {path}"),
+                        }
+                    })?;
+                    let base = parent.read_base(crate::delta::MAX_DELTA_FILE).unwrap_or_default();
+                    write_temp_then_rename_with(&parent, mode, uid, gid, mtime_nanos, |file| {
                         let mut out = io::BufWriter::new(file);
-                        apply(&base, &data, &mut out).map_err(|e| {
-                            io::Error::other(format!("apply delta for {path}: {e}"))
-                        })?;
+                        // The sender only diffs files of at most MAX_DELTA_FILE, so
+                        // the result can't legitimately be larger: a delta that
+                        // expands past it is a decompression bomb.
+                        apply_limited(
+                            &base,
+                            &data,
+                            &mut out,
+                            crate::delta::MAX_DELTA_FILE as usize,
+                        )
+                        .map_err(|e| io::Error::other(format!("apply delta for {path}: {e}")))?;
                         out.flush()
                     })
                 })
@@ -743,28 +788,32 @@ pub async fn receive(stream: TcpStream, registry: &DriveRegistry) -> Result<()> 
                 gid,
                 mtime_nanos,
             }) => {
-                let src = resolve_no_follow(&root, &from)?;
-                let dst = resolve_no_follow(&root, &to)?;
+                let vol = root.clone();
+                let (src_rel, dst_rel) = (from.clone(), to.clone());
                 // A rename is only the sender's *guess*. A miss (source consumed by an
                 // earlier rename, or deleted) must not kill the volume: returning drops
                 // the connection, the sender sees "Broken pipe", and the volume fails
                 // every pass. Skip; the file is sent whole next pass.
                 let renamed = off_runtime("renaming a file", move || {
-                    if let Some(parent) = dst.parent() {
-                        std::fs::create_dir_all(parent).map_err(|source| DriveError::Io {
-                            path: parent.to_path_buf(),
-                            source,
-                        })?;
-                    }
-                    clear_dir_in_the_way(&dst)?;
-                    match std::fs::rename(&src, &dst) {
-                        Ok(()) => {
-                            stamp_path_no_follow(&dst, mode, uid, gid, mtime_nanos)?;
-                            Ok(true)
+                    let volume = Volume::open(&vol)?;
+                    let Some(src) = volume.parent(&src_rel, false)? else {
+                        return Ok(false);
+                    };
+                    let dst = volume.parent(&dst_rel, true)?.ok_or_else(|| {
+                        DriveError::Transfer {
+                            message: format!("no parent directory for {dst_rel}"),
                         }
-                        Err(source) if source.kind() == io::ErrorKind::NotFound => Ok(false),
-                        Err(source) => Err(DriveError::Io { path: dst, source }),
+                    })?;
+                    if !src.rename_to(&dst)? {
+                        return Ok(false);
                     }
+                    dst.stamp(
+                        mode,
+                        uid,
+                        gid,
+                        scan::nanos_to_filetime(mtime_nanos),
+                    )?;
+                    Ok(true)
                 })
                 .await?;
                 if !renamed {
@@ -777,24 +826,18 @@ pub async fn receive(stream: TcpStream, registry: &DriveRegistry) -> Result<()> 
                 uid,
                 gid,
             }) => {
-                let target = resolve_no_follow(&root, &path)?;
-                let root = root.clone();
+                let vol = root.clone();
                 off_runtime("creating a directory", move || {
-                    // A file or symlink here is a directory on the sender (type
-                    // change): unlink it so the directory can take its place.
-                    if let Ok(meta) = std::fs::symlink_metadata(&target) {
-                        if !meta.is_dir() && target != root {
-                            std::fs::remove_file(&target).map_err(|source| DriveError::Io {
-                                path: target.clone(),
-                                source,
-                            })?;
-                        }
+                    let volume = Volume::open(&vol)?;
+                    if beneath::parts(&path)?.is_empty() {
+                        return volume.stamp_root(mode, uid, gid);
                     }
-                    std::fs::create_dir_all(&target).map_err(|source| DriveError::Io {
-                        path: target.clone(),
-                        source,
+                    let parent = volume.parent(&path, true)?.ok_or_else(|| {
+                        DriveError::Transfer {
+                            message: format!("no parent directory for {path}"),
+                        }
                     })?;
-                    chmod_chown(&target, mode, uid, gid)
+                    parent.make_dir(mode, uid, gid)
                 })
                 .await?;
             }
@@ -804,55 +847,57 @@ pub async fn receive(stream: TcpStream, registry: &DriveRegistry) -> Result<()> 
                 uid,
                 gid,
             }) => {
-                let target = resolve_no_follow(&root, &path)?;
-                let root = root.clone();
+                let vol = root.clone();
                 off_runtime("restamping a directory", move || {
-                    // `set_permissions` and `chown` follow a final symlink.
-                    reject_symlink(&root, &target, &path)?;
-                    chmod_chown(&target, mode, uid, gid)
+                    let volume = Volume::open(&vol)?;
+                    if beneath::parts(&path)?.is_empty() {
+                        return volume.stamp_root(mode, uid, gid);
+                    }
+                    match volume.parent(&path, false)? {
+                        Some(parent) => parent.set_dir_meta(mode, uid, gid),
+                        None => Err(DriveError::Io {
+                            path: PathBuf::from(&path),
+                            source: io::ErrorKind::NotFound.into(),
+                        }),
+                    }
                 })
                 .await?;
             }
             Some(Message::SetRootMeta { mode, uid, gid }) => {
                 let root = root.clone();
                 off_runtime("restamping the volume root", move || {
-                    chmod_chown(&root, mode, uid, gid)
+                    Volume::open(&root)?.stamp_root(mode, uid, gid)
                 })
                 .await?;
             }
             Some(Message::RemoveDir(path)) => {
-                let target = resolve_no_follow(&root, &path)?;
-                // Non-recursive, best effort: `remove_dir` only succeeds on an empty
+                let vol = root.clone();
+                // Non-recursive, best effort: `rmdir` only succeeds on an empty
                 // directory, so it can't take out a tree the sender still has files in,
                 // and a busy one (mount point) is left alone rather than failing the sync.
                 off_runtime("removing a directory", move || {
-                    if let Err(e) = std::fs::remove_dir(&target) {
-                        debug!(path = %target.display(), error = %e, "could not remove a directory");
+                    let volume = Volume::open(&vol)?;
+                    if beneath::parts(&path)?.is_empty() {
+                        return Ok(());
+                    }
+                    if let Some(parent) = volume.parent(&path, false)? {
+                        if let Err(e) = parent.rmdir() {
+                            debug!(%path, error = %e, "could not remove a directory");
+                        }
                     }
                     Ok(())
                 })
                 .await?;
             }
             Some(Message::Delete(path)) => {
-                let target = resolve_no_follow(&root, &path)?;
+                let vol = root.clone();
                 off_runtime("deleting a file", move || {
-                    match std::fs::remove_file(&target) {
-                        Ok(()) => {}
-                        Err(e)
-                            if matches!(
-                                e.kind(),
-                                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
-                            ) => {}
+                    let volume = Volume::open(&vol)?;
+                    if let Some(parent) = volume.parent(&path, false)? {
                         // The path became a directory (type change): not ours to delete
                         // as a file, and not worth killing the sync over.
-                        Err(e) if target.is_dir() => {
-                            debug!(path = %target.display(), error = %e, "not deleting a directory as a file");
-                        }
-                        Err(source) => {
-                            return Err(DriveError::Io {
-                                path: target,
-                                source,
-                            })
+                        if !parent.unlink()? {
+                            debug!(%path, "not deleting a directory as a file");
                         }
                     }
                     Ok(())
@@ -897,20 +942,6 @@ async fn expect_ready(conn: &mut Connection) -> Result<Manifest> {
     }
 }
 
-/// Sets `path`'s mode and owner, following a final symlink (callers reject those first).
-fn chmod_chown(path: &Path, mode: u32, uid: u32, gid: u32) -> Result<()> {
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).map_err(|source| {
-        DriveError::Io {
-            path: path.to_path_buf(),
-            source,
-        }
-    })?;
-    std::os::unix::fs::chown(path, Some(uid), Some(gid)).map_err(|source| DriveError::Io {
-        path: path.to_path_buf(),
-        source,
-    })
-}
-
 /// Ask a peer for its manifest without starting a sync (migration verification).
 pub async fn request_manifest(
     peer: SocketAddr,
@@ -951,191 +982,64 @@ pub async fn request_partial_manifest(
     expect_ready(&mut conn).await
 }
 
-/// Best-effort unlink of a temp file: a missing file is the normal case, anything
-/// else is logged rather than swallowed. Blocking; call from the blocking pool.
-fn remove_file_logged(path: &Path, what: &str) {
-    if let Err(e) = std::fs::remove_file(path) {
-        if e.kind() != io::ErrorKind::NotFound {
-            warn!(path = %path.display(), error = %e, "{what} failed");
-        }
-    }
-}
-
-/// A temp path next to `target` so the final rename is same-filesystem (atomic).
-fn temp_path(target: &Path) -> PathBuf {
-    let name = target.file_name().unwrap_or_default().to_string_lossy();
-    target.with_file_name(format!(".{name}.tmp-{}", std::process::id()))
-}
-
-/// Create the temp file fresh. A leftover is removed first (`remove_file` unlinks
-/// a symlink rather than following it) and the open refuses to follow a link or
-/// reuse a file, so a symlink planted between the two can't redirect the write.
-/// Mode is 0600 until the real mode is stamped.
-fn create_temp(tmp: &Path) -> Result<std::fs::File> {
-    remove_file_logged(tmp, "removing a stale temp file");
-    std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .custom_flags(nix::fcntl::OFlag::O_NOFOLLOW.bits())
-        .open(tmp)
-        .map_err(|source| DriveError::Io {
-            path: tmp.to_path_buf(),
-            source,
-        })
-}
-
-/// Read a file without following a symlink in its final component (which
-/// `std::fs::read` would); intermediates are `resolve_no_follow`'s concern.
-fn read_no_follow(path: &Path, cap: u64) -> io::Result<Option<Vec<u8>>> {
-    let file = std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(nix::fcntl::OFlag::O_NOFOLLOW.bits())
-        .open(path)?;
-    read_capped_file(file, cap)
-}
 
 /// The receiver's copy of a file as the base for a signature and its delta. Both
 /// sides of the exchange use this, so they agree: a missing, unreadable or
 /// over-`MAX_DELTA_FILE` file is an empty base (the sender then ships the whole
-/// content in the delta) instead of being read into memory.
-fn read_base(path: &Path) -> Vec<u8> {
-    read_no_follow(path, crate::delta::MAX_DELTA_FILE)
-        .ok()
-        .flatten()
-        .unwrap_or_default()
-}
-
-/// Refuse `target` if it is itself a symlink, for syscalls that would follow it.
-/// `target == root` is exempt: the drive root is trusted and `"."` resolves to it.
-fn reject_symlink(root: &Path, target: &Path, rel: &str) -> Result<()> {
-    if target == root {
-        return Ok(());
-    }
-    match std::fs::symlink_metadata(target) {
-        Ok(meta) if meta.file_type().is_symlink() => Err(DriveError::PathEscape {
-            path: rel.to_string(),
-        }),
-        _ => Ok(()),
-    }
+/// content in the delta) instead of being read into memory. Never follows a
+/// symlink, in any component.
+fn read_base(root: &Path, rel: &str) -> Result<Vec<u8>> {
+    let volume = Volume::open(root)?;
+    Ok(volume
+        .parent(rel, false)?
+        .and_then(|parent| parent.read_base(crate::delta::MAX_DELTA_FILE))
+        .unwrap_or_default())
 }
 
 /// Stamp mode, ownership and mtime through an open handle, so a swapped-in
 /// symlink can't redirect it.
 fn stamp_open_file(
     file: &std::fs::File,
-    tmp: &Path,
+    tmp: &str,
     mode: u32,
     uid: u32,
     gid: u32,
     mtime_nanos: i64,
 ) -> Result<()> {
     let io = |source| DriveError::Io {
-        path: tmp.to_path_buf(),
+        path: PathBuf::from(tmp),
         source,
     };
-    file.set_permissions(std::fs::Permissions::from_mode(mode))
-        .map_err(io)?;
-    std::os::unix::fs::fchown(file, Some(uid), Some(gid)).map_err(io)?;
+    beneath::chmod_chown_fd(file, mode, uid, gid, false).map_err(io)?;
     let mtime = scan::nanos_to_filetime(mtime_nanos);
     filetime::set_file_handle_times(file, Some(mtime), Some(mtime)).map_err(io)
 }
 
-/// Stamp metadata on a possibly-symlink path without following it: `lchown`,
-/// symlink times, no chmod (a link's own mode is meaningless on Linux).
-fn stamp_path_no_follow(
-    path: &Path,
-    mode: u32,
-    uid: u32,
-    gid: u32,
-    mtime_nanos: i64,
-) -> Result<()> {
-    let io = |source| DriveError::Io {
-        path: path.to_path_buf(),
-        source,
-    };
-    let mtime = scan::nanos_to_filetime(mtime_nanos);
-    let is_link = std::fs::symlink_metadata(path)
-        .map_err(io)?
-        .file_type()
-        .is_symlink();
-    if is_link {
-        std::os::unix::fs::lchown(path, Some(uid), Some(gid)).map_err(io)?;
-        filetime::set_symlink_file_times(path, mtime, mtime).map_err(io)
-    } else {
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).map_err(io)?;
-        std::os::unix::fs::chown(path, Some(uid), Some(gid)).map_err(io)?;
-        filetime::set_file_times(path, mtime, mtime).map_err(io)
-    }
-}
-
-/// A real directory (not a symlink to one) at `target` where the sender has a
-/// file: remove it, since `rename` of a file over a directory fails with EISDIR.
-/// Entries the sender still has inside it were sent as their own paths.
-fn clear_dir_in_the_way(target: &Path) -> Result<()> {
-    match std::fs::symlink_metadata(target) {
-        Ok(meta) if meta.is_dir() => {
-            std::fs::remove_dir_all(target).map_err(|source| DriveError::Io {
-                path: target.to_path_buf(),
-                source,
-            })
-        }
-        _ => Ok(()),
-    }
-}
-
-/// Write `data` to a temp file next to `target`, then rename into place, so an
-/// interrupted transfer never shows a half-written file and a symlink at
-/// `target` is replaced rather than written through.
+/// Write the content produced by `fill` into a temp file next to the entry, then
+/// rename into place, so an interrupted transfer never shows a half-written file
+/// and a symlink at the entry is replaced rather than written through.
 ///
 /// `mtime_nanos` is the sender's mtime, applied before the rename; "now" would
 /// never match the sender's and `Manifest::diff` would re-sync the file forever.
-fn write_temp_then_rename(
-    target: &Path,
-    data: &[u8],
-    mode: u32,
-    uid: u32,
-    gid: u32,
-    mtime_nanos: i64,
-) -> Result<()> {
-    write_temp_then_rename_with(target, mode, uid, gid, mtime_nanos, |file| {
-        file.write_all(data)
-    })
-}
-
-/// As [`write_temp_then_rename`], with the content produced by `fill` straight
-/// into the temp file.
 fn write_temp_then_rename_with(
-    target: &Path,
+    parent: &Parent,
     mode: u32,
     uid: u32,
     gid: u32,
     mtime_nanos: i64,
     fill: impl FnOnce(&mut std::fs::File) -> io::Result<()>,
 ) -> Result<()> {
-    if let Some(parent) = target.parent() {
-        std::fs::create_dir_all(parent).map_err(|source| DriveError::Io {
-            path: parent.to_path_buf(),
-            source,
-        })?;
-    }
-    let tmp = temp_path(target);
-    let mut file = create_temp(&tmp)?;
+    let tmp = parent.temp_name();
+    let mut file = parent.create_temp(&tmp)?;
     let result = fill(&mut file)
         .map_err(|source| DriveError::Io {
-            path: tmp.clone(),
+            path: PathBuf::from(&tmp),
             source,
         })
         .and_then(|()| stamp_open_file(&file, &tmp, mode, uid, gid, mtime_nanos))
-        .and_then(|()| clear_dir_in_the_way(target))
-        .and_then(|()| {
-            std::fs::rename(&tmp, target).map_err(|source| DriveError::Io {
-                path: target.to_path_buf(),
-                source,
-            })
-        });
+        .and_then(|()| parent.commit_temp(&tmp));
     if result.is_err() {
-        remove_file_logged(&tmp, "cleaning up a failed write");
+        parent.remove_temp(&tmp);
     }
     result
 }
@@ -1152,7 +1056,7 @@ struct WholeFileParams<'a> {
     data: &'a [u8],
 }
 
-/// Blocking (create_dir_all, rename, ...): call from the blocking pool.
+/// Blocking (openat, rename, ...): call from the blocking pool.
 fn write_whole(root: &Path, params: &WholeFileParams<'_>) -> Result<()> {
     let WholeFileParams {
         rel,
@@ -1164,41 +1068,28 @@ fn write_whole(root: &Path, params: &WholeFileParams<'_>) -> Result<()> {
         link_target,
         data,
     } = *params;
-    let target = resolve_no_follow(root, rel)?;
+    let parent = Volume::open(root)?
+        .parent(rel, true)?
+        .ok_or_else(|| DriveError::Transfer {
+            message: format!("no parent directory for {rel}"),
+        })?;
 
     if !is_symlink {
-        return write_temp_then_rename(&target, data, mode, uid, gid, mtime_nanos);
+        return write_temp_then_rename_with(&parent, mode, uid, gid, mtime_nanos, |file| {
+            file.write_all(data)
+        });
     }
 
     let link_target = link_target.ok_or_else(|| DriveError::Transfer {
         message: format!("symlink {rel} sent with no target"),
     })?;
-    if let Some(parent) = target.parent() {
-        std::fs::create_dir_all(parent).map_err(|source| DriveError::Io {
-            path: parent.to_path_buf(),
-            source,
-        })?;
-    }
-    let tmp = temp_path(&target);
-    remove_file_logged(&tmp, "removing a stale temp symlink");
-    std::os::unix::fs::symlink(link_target, &tmp).map_err(|source| DriveError::Io {
-        path: tmp.clone(),
-        source,
-    })?;
-    // A symlink's mode is meaningless on Linux and `set_permissions` follows the
-    // link, so stamp ownership only, with `lchown`.
-    std::os::unix::fs::lchown(&tmp, Some(uid), Some(gid)).map_err(|source| DriveError::Io {
-        path: tmp.clone(),
-        source,
-    })?;
-    if let Err(e) = clear_dir_in_the_way(&target) {
-        remove_file_logged(&tmp, "cleaning up a failed symlink write");
+    let tmp = parent.temp_name();
+    // A symlink's mode is meaningless on Linux: ownership only, with `lchown`.
+    parent.create_temp_symlink(&tmp, link_target, uid, gid)?;
+    if let Err(e) = parent.commit_temp(&tmp) {
+        parent.remove_temp(&tmp);
         return Err(e);
     }
-    std::fs::rename(&tmp, &target).map_err(|source| DriveError::Io {
-        path: target,
-        source,
-    })?;
     Ok(())
 }
 
@@ -1264,6 +1155,7 @@ mod tests {
             uid: 1000,
             gid: 1000,
             mtime_nanos: 123,
+ size: 1024,
         });
         msg_round_trip(Message::WholeFileChunk {
             data: vec![1, 2, 3],
@@ -1323,11 +1215,16 @@ mod tests {
     }
 
     #[test]
-    fn temp_path_stays_alongside_the_target_and_is_hidden() {
-        let target = Path::new("/vol/data/file.txt");
-        let tmp = temp_path(target);
-        assert_eq!(tmp.parent(), target.parent());
-        assert!(tmp.file_name().unwrap().to_str().unwrap().starts_with('.'));
+    fn temp_name_is_hidden_and_derived_from_the_entry() {
+        let dir = tempfile::tempdir().unwrap();
+        let parent = Volume::open(dir.path())
+            .unwrap()
+            .parent("data/file.txt", true)
+            .unwrap()
+            .unwrap();
+        let tmp = parent.temp_name();
+        assert!(tmp.starts_with(".file.txt.tmp-"), "{tmp}");
+        assert!(dir.path().join("data").is_dir());
     }
 }
 
@@ -1335,6 +1232,8 @@ mod tests {
 mod receive_tests {
     use std::collections::BTreeMap;
     use std::os::unix::fs::MetadataExt;
+
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 
     use tokio::task::JoinHandle;
 
@@ -1418,6 +1317,7 @@ mod receive_tests {
                     uid,
                     gid,
                     mtime_nanos: 0,
+ size: 1024,
                 },
             ),
             (
@@ -1577,9 +1477,22 @@ mod receive_tests {
         let victim = tmp.path().join("victim");
         std::fs::write(&victim, b"keep").unwrap();
         let target = tmp.path().join("f");
-        std::os::unix::fs::symlink(&victim, temp_path(&target)).unwrap();
+        std::os::unix::fs::symlink(&victim, tmp.path().join(".f.tmp-").with_file_name(format!(".f.tmp-{}", std::process::id()))).unwrap();
 
-        write_temp_then_rename(&target, b"new", 0o644, uid, gid, 0).unwrap();
+        write_whole(
+            tmp.path(),
+            &WholeFileParams {
+                rel: "f",
+                mode: 0o644,
+                uid,
+                gid,
+                mtime_nanos: 0,
+                is_symlink: false,
+                link_target: None,
+                data: b"new",
+            },
+        )
+        .unwrap();
 
         assert_eq!(std::fs::read(&victim).unwrap(), b"keep");
         assert_eq!(std::fs::read(&target).unwrap(), b"new");
@@ -1587,7 +1500,208 @@ mod receive_tests {
             .unwrap()
             .file_type()
             .is_symlink());
-        assert!(!temp_path(&target).exists());
+        assert!(leftover_temps(tmp.path()).is_empty());
+    }
+
+    fn whole_params(rel: &str, mode: u32) -> Message {
+        let (uid, gid) = me();
+        Message::WholeFile {
+            path: rel.into(),
+            mode,
+            uid,
+            gid,
+            mtime_nanos: 0,
+            is_symlink: false,
+            link_target: None,
+            data: b"x".to_vec(),
+        }
+    }
+
+    #[test]
+    fn an_ancestor_swapped_for_a_symlink_after_the_walk_is_not_followed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("root");
+        let outside = tmp.path().join("outside");
+        std::fs::create_dir_all(root.join("a")).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        let volume = Volume::open(&root).unwrap();
+        // The walk has resolved "a" to a directory fd...
+        let parent = volume.parent("a/f", true).unwrap().unwrap();
+        // ...then a container swaps it for a link to somewhere else.
+        std::fs::rename(root.join("a"), root.join("a_real")).unwrap();
+        std::os::unix::fs::symlink(&outside, root.join("a")).unwrap();
+
+        let tmp_name = parent.temp_name();
+        let mut file = parent.create_temp(&tmp_name).unwrap();
+        file.write_all(b"data").unwrap();
+        parent.commit_temp(&tmp_name).unwrap();
+
+        assert!(std::fs::read_dir(&outside).unwrap().next().is_none());
+        assert_eq!(std::fs::read(root.join("a_real/f")).unwrap(), b"data");
+        // A fresh walk refuses the link outright.
+        assert!(matches!(
+            volume.parent("a/g", true),
+            Err(DriveError::PathEscape { .. })
+        ));
+        assert!(matches!(
+            volume.parent("a/g", false),
+            Err(DriveError::PathEscape { .. })
+        ));
+    }
+
+    #[test]
+    fn a_dir_in_the_way_is_cleared_without_following_links_inside_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("root");
+        let outside = tmp.path().join("outside");
+        std::fs::create_dir_all(root.join("d/sub")).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("keep"), b"k").unwrap();
+        std::os::unix::fs::symlink(&outside, root.join("d/sub/link")).unwrap();
+        let (uid, gid) = me();
+        write_whole(
+            &root,
+            &WholeFileParams {
+                rel: "d",
+                mode: 0o644,
+                uid,
+                gid,
+                mtime_nanos: 0,
+                is_symlink: false,
+                link_target: None,
+                data: b"file",
+            },
+        )
+        .unwrap();
+        assert_eq!(std::fs::read(root.join("d")).unwrap(), b"file");
+        assert!(outside.join("keep").exists());
+    }
+
+    #[test]
+    fn setuid_is_dropped_everywhere_and_setgid_kept_only_on_directories() {
+        assert_eq!(beneath::sanitize_mode(0o6755, false), 0o755);
+        assert_eq!(beneath::sanitize_mode(0o4755, true), 0o755);
+        assert_eq!(beneath::sanitize_mode(0o2775, true), 0o2775);
+        assert_eq!(beneath::sanitize_mode(0o1777, true), 0o1777);
+        assert_eq!(beneath::sanitize_mode(0o640, false), 0o640);
+    }
+
+    #[tokio::test]
+    async fn a_setuid_file_or_dir_from_a_peer_lands_without_the_bit() {
+        let (uid, gid) = me();
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut s, root) = session(tmp.path()).await;
+        for m in [
+            whole_params("bin", 0o6755),
+            Message::MakeDir {
+                path: "d".into(),
+                mode: 0o4775,
+                uid,
+                gid,
+            },
+            Message::MakeDir {
+                path: "g".into(),
+                mode: 0o2775,
+                uid,
+                gid,
+            },
+            Message::Done,
+        ] {
+            send(&mut s.conn, &m).await.unwrap();
+        }
+        assert!(matches!(
+            recv(&mut s.conn).await.unwrap(),
+            Some(Message::Ack(1))
+        ));
+        s.done.await.unwrap().unwrap();
+        let mode = |p: &str| std::fs::metadata(root.join(p)).unwrap().mode() & 0o7777;
+        assert_eq!(mode("bin"), 0o755);
+        assert_eq!(mode("d"), 0o775);
+        assert_eq!(mode("g"), 0o2775);
+    }
+
+    #[tokio::test]
+    async fn a_chunked_file_past_its_announced_size_is_refused_and_cleaned_up() {
+        let (uid, gid) = me();
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut s, root) = session(tmp.path()).await;
+        send(
+            &mut s.conn,
+            &Message::WholeFileBegin {
+                path: "big".into(),
+                mode: 0o644,
+                uid,
+                gid,
+                mtime_nanos: 0,
+                size: 10,
+            },
+        )
+        .await
+        .unwrap();
+        send(&mut s.conn, &Message::WholeFileChunk { data: vec![1; 6] })
+            .await
+            .unwrap();
+        send(&mut s.conn, &Message::WholeFileChunk { data: vec![1; 6] })
+            .await
+            .unwrap();
+        assert!(matches!(
+            s.done.await.unwrap(),
+            Err(DriveError::Transfer { .. })
+        ));
+        assert!(leftover_temps(&root).is_empty());
+        assert!(!root.join("big").exists());
+    }
+
+    #[tokio::test]
+    async fn a_file_announced_larger_than_the_free_space_is_refused() {
+        let (uid, gid) = me();
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut s, root) = session(tmp.path()).await;
+        send(
+            &mut s.conn,
+            &Message::WholeFileBegin {
+                path: "huge".into(),
+                mode: 0o644,
+                uid,
+                gid,
+                mtime_nanos: 0,
+                size: u64::MAX,
+            },
+        )
+        .await
+        .unwrap();
+        assert!(matches!(
+            s.done.await.unwrap(),
+            Err(DriveError::Transfer { .. })
+        ));
+        assert!(!root.join("huge").exists());
+    }
+
+    #[tokio::test]
+    async fn a_delta_that_expands_past_the_cap_is_refused() {
+        let (uid, gid) = me();
+        let tmp = tempfile::tempdir().unwrap();
+        let (mut s, root) = session(tmp.path()).await;
+        let literal = vec![7u8; crate::delta::MAX_DELTA_FILE as usize + 1024 * 1024];
+        let sig = Signature::calculate(&[], signature_options());
+        let mut delta = Vec::new();
+        fast_rsync::diff(&sig.index(), &literal, &mut delta).unwrap();
+        send(
+            &mut s.conn,
+            &Message::Delta {
+                path: "bomb".into(),
+                mode: 0o644,
+                uid,
+                gid,
+                mtime_nanos: 0,
+                data: delta,
+            },
+        )
+        .await
+        .unwrap();
+        assert!(s.done.await.unwrap().is_err());
+        assert!(!root.join("bomb").exists());
+        assert!(leftover_temps(&root).is_empty());
     }
 
     #[test]
@@ -1629,6 +1743,7 @@ mod receive_tests {
                 uid,
                 gid,
                 mtime_nanos: 0,
+ size: 1024,
             },
         )
         .await
@@ -1690,6 +1805,7 @@ mod receive_tests {
                 uid,
                 gid,
                 mtime_nanos: 0,
+ size: 1024,
             },
             Message::WholeFileChunk {
                 data: b"big".to_vec(),
@@ -1733,6 +1849,7 @@ mod receive_tests {
                     uid,
                     gid,
                     mtime_nanos: 0,
+ size: 1024,
                 },
             )
             .await

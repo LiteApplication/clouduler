@@ -238,9 +238,14 @@ impl DriveRegistry {
             })
     }
 
+    /// Where a volume lives. A volume directory that is a symlink is refused
+    /// (containers can plant one, and the daemon runs as root), mirroring
+    /// `cl-sched`'s `volume_host_path`; the drive root itself may be a link.
     pub fn volume_path(&self, id: &VolumeId) -> Result<PathBuf> {
         let root = self.root(&id.drive)?;
-        resolve_relative(root, &id.volume)
+        let path = resolve_relative(root, &id.volume)?;
+        refuse_symlinked_volume(root, &path, &id.volume)?;
+        Ok(path)
     }
 
     pub fn ensure_volume(&self, id: &VolumeId) -> Result<PathBuf> {
@@ -249,6 +254,8 @@ impl DriveRegistry {
             path: path.clone(),
             source,
         })?;
+        // A link planted while the directories were being created.
+        refuse_symlinked_volume(self.root(&id.drive)?, &path, &id.volume)?;
         Ok(path)
     }
 
@@ -281,12 +288,32 @@ impl DriveRegistry {
         self.check_staging_destination(destination_path)?;
         let root = self.staging_root_for(destination_path, &id.drive);
         let path = resolve_relative(&root, &id.volume)?;
+        refuse_symlinked_volume(&root, &path, &id.volume)?;
         std::fs::create_dir_all(&path).map_err(|source| DriveError::Io {
             path: path.clone(),
             source,
         })?;
+        // A link planted while the directories were being created.
+        refuse_symlinked_volume(&root, &path, &id.volume)?;
         Ok(path)
     }
+}
+
+/// Refuse a volume path whose components below `root` include a symlink.
+fn refuse_symlinked_volume(root: &Path, path: &Path, volume: &str) -> Result<()> {
+    let Ok(below) = path.strip_prefix(root) else {
+        return Ok(());
+    };
+    let mut walked = root.to_path_buf();
+    for part in below.components() {
+        walked.push(part);
+        if std::fs::symlink_metadata(&walked).is_ok_and(|m| m.file_type().is_symlink()) {
+            return Err(DriveError::PathEscape {
+                path: volume.to_string(),
+            });
+        }
+    }
+    Ok(())
 }
 
 /// Join `rel` onto `root`, rejecting empty components, `.`/`..` and leading
@@ -736,6 +763,24 @@ mod tests {
             );
         }
         assert!(!tmp.path().join("other").exists());
+    }
+
+    #[test]
+    fn a_symlinked_volume_directory_is_refused() {
+        let tmp = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        std::os::unix::fs::symlink(outside.path(), tmp.path().join("planted")).unwrap();
+        let reg = DriveRegistry::from_drives(
+            "n1",
+            BTreeMap::from([("fast".to_string(), tmp.path().to_path_buf())]),
+        );
+        let id = VolumeId::new("fast", "planted");
+        assert!(matches!(
+            reg.volume_path(&id),
+            Err(DriveError::PathEscape { .. })
+        ));
+        assert!(reg.ensure_volume(&id).is_err());
+        assert!(reg.ensure_volume(&VolumeId::new("fast", "real")).is_ok());
     }
 
     #[test]

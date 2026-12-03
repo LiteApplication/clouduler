@@ -30,6 +30,10 @@ pub struct FileMeta {
     pub hash: Option<[u8; 32]>,
 }
 
+/// setuid/setgid: never applied to a replicated file (`beneath::sanitize_mode`),
+/// so comparing them would re-send a file that carries them forever.
+const SETID_BITS: u32 = 0o6000;
+
 impl FileMeta {
     /// Whether two entries for one path differ. Uses cheap metadata unless both
     /// sides carry a hash (then the hash decides content; ownership is compared
@@ -46,7 +50,7 @@ impl FileMeta {
         }
         self.size != other.size
             || self.mtime_nanos != other.mtime_nanos
-            || self.mode != other.mode
+            || self.mode & !SETID_BITS != other.mode & !SETID_BITS
             || owner_changed
     }
 }

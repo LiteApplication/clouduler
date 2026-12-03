@@ -168,6 +168,15 @@ Then, before it tears anything down, it pushes every volume it is primary for to
 
 Syncs also pause while the cluster has no quorum. See [Failover](/docs/features/failover).
 
+## What the receiving node enforces
+
+The node receiving a sync runs as root and writes into directories that containers can modify at the same time, so it treats the incoming data defensively:
+
+- Every write, rename, delete and permission change is made relative to an open directory handle and never follows a symlink, in any path component. A container that swaps a directory for a symlink during a sync cannot redirect a write outside the volume. A volume directory that is itself a symlink is refused.
+- Setuid bits are never applied to replicated entries, and setgid is applied only to directories (it is kept there for group inheritance). A file that has these bits on the sender replicates without them, and they are ignored when comparing the two sides, so it is not re-sent.
+- A streamed large file may not exceed the size the sender announced for it, and is refused up front if that size is larger than the free space on the volume's filesystem.
+- A delta may not expand to more than 8 MiB, the largest file the sender ever diffs.
+
 ## Sync order and parallelism
 
 When several volumes are due in the same pass, a node syncs them in order of priority: the lowest `x-clouduler.priority` among the stacks using the volume's drive goes first, and a stack bumped with `clouduler prioritize` goes before all of them (see the [CLI reference](/docs/reference/cli)). Drives are handled one after another; `max_parallel_syncs` lets a drive replicate that many of its own volumes at once, the most important first. The default of 1 syncs them one by one.
