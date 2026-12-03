@@ -187,12 +187,14 @@ pub(crate) async fn harness() -> Harness {
             .danger_accept_invalid_certs(true)
             .build()
             .expect("building the test http client"),
+        external_http: reqwest::Client::new(),
         tls_fingerprint: "test:fingerprint".to_string(),
         proxy_health: cl_proxy::HealthTable::default(),
         nudges: Default::default(),
         git_export_author: Default::default(),
         webhook_failures: Default::default(),
         proxy_routes: Default::default(),
+        login_limiter: Default::default(),
         internal_replay: Default::default(),
         oauth: Default::default(),
         mcp: Default::default(),

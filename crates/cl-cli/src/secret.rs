@@ -49,7 +49,12 @@ impl NewValue {
             buf
         };
         Ok(match self {
-            NewValue::Literal(v) => v.into_bytes(),
+            NewValue::Literal(v) => {
+                eprintln!(
+                    "warning: --value puts the secret in your shell history and the process list; prefer --file or piping it on stdin"
+                );
+                v.into_bytes()
+            }
             NewValue::File(path) => {
                 trim(std::fs::read(&path).with_context(|| format!("reading {}", path.display()))?)
             }

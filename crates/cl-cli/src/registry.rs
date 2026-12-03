@@ -12,6 +12,7 @@ use tracing::debug;
 
 fn http_client() -> Result<reqwest::Client> {
     reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
         .build()
         .context("building the http client")
 }

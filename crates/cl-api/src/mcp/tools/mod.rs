@@ -47,7 +47,8 @@ impl Ctx {
     }
 
     pub fn set_focus(&self, stack: Option<String>) {
-        self.sessions.set_focus(&self.session, &self.owner, stack);
+        // Refused silently when the session id belongs to another identity.
+        let _ = self.sessions.set_focus(&self.session, &self.owner, stack);
     }
 
     pub fn require_focus(&self) -> Result<String, String> {

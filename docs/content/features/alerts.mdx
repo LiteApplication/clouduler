@@ -57,6 +57,7 @@ Only the raft leader ([glossary](/docs/intro/glossary#leader)) runs the alert en
 | Alert absent before it resolves | 2 consecutive checks |
 | Quorum lost message | after 60 s without quorum, once per outage |
 | Delivery attempt timeout | 10 s (email: 20 s overall) |
+| Redirects | Never followed: a destination that answers with a redirect counts as a failed delivery |
 | Delivery retries | up to 5 attempts, waiting 10 s, 30 s, 60 s, 120 s |
 | Rate limit | 30 messages per destination per 10 min; extra messages are held back |
 | History kept | 30 days (`retention`), at most 2000 entries; the Recent tab shows up to 300 |

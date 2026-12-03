@@ -58,6 +58,8 @@ impl Sender {
         // Not `AppState::http`: that trusts any certificate, right for peers and wrong for the internet.
         let http = reqwest::Client::builder()
             .timeout(ATTEMPT_TIMEOUT)
+            // A redirect could bounce a request carrying a token to another host.
+            .redirect(reqwest::redirect::Policy::none())
             .user_agent(format!("clouduler/{}", cl_config::version()))
             .build()
             .unwrap_or_default();

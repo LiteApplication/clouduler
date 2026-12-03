@@ -11,6 +11,10 @@ use axum::extract::Request;
 use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};
 
+const CONTENT_SECURITY_POLICY: &str = "default-src 'self'; script-src 'self'; \
+style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self'; \
+font-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'self'; object-src 'none'";
+
 const WAITING_PAGE: &str = include_str!("ui_waiting.html");
 
 /// The directory to serve right now, if any. Resolved per request so a freshly
@@ -36,13 +40,11 @@ pub async fn serve(data_dir: &Path, request: Request) -> Response {
 pub(crate) fn serve_from(dir: Option<&Path>, request_path: &str) -> Response {
     let mut response = serve_inner(dir, request_path);
     let h = response.headers_mut();
-    // The index page has an inline theme script, so no script-src: only the directives
-    // that stop framing and plugin or base-tag tricks.
+    // The theme stamp is an external file, so scripts are same-origin only. Inline styles
+    // stay allowed: React sets `style` attributes.
     h.insert(
         header::CONTENT_SECURITY_POLICY,
-        header::HeaderValue::from_static(
-            "frame-ancestors 'none'; base-uri 'self'; object-src 'none'",
-        ),
+        header::HeaderValue::from_static(CONTENT_SECURITY_POLICY),
     );
     h.insert(
         header::X_FRAME_OPTIONS,
@@ -152,6 +154,9 @@ mod tests {
             assert!(
                 header_of(&r, header::CONTENT_SECURITY_POLICY).contains("frame-ancestors 'none'")
             );
+            let csp = header_of(&r, header::CONTENT_SECURITY_POLICY);
+            assert!(csp.contains("script-src 'self';"));
+            assert!(!csp.contains("script-src 'self' 'unsafe-inline'"));
             assert_eq!(header_of(&r, header::X_FRAME_OPTIONS), "DENY");
             assert_eq!(header_of(&r, header::X_CONTENT_TYPE_OPTIONS), "nosniff");
             assert_eq!(header_of(&r, header::REFERRER_POLICY), "same-origin");

@@ -81,7 +81,7 @@ async fn verify_only(
     Json(body): Json<LoginRequest>,
 ) -> Result<StatusCode, ApiError> {
     let (server, username, password) = validated(body)?;
-    verify(&state.http, &server, &username, &password)
+    verify(&state.external_http, &server, &username, &password)
         .await
         .map_err(ApiError::BadRequest)?;
     Ok(StatusCode::NO_CONTENT)
@@ -94,7 +94,7 @@ async fn put_registry(
     Json(body): Json<LoginRequest>,
 ) -> Result<StatusCode, ApiError> {
     let (server, username, password) = validated(body)?;
-    verify(&state.http, &server, &username, &password)
+    verify(&state.external_http, &server, &username, &password)
         .await
         .map_err(ApiError::BadRequest)?;
 

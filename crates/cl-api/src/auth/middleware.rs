@@ -55,7 +55,7 @@ impl FromRequestParts<AppState> for Identity {
 /// `Sec-Fetch-Site` decides when present; otherwise the `Origin` host must equal `Host`.
 /// A request with neither header is not from a browser's cross-site machinery (browsers
 /// always send `Origin` on non-safe methods), so it passes.
-fn check_csrf(
+pub(crate) fn check_csrf(
     method: &axum::http::Method,
     headers: &axum::http::HeaderMap,
 ) -> Result<(), ApiError> {

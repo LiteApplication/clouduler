@@ -439,6 +439,9 @@ async fn confirm_unpinned_certificate<R: BufRead, W: Write>(
 
 fn read_token<R: BufRead, W: Write>(prompt: &mut Prompt<R, W>, args: &InitArgs) -> Result<String> {
     if let Some(token) = &args.token {
+        eprintln!(
+            "warning: --token puts the api key in your shell history and the process list; prefer --token-file or the interactive prompt"
+        );
         return Ok(token.clone());
     }
     if let Some(path) = &args.token_file {

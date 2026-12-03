@@ -16,7 +16,7 @@ This page was written from reading the code. Only unauthenticated requests were 
 There are two ways in.
 
 - **API key.** Send `Authorization: Bearer clk_<id>_<secret>`. An API key is always an admin. Only a hash is stored; the plaintext is returned once by `POST /api/keys`. The first key of a new cluster is called `bootstrap` and is printed to the log once.
-- **Session cookie.** `POST /auth/login` with `{"key": "clk_..."}` returns the identity and sets the `cl_session` cookie (`HttpOnly; Secure; SameSite=Lax`). An OIDC login ([access and login](/docs/features/access-and-login)) sets the same cookie. The cookie is how browser `EventSource` streams authenticate, because they cannot send headers.
+- **Session cookie.** `POST /auth/login` with `{"key": "clk_..."}` returns the identity and sets the `cl_session` cookie (`HttpOnly; Secure; SameSite=Lax`). Login and logout apply the same cross-site check as other cookie-authenticated writes, and login allows 10 failed attempts per source address in 5 minutes before answering `429`. An OIDC login ([access and login](/docs/features/access-and-login)) sets the same cookie. The cookie is how browser `EventSource` streams authenticate, because they cannot send headers.
 
 In the tables below, **Auth** means:
 
@@ -35,7 +35,7 @@ curl -s -H "Authorization: Bearer $KEY" https://cloud.example.com/auth/me
 # {"subject":"...","username":"...","role":"admin","mcp_enabled":true}
 ```
 
-The API sends no CORS headers except on the public OAuth and MCP routes (`/.well-known/*`, `/oauth/register`, `/oauth/token`, `/mcp`), which allow any origin without credentials. A state-changing request (any method except GET, HEAD, OPTIONS) authenticated by the session cookie is refused with `403` unless `Sec-Fetch-Site` is `same-origin` or `none`, or, when that header is absent, its `Origin` host equals `Host`. Bearer API keys are not subject to this check. The dashboard is served with `Content-Security-Policy: frame-ancestors 'none'`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff` and `Referrer-Policy: same-origin`.
+The API sends no CORS headers except on the public OAuth and MCP routes (`/.well-known/*`, `/oauth/register`, `/oauth/token`, `/mcp`), which allow any origin without credentials. A state-changing request (any method except GET, HEAD, OPTIONS) authenticated by the session cookie is refused with `403` unless `Sec-Fetch-Site` is `same-origin` or `none`, or, when that header is absent, its `Origin` host equals `Host`. Bearer API keys are not subject to this check. The dashboard is served with `Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https:; connect-src 'self'; font-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'self'; object-src 'none'`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff` and `Referrer-Policy: same-origin`.
 
 ## Which node answers
 
@@ -96,8 +96,8 @@ curl -N -H "Authorization: Bearer $KEY" \
 
 | Method | Path | Auth | Body | Success | Notes |
 |---|---|---|---|---|---|
-| POST | `/auth/login` | none | `{"key":"clk_..."}` | 200 identity, sets `cl_session` | 401 `that is not an api key` or `invalid api key`. Expects the bare key. |
-| POST | `/auth/logout` | none | none | 200, clears cookie | |
+| POST | `/auth/login` | none | `{"key":"clk_..."}` | 200 identity, sets `cl_session` | 401 `that is not an api key` or `invalid api key`; 403 cross-site; 429 after 10 failures from one address in 5 minutes. Expects the bare key. |
+| POST | `/auth/logout` | none | none | 200, clears cookie | 403 cross-site. |
 | GET | `/auth/me` | user | none | `{subject, username, role, mcp_enabled}` | `role` is `admin` or `viewer`. |
 | GET | `/auth/oidc/login?return_to=` | none | none | 303 to the provider | 400 `oidc is not configured`. `return_to` must be a same-origin path. |
 | GET | `/auth/oidc/callback?code&state` | none | none | 303 to the return path, sets cookie | |
@@ -261,7 +261,7 @@ curl -N -H "Authorization: Bearer $KEY" \
 | Method | Path | Auth | Body | Success | Notes |
 |---|---|---|---|---|---|
 | GET | `/api/registries` | user | none | `[{server, username}]` | Never passwords. |
-| PUT | `/api/registries` | admin | `{server, username, password}` | 204 | Verifies the login before storing. |
+| PUT | `/api/registries` | admin | `{server, username, password}` | 204 | Verifies the login before storing, over verified TLS and without following redirects. A registry whose token URL is not https is refused. |
 | POST | `/api/registries/verify` | admin | same | 204 | Check only. |
 | DELETE | `/api/registries/{server}` | admin | none | 204 | |
 

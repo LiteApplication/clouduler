@@ -9,6 +9,7 @@ use axum_extra::extract::cookie::{Cookie, CookieJar, SameSite};
 use serde::Deserialize;
 
 use crate::auth::keys::{self, ApiKeyStore};
+use crate::auth::middleware::check_csrf;
 use crate::auth::oidc::{check_state_cookie, LOGIN_TIMEOUT, STATE_COOKIE_NAME, STATE_COOKIE_PATH};
 use crate::auth::session::COOKIE_NAME;
 use crate::auth::{Identity, Role};
@@ -39,7 +40,13 @@ async fn me(identity: Identity, State(state): State<AppState>) -> impl IntoRespo
     })
 }
 
-async fn logout(State(state): State<AppState>, jar: CookieJar) -> impl IntoResponse {
+async fn logout(
+    State(state): State<AppState>,
+    jar: CookieJar,
+    method: axum::http::Method,
+    headers: axum::http::HeaderMap,
+) -> Result<impl IntoResponse, ApiError> {
+    check_csrf(&method, &headers)?;
     if let Some(cookie) = jar.get(COOKIE_NAME) {
         state.sessions.remove(cookie.value()).await;
     }
@@ -49,7 +56,7 @@ async fn logout(State(state): State<AppState>, jar: CookieJar) -> impl IntoRespo
         .secure(true)
         .same_site(SameSite::Lax)
         .build();
-    (jar.remove(cleared), StatusCode::OK)
+    Ok((jar.remove(cleared), StatusCode::OK))
 }
 
 #[derive(Deserialize)]
@@ -62,10 +69,31 @@ struct LoginParams {
 async fn login_with_key(
     State(state): State<AppState>,
     jar: CookieJar,
+    method: axum::http::Method,
+    headers: axum::http::HeaderMap,
+    extensions: axum::http::Extensions,
     Json(params): Json<LoginParams>,
 ) -> Result<impl IntoResponse, ApiError> {
-    let (id, secret) = keys::parse(params.key.trim())
-        .ok_or_else(|| ApiError::Unauthenticated("that is not an api key".into()))?;
+    check_csrf(&method, &headers)?;
+    // Behind the node-local reverse proxy every login arrives from loopback; key on the client it forwarded for.
+    let source = extensions
+        .get::<axum::extract::ConnectInfo<std::net::SocketAddr>>()
+        .map(|c| crate::webhook_guard::client_ip(&headers, Some(c.0)));
+    if let Some(ip) = source {
+        if !state.login_limiter.allowed(ip) {
+            return Err(ApiError::TooManyRequests(
+                "too many failed logins from this address, try again in a few minutes".into(),
+            ));
+        }
+    }
+    let fail = |message: &str| {
+        if let Some(ip) = source {
+            state.login_limiter.record_failure(ip);
+        }
+        ApiError::Unauthenticated(message.into())
+    };
+    let (id, secret) =
+        keys::parse(params.key.trim()).ok_or_else(|| fail("that is not an api key"))?;
     let cluster_state = state.cluster.snapshot().await;
     let store = ApiKeyStore::load(&cluster_state);
     let identity = keys::verify(&store, id, secret)
@@ -74,7 +102,10 @@ async fn login_with_key(
             username: record.name.clone().unwrap_or_else(|| record.id.clone()),
             role: Role::Admin,
         })
-        .ok_or_else(|| ApiError::Unauthenticated("invalid api key".into()))?;
+        .ok_or_else(|| fail("invalid api key"))?;
+    if let Some(ip) = source {
+        state.login_limiter.record_success(ip);
+    }
 
     let session_ttl = state.cluster_config.read().await.auth.session_ttl;
     let session_id = state

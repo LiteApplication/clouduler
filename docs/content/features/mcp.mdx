@@ -111,7 +111,7 @@ Step-by-step walkthroughs are in [Connect AI clients](/docs/guides/mcp-clients).
 
 An assistant works on **one stack at a time**. Call `focus_stack` first. Every write, `exec` and `read_file` only works on the focused stack, and reports such as `list_problems` and `cluster_overview` describe it in detail and only count problems elsewhere.
 
-- Focus belongs to the MCP session (the `Mcp-Session-Id` header) and to the client. Another client with the same session id sees no focus.
+- Focus belongs to the MCP session (the `Mcp-Session-Id` header) and to the client. Another client with the same session id sees no focus and cannot change it. The server keeps at most 1000 sessions in memory and drops the least recently used first (idle ones also expire after 24 hours).
 - It is kept in memory on the leader, expires after 24 hours idle, and is dropped by a leader change.
 - `focus_stack` accepts a name that does not exist yet, so an assistant can create a new stack.
 - `freeze_volume` and `unfreeze_volume` are the only writes that do not need a focus.

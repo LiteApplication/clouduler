@@ -61,6 +61,9 @@ pub struct AppState {
     /// Forwards reads to the node that holds the answer. Accepts invalid certs:
     /// peers are authenticated by the HMAC header, not TLS trust (self-signed until ACME).
     pub http: reqwest::Client,
+    /// Verifies certificates and never follows redirects: for calls to external servers
+    /// that carry credentials (registry logins).
+    pub external_http: reqwest::Client,
     /// SHA-256 fingerprint (colon-hex, as `clouduler init --tls-fingerprint`) of the
     /// certificate actually served, computed from the bytes given to the listener.
     pub tls_fingerprint: String,
@@ -69,6 +72,7 @@ pub struct AppState {
     /// Only the git-backup webhook needs it: a second working copy, separate from
     /// the leader export loop's, to check out a candidate commit before validating.
     pub data_dir: PathBuf,
+    pub login_limiter: Arc<crate::auth::login_limit::LoginLimiter>,
     pub internal_replay: Arc<crate::auth::internal::ReplayCache>,
     pub oauth: Arc<crate::auth::oauth::OAuthMemory>,
     pub mcp: Arc<crate::mcp::McpHub>,
@@ -179,6 +183,11 @@ impl ApiServer {
             self_update_artifact_path: options.self_update_artifact_path,
             shutdown: options.shutdown,
             http: options.http,
+            external_http: reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .timeout(std::time::Duration::from_secs(30))
+                .build()
+                .unwrap_or_default(),
             tls_fingerprint,
             proxy_health: options.proxy_health,
             data_dir: options.data_dir,
@@ -186,6 +195,7 @@ impl ApiServer {
             git_export_author: Default::default(),
             webhook_failures: Default::default(),
             proxy_routes: options.proxy_routes,
+            login_limiter: Default::default(),
             internal_replay: Default::default(),
             oauth: Default::default(),
             mcp: Default::default(),
@@ -368,8 +378,11 @@ impl ApiServer {
             config.clone(),
         ));
 
-        let tls = axum_server::bind_rustls(self.listen_addr, config)
-            .serve(self.router.clone().into_make_service_with_connect_info::<SocketAddr>());
+        let tls = axum_server::bind_rustls(self.listen_addr, config).serve(
+            self.router
+                .clone()
+                .into_make_service_with_connect_info::<SocketAddr>(),
+        );
 
         let Some(plain_addr) = self.plain_listen_addr else {
             return tls
@@ -377,7 +390,10 @@ impl ApiServer {
                 .map_err(|e| ApiError::Internal(format!("serving: {e}")));
         };
 
-        let plain = axum_server::bind(plain_addr).serve(self.router.into_make_service_with_connect_info::<SocketAddr>());
+        let plain = axum_server::bind(plain_addr).serve(
+            self.router
+                .into_make_service_with_connect_info::<SocketAddr>(),
+        );
         tokio::select! {
             result = tls => result.map_err(|e| ApiError::Internal(format!("serving tls: {e}"))),
             result = plain => result.map_err(|e| ApiError::Internal(format!("serving plain http: {e}"))),
@@ -398,15 +414,17 @@ pub fn build_router(state: AppState) -> Router {
         .fallback(get(serve_ui))
         .layer(CompressionLayer::new())
         .layer(middleware::from_fn(public_cors))
-        .layer(TraceLayer::new_for_http().make_span_with(|req: &Request<Body>| {
-            // The webhook routes carry their secret in the path, so it never reaches a span.
-            tracing::debug_span!(
-                "request",
-                method = %req.method(),
-                uri = %crate::webhook_guard::redact_path(req.uri().path()),
-                version = ?req.version(),
-            )
-        }))
+        .layer(
+            TraceLayer::new_for_http().make_span_with(|req: &Request<Body>| {
+                // The webhook routes carry their secret in the path, so it never reaches a span.
+                tracing::debug_span!(
+                    "request",
+                    method = %req.method(),
+                    uri = %crate::webhook_guard::redact_path(req.uri().path()),
+                    version = ?req.version(),
+                )
+            }),
+        )
         .with_state(state)
 }
 

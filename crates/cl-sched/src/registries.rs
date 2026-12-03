@@ -123,6 +123,11 @@ pub async fn verify(
     let response = if let Some(realm) = bearer_realm(&challenge) {
         let mut url = reqwest::Url::parse(&realm)
             .map_err(|e| format!("{server} named an unusable token url: {e}"))?;
+        if url.scheme() != "https" {
+            return Err(format!(
+                "{server} named a token url that is not https, so the credentials were not sent"
+            ));
+        }
         if let Some(service) = challenge_param(&challenge, "service") {
             url.query_pairs_mut().append_pair("service", &service);
         }
