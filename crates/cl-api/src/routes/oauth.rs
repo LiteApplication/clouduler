@@ -322,7 +322,8 @@ async fn register(
         return Err(OAuthError::Oauth {
             status: StatusCode::TOO_MANY_REQUESTS,
             error: "temporarily_unavailable",
-            description: "too many unapproved client registrations are waiting, try again later".into(),
+            description: "too many unapproved client registrations are waiting, try again later"
+                .into(),
         });
     }
     let client = McpClient {

@@ -18,10 +18,9 @@ use std::path::Path;
 
 use axum::body::Bytes;
 use axum::extract::{ConnectInfo, Path as UrlPath, State};
-use axum::Extension;
 use axum::http::{HeaderMap, StatusCode};
-use std::net::SocketAddr;
 use axum::routing::{get, post};
+use axum::Extension;
 use axum::{Json, Router};
 use cl_backup::deploy_key::{
     public_from_state, DEPLOY_KEY_PRIVATE_SECRET, DEPLOY_KEY_PUBLIC_CONFIG,
@@ -36,6 +35,7 @@ use cl_config::{validate_stack_name, ClusterConfig, StackFile};
 use cl_raft::Request as ClusterRequest;
 use cl_secret::Sealed;
 use serde::{Deserialize, Serialize};
+use std::net::SocketAddr;
 use tracing::warn;
 
 use super::stacks::deploy_from_files;
@@ -1129,8 +1129,7 @@ async fn run_rollback(
     let spec = commit.to_string();
     let new_head = tokio::task::spawn_blocking(move || {
         let _repo_guard = cl_backup::git::lock_repo();
-        let mut backup =
-            cl_backup::git::GitBackup::open_or_init(&dir, &cfg.repo_url, &cfg.branch)?;
+        let mut backup = cl_backup::git::GitBackup::open_or_init(&dir, &cfg.repo_url, &cfg.branch)?;
         if cfg.require_signed_commits {
             backup = backup.with_ssh_signing(&pem)?;
         }

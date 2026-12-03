@@ -132,8 +132,7 @@ pub(crate) async fn forward_to_leader(state: &AppState, request: Request) -> Res
         return ApiError::NotLeader { leader: None }.into_response();
     };
     let (parts, body) = request.into_parts();
-    let Some(body) =
-        crate::server::limited_relay_body(&parts.headers, body, MAX_RELAYED_BODY)
+    let Some(body) = crate::server::limited_relay_body(&parts.headers, body, MAX_RELAYED_BODY)
     else {
         return ApiError::BadRequest("request body too large".into()).into_response();
     };

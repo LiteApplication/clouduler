@@ -725,7 +725,8 @@ async fn update_webhook(
     headers: axum::http::HeaderMap,
     Path((name, token)): Path<(String, String)>,
 ) -> Result<(StatusCode, Json<super::updates::Accepted>), ApiError> {
-    let ip = crate::webhook_guard::client_ip(&headers, peer.map(|axum::Extension(ConnectInfo(a))| a));
+    let ip =
+        crate::webhook_guard::client_ip(&headers, peer.map(|axum::Extension(ConnectInfo(a))| a));
     state.webhook_failures.check(ip)?;
     let ok = read_webhook_token(&state, &name)
         .await

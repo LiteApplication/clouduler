@@ -629,7 +629,9 @@ mod tests {
         assert!(!store.unapproved_full());
         assert!(store.find("approved").is_some());
         assert!(store.find("c0").is_none());
-        assert!(store.find(&format!("c{}", MAX_UNAPPROVED_CLIENTS - 1)).is_some());
+        assert!(store
+            .find(&format!("c{}", MAX_UNAPPROVED_CLIENTS - 1))
+            .is_some());
     }
 
     #[test]

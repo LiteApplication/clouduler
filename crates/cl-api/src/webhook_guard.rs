@@ -96,7 +96,10 @@ pub fn client_ip(headers: &HeaderMap, peer: Option<SocketAddr>) -> IpAddr {
 pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     let da = Sha256::digest(a);
     let db = Sha256::digest(b);
-    da.iter().zip(db.iter()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+    da.iter()
+        .zip(db.iter())
+        .fold(0u8, |acc, (x, y)| acc | (x ^ y))
+        == 0
 }
 
 /// Verifies a GitHub/Gitea/Forgejo `X-Hub-Signature-256` value (`sha256=<hex>`) over the request body.
@@ -163,8 +166,14 @@ mod tests {
     fn client_ip_uses_last_forwarded_entry_only_behind_loopback() {
         let mut h = HeaderMap::new();
         h.insert("x-forwarded-for", "9.9.9.9, 8.8.8.8".parse().unwrap());
-        assert_eq!(client_ip(&h, Some("127.0.0.1:1".parse().unwrap())), ip("8.8.8.8"));
-        assert_eq!(client_ip(&h, Some("7.7.7.7:1".parse().unwrap())), ip("7.7.7.7"));
+        assert_eq!(
+            client_ip(&h, Some("127.0.0.1:1".parse().unwrap())),
+            ip("8.8.8.8")
+        );
+        assert_eq!(
+            client_ip(&h, Some("7.7.7.7:1".parse().unwrap())),
+            ip("7.7.7.7")
+        );
         assert_eq!(client_ip(&h, None), ip("0.0.0.0"));
     }
 
@@ -189,10 +198,22 @@ mod tests {
 
     #[test]
     fn redacts_token_segments() {
-        assert_eq!(redact_path("/api/git-backup/webhook/abc"), "/api/git-backup/webhook/<redacted>");
-        assert_eq!(redact_path("/api/git-backup/webhook/internal-trigger"), "/api/git-backup/webhook/internal-trigger");
-        assert_eq!(redact_path("/api/stacks/web/update-webhook/abc"), "/api/stacks/web/update-webhook/<redacted>");
-        assert_eq!(redact_path("/api/stacks/web/update-webhook/regenerate"), "/api/stacks/web/update-webhook/regenerate");
+        assert_eq!(
+            redact_path("/api/git-backup/webhook/abc"),
+            "/api/git-backup/webhook/<redacted>"
+        );
+        assert_eq!(
+            redact_path("/api/git-backup/webhook/internal-trigger"),
+            "/api/git-backup/webhook/internal-trigger"
+        );
+        assert_eq!(
+            redact_path("/api/stacks/web/update-webhook/abc"),
+            "/api/stacks/web/update-webhook/<redacted>"
+        );
+        assert_eq!(
+            redact_path("/api/stacks/web/update-webhook/regenerate"),
+            "/api/stacks/web/update-webhook/regenerate"
+        );
         assert_eq!(redact_path("/api/stacks"), "/api/stacks");
     }
 }
