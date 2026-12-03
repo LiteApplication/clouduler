@@ -26,7 +26,7 @@ import { useEventSource } from '../../hooks/useEventSource';
 import { useStatsHistory } from '../../hooks/useStatsHistory';
 import { formatBytes, formatDuration, relativeTime, shortDigest, shortImage } from '../../lib/format';
 import { buildPlacementRows, nodeEligibility } from '../../lib/placement';
-import { instanceStatus, volumeStatus } from '../../lib/status';
+import { behindNodes, instanceStatus, volumeStatus } from '../../lib/status';
 import { useInstanceProgress } from '../../state/progressStore';
 import { useClusterState } from '../../state/store';
 import { logStreamOptions, toLogViewLine, type StreamLine } from './logLines';
@@ -421,8 +421,8 @@ function DataPanel({ requirements }: { requirements: StackRequirements | null })
       </p>
       <div className="list list--bare">
         {volumes.map((v) => {
-          const sv = volumeStatus(v);
-          const behind = Object.entries(v.replicas).filter(([, g]) => g < v.generation).map(([n]) => n);
+          const sv = volumeStatus(v, cluster.nodes);
+          const behind = behindNodes(v, cluster.nodes);
           return (
             <div className="li" key={v.id}>
               <div className="li__main">

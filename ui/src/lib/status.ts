@@ -44,12 +44,28 @@ export function nodeStatus(node: Pick<NodeState, 'availability'>, unreachable: b
   return { status: 'healthy', label: 'Healthy' };
 }
 
-export function volumeStatus(v: Pick<VolumeState, 'frozen' | 'sync_refused' | 'looks_empty' | 'replicas' | 'generation'>): StatusView {
+/** Replica nodes whose copy is older than the volume's generation. A node that no longer
+ *  implements the drive keeps a stale replica entry that nothing syncs (a served drive's
+ *  non-servers, say), so it is not behind: the server skips it too (`replicas_behind`).
+ *  Without `nodes` every entry counts. */
+export function behindNodes(
+  v: Pick<VolumeState, 'id' | 'replicas' | 'generation'>,
+  nodes?: Record<string, Pick<NodeState, 'drives'>>,
+): string[] {
+  const drive = v.id.split('/')[0];
+  return Object.entries(v.replicas)
+    .filter(([n, g]) => g < v.generation && (!nodes || Object.prototype.hasOwnProperty.call(nodes[n]?.drives ?? {}, drive)))
+    .map(([n]) => n);
+}
+
+export function volumeStatus(
+  v: Pick<VolumeState, 'id' | 'frozen' | 'sync_refused' | 'looks_empty' | 'replicas' | 'generation'>,
+  nodes?: Record<string, Pick<NodeState, 'drives'>>,
+): StatusView {
   if (v.sync_refused) return { status: 'failed', label: 'Sync refused' };
   if (v.frozen) return { status: 'stopped', label: 'Frozen' };
   if (v.looks_empty) return { status: 'degraded', label: 'Looks empty' };
-  const behind = Object.values(v.replicas).some((g) => g < v.generation);
-  if (behind) return { status: 'updating', label: 'Syncing' };
+  if (behindNodes(v, nodes).length > 0) return { status: 'updating', label: 'Syncing' };
   return { status: 'healthy', label: 'In sync' };
 }
 
