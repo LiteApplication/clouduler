@@ -1219,6 +1219,12 @@ export interface GitBackupWebhookSecretStatus {
   configured: boolean;
 }
 
+/** POST /api/git-backup/webhook-secret/generate. The only time the token is returned. */
+export interface GitBackupGeneratedWebhookSecret {
+  token: string;
+  path: string;
+}
+
 /** Mirrors `cl_api::routes::updates::AutoUpdateRow`. */
 export interface AutoUpdateRow {
   mode: 'apply' | 'notify';

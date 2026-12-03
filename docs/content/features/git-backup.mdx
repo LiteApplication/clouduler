@@ -75,7 +75,7 @@ Git is also an input. When you push a change to the branch, the cluster can pull
 <UiCli>
 <UiCli.Ui>
 
-On the same page, set a **webhook token** and click **Save webhook token**. Configure your Git host to POST to `/api/git-backup/webhook/<token>`. The UI shows the URL pattern. Make sure that address is reachable from the Git host; see the [git webhooks guide](/docs/guides/git-webhooks).
+On the same page, set a **webhook token** (at least 32 characters) and click **Save webhook token**, or click **Generate random token** to have the server make a 192-bit one; a generated token is shown once and cannot be read back. Configure your Git host to POST to `/api/git-backup/webhook/<token>`. The UI shows the URL pattern. Make sure that address is reachable from the Git host; see the [git webhooks guide](/docs/guides/git-webhooks).
 
 The UI has no buttons for export now or pull now.
 
@@ -91,7 +91,9 @@ clouduler git-backup reconcile          # rebuild the repo from cluster state, c
 </UiCli.Cli>
 </UiCli>
 
-The webhook accepts any request with the right token (no event filtering, no signature). A wrong token returns 401 `bad webhook token`. The token is in the URL, so it can end up in the access logs of any reverse proxy in front of the dashboard.
+The webhook does no event filtering: any request with the right token triggers a pull. A wrong token returns 401 `bad webhook token`. A source address that fails 10 times in 60 seconds gets 429 until the window passes. The token is compared by SHA-256 digest, so timing does not leak its length or content. The token in the URL can end up in the access logs of any reverse proxy in front of the dashboard; Clouduler itself redacts it from its request spans.
+
+A Git host that signs its deliveries (GitHub, Gitea, Forgejo send `X-Hub-Signature-256`) can instead post to `/api/git-backup/webhook`, with the token set as the webhook secret. The signature (HMAC-SHA256 of the body, keyed with the token) is then checked and the token never appears in the URL. When that header is present on `/api/git-backup/webhook/<token>` too, the signature decides and the path token is ignored. Tokens saved before the 32 character minimum keep working until you replace them.
 
 The webhook is part of the dashboard API, so it is reachable wherever the dashboard is. With the default `web.through_proxy: true`, that is the dashboard hostname on the `web.network` you chose, plus the direct dashboard port (8443 by default) on every address of the node. A Git host on the internet can only reach it if the dashboard is on a public network or that port is forwarded to it. The daemon's own log does not record request URLs at the default log level.
 

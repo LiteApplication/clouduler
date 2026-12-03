@@ -74,6 +74,8 @@ pub struct AppState {
     pub mcp: Arc<crate::mcp::McpHub>,
     pub nudges: crate::Nudges,
     pub git_export_author: Arc<parking_lot::Mutex<Option<(String, String)>>>,
+    /// Failed attempts on the unauthenticated webhook routes, per source address.
+    pub webhook_failures: Arc<crate::webhook_guard::FailureLimiter>,
     pub proxy_routes: cl_proxy::SharedRoutes,
 }
 
@@ -182,6 +184,7 @@ impl ApiServer {
             data_dir: options.data_dir,
             nudges: options.nudges,
             git_export_author: Default::default(),
+            webhook_failures: Default::default(),
             proxy_routes: options.proxy_routes,
             internal_replay: Default::default(),
             oauth: Default::default(),
@@ -366,7 +369,7 @@ impl ApiServer {
         ));
 
         let tls = axum_server::bind_rustls(self.listen_addr, config)
-            .serve(self.router.clone().into_make_service());
+            .serve(self.router.clone().into_make_service_with_connect_info::<SocketAddr>());
 
         let Some(plain_addr) = self.plain_listen_addr else {
             return tls
@@ -374,7 +377,7 @@ impl ApiServer {
                 .map_err(|e| ApiError::Internal(format!("serving: {e}")));
         };
 
-        let plain = axum_server::bind(plain_addr).serve(self.router.into_make_service());
+        let plain = axum_server::bind(plain_addr).serve(self.router.into_make_service_with_connect_info::<SocketAddr>());
         tokio::select! {
             result = tls => result.map_err(|e| ApiError::Internal(format!("serving tls: {e}"))),
             result = plain => result.map_err(|e| ApiError::Internal(format!("serving plain http: {e}"))),
@@ -395,7 +398,15 @@ pub fn build_router(state: AppState) -> Router {
         .fallback(get(serve_ui))
         .layer(CompressionLayer::new())
         .layer(middleware::from_fn(public_cors))
-        .layer(TraceLayer::new_for_http())
+        .layer(TraceLayer::new_for_http().make_span_with(|req: &Request<Body>| {
+            // The webhook routes carry their secret in the path, so it never reaches a span.
+            tracing::debug_span!(
+                "request",
+                method = %req.method(),
+                uri = %crate::webhook_guard::redact_path(req.uri().path()),
+                version = ?req.version(),
+            )
+        }))
         .with_state(state)
 }
 

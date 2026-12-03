@@ -806,6 +806,8 @@ dependencies = [
  "cookie",
  "futures",
  "git2",
+ "hex",
+ "hmac 0.13.0",
  "http-body-util",
  "humantime",
  "humantime-serde",

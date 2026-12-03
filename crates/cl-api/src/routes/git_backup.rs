@@ -5,7 +5,10 @@
 //! stacks, plain configs, never secrets; see `validate_parsed`). A failing commit is preserved on
 //! its own `rejected/...` branch and the tracked branch is force-pushed back to the cluster state.
 //!
-//! The token is in the URL path because some git hosts cannot attach a custom header.
+//! The token is in the URL path because some git hosts cannot attach a custom header. A host that signs its
+//! deliveries (GitHub, Gitea, Forgejo: `X-Hub-Signature-256`, HMAC-SHA256 of the body keyed with the token) can
+//! post to `/api/git-backup/webhook` instead and keep the token out of the url; when that header is present it is
+//! verified and the path token is ignored. Failed attempts are rate limited per source address.
 //!
 //! `clouduler git-backup pull` uses `POST /api/git-backup/pull`, internal-auth (HMAC over the
 //! cluster key) since the cli holds the key on disk.
@@ -13,8 +16,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-use axum::extract::{Path as UrlPath, State};
-use axum::http::StatusCode;
+use axum::body::Bytes;
+use axum::extract::{ConnectInfo, Path as UrlPath, State};
+use axum::Extension;
+use axum::http::{HeaderMap, StatusCode};
+use std::net::SocketAddr;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use cl_backup::deploy_key::{
@@ -38,6 +44,11 @@ use crate::auth::{Identity, RequireAdmin};
 use crate::error::ApiError;
 use crate::internal_peer;
 use crate::server::AppState;
+use crate::webhook_guard::{client_ip, constant_time_eq, verify_hmac_signature};
+
+/// Shortest token the server accepts; a generated one is 48 hex characters.
+pub const MIN_TOKEN_LEN: usize = 32;
+const MAX_TOKEN_LEN: usize = 256;
 
 /// Shared token pasted into both this cluster and the git host. Sealed; no getter.
 pub const WEBHOOK_SECRET: &str = "_clouduler_git_backup_webhook_secret";
@@ -58,6 +69,11 @@ pub fn router() -> Router<AppState> {
             "/api/git-backup/webhook-secret",
             get(webhook_secret_status).put(set_webhook_secret),
         )
+        .route(
+            "/api/git-backup/webhook-secret/generate",
+            post(generate_webhook_secret),
+        )
+        .route("/api/git-backup/webhook", post(webhook_signed))
         .route("/api/git-backup/webhook/{token}", post(webhook))
         .route(
             "/api/git-backup/webhook/internal-trigger",
@@ -182,10 +198,38 @@ async fn set_webhook_secret(
     Json(body): Json<SetWebhookSecretRequest>,
 ) -> Result<StatusCode, ApiError> {
     let token = body.token.trim().to_string();
-    if token.is_empty() {
-        return Err(ApiError::BadRequest("the token is empty".into()));
+    let len = token.chars().count();
+    if !(MIN_TOKEN_LEN..=MAX_TOKEN_LEN).contains(&len) {
+        return Err(ApiError::BadRequest(format!(
+            "the token must be {MIN_TOKEN_LEN} to {MAX_TOKEN_LEN} characters long (use generate for a random one)"
+        )));
     }
+    store_webhook_secret(&state, &token).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
 
+#[derive(Serialize)]
+struct GeneratedWebhookSecret {
+    token: String,
+    path: String,
+}
+
+/// Replaces the stored token with a random 192-bit one and returns it, once.
+async fn generate_webhook_secret(
+    _admin: RequireAdmin,
+    State(state): State<AppState>,
+) -> Result<Json<GeneratedWebhookSecret>, ApiError> {
+    let mut buf = [0u8; 24];
+    rand::fill(&mut buf);
+    let token: String = buf.iter().map(|b| format!("{b:02x}")).collect();
+    store_webhook_secret(&state, &token).await?;
+    Ok(Json(GeneratedWebhookSecret {
+        path: format!("/api/git-backup/webhook/{token}"),
+        token,
+    }))
+}
+
+async fn store_webhook_secret(state: &AppState, token: &str) -> Result<(), ApiError> {
     let key_guard = state.key.read().await;
     let key = key_guard
         .as_ref()
@@ -207,30 +251,34 @@ async fn set_webhook_secret(
     if let Some(msg) = response.error {
         return Err(ApiError::BadRequest(msg));
     }
-    Ok(StatusCode::NO_CONTENT)
+    Ok(())
 }
 
-fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
-    if a.len() != b.len() {
-        return false;
-    }
-    a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
-}
-
-async fn verify_webhook_token(state: &AppState, presented: &str) -> bool {
+async fn read_webhook_secret(state: &AppState) -> Option<Vec<u8>> {
     let cluster_state = state.cluster.snapshot().await;
-    let Some(entry) = cluster_state.secrets.get(WEBHOOK_SECRET) else {
-        return false;
-    };
+    let entry = cluster_state.secrets.get(WEBHOOK_SECRET)?;
     let key_guard = state.key.read().await;
-    let Some(key) = key_guard.as_ref() else {
+    let key = key_guard.as_ref()?;
+    let sealed = Sealed::from_blob(entry.sealed.clone());
+    sealed.open(key, WEBHOOK_SECRET).ok().map(|v| v.to_vec())
+}
+
+/// A signature header, when present, decides on its own (the path token is not consulted); otherwise the path token must match.
+async fn verify_webhook(
+    state: &AppState,
+    headers: &HeaderMap,
+    body: &[u8],
+    token: Option<&str>,
+) -> bool {
+    let Some(expected) = read_webhook_secret(state).await else {
         return false;
     };
-    let sealed = Sealed::from_blob(entry.sealed.clone());
-    match sealed.open(key, WEBHOOK_SECRET) {
-        Ok(expected) => constant_time_eq(&expected, presented.as_bytes()),
-        Err(_) => false,
+    if let Some(sig) = headers.get("x-hub-signature-256") {
+        return sig
+            .to_str()
+            .is_ok_and(|s| verify_hmac_signature(&expected, body, s));
     }
+    token.is_some_and(|t| constant_time_eq(&expected, t.as_bytes()))
 }
 
 /// By name: `internal_peer` addresses peers by name, raft knows leadership by `NodeId`.
@@ -246,13 +294,42 @@ pub(crate) async fn leader_node_name(state: &AppState) -> Option<String> {
 /// Public, token-authenticated. Any node can receive it; a non-leader forwards to the leader.
 async fn webhook(
     State(state): State<AppState>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    headers: HeaderMap,
     UrlPath(token): UrlPath<String>,
+    body: Bytes,
 ) -> Result<StatusCode, ApiError> {
-    if !verify_webhook_token(&state, &token).await {
-        return Err(ApiError::Unauthenticated("bad webhook token".into()));
-    }
+    authorize_webhook(&state, peer, &headers, &body, Some(&token)).await?;
     trigger_pull(&state).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Same as `webhook` without a token in the url: only a valid `X-Hub-Signature-256` is accepted.
+async fn webhook_signed(
+    State(state): State<AppState>,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Result<StatusCode, ApiError> {
+    authorize_webhook(&state, peer, &headers, &body, None).await?;
+    trigger_pull(&state).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn authorize_webhook(
+    state: &AppState,
+    peer: Option<Extension<ConnectInfo<SocketAddr>>>,
+    headers: &HeaderMap,
+    body: &[u8],
+    token: Option<&str>,
+) -> Result<(), ApiError> {
+    let ip = client_ip(headers, peer.map(|Extension(ConnectInfo(a))| a));
+    state.webhook_failures.check(ip)?;
+    if !verify_webhook(state, headers, body, token).await {
+        state.webhook_failures.record_failure(ip);
+        return Err(ApiError::Unauthenticated("bad webhook token".into()));
+    }
+    Ok(())
 }
 
 /// The git work happens on the leader, so a non-leader forwards the trigger.

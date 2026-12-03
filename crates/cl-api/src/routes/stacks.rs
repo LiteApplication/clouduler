@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use axum::extract::{Path, State};
+use axum::extract::{ConnectInfo, Path, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -721,19 +721,19 @@ async fn regenerate_update_webhook(
 /// The same rolling update as the Updates view; answers 202 once queued.
 async fn update_webhook(
     State(state): State<AppState>,
+    peer: Option<axum::Extension<ConnectInfo<std::net::SocketAddr>>>,
+    headers: axum::http::HeaderMap,
     Path((name, token)): Path<(String, String)>,
 ) -> Result<(StatusCode, Json<super::updates::Accepted>), ApiError> {
+    let ip = crate::webhook_guard::client_ip(&headers, peer.map(|axum::Extension(ConnectInfo(a))| a));
+    state.webhook_failures.check(ip)?;
     let ok = read_webhook_token(&state, &name)
         .await
         .is_some_and(|expected| {
-            expected.len() == token.len()
-                && expected
-                    .bytes()
-                    .zip(token.bytes())
-                    .fold(0u8, |acc, (a, b)| acc | (a ^ b))
-                    == 0
+            crate::webhook_guard::constant_time_eq(expected.as_bytes(), token.as_bytes())
         });
     if !ok {
+        state.webhook_failures.record_failure(ip);
         return Err(ApiError::Unauthenticated("bad webhook token".into()));
     }
     let cluster_state = state.cluster.snapshot().await;

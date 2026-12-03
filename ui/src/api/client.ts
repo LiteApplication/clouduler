@@ -35,6 +35,7 @@ import type {
   GitBackupResetResult,
   GitBackupStatus,
   GitBackupWebhookSecretStatus,
+  GitBackupGeneratedWebhookSecret,
   Identity,
   McpClient,
   McpGrant,
@@ -490,6 +491,8 @@ export const api = {
   gitBackupReconcileNow: () => post<void>('/api/git-backup/reconcile-now'),
   gitBackupWebhookSecret: () => get<GitBackupWebhookSecretStatus>('/api/git-backup/webhook-secret'),
   setGitBackupWebhookSecret: (token: string) => put<void>('/api/git-backup/webhook-secret', { token }),
+  generateGitBackupWebhookSecret: () =>
+    post<GitBackupGeneratedWebhookSecret>('/api/git-backup/webhook-secret/generate', {}),
 
   // restic backups: destinations, per-drive schedules, run history, restore.
   // The `id` for a destination/target is inside the request body, not the

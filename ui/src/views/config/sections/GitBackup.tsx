@@ -190,6 +190,7 @@ function GitBackupDeployKey() {
   const [tokenInput, setTokenInput] = useState('');
   const [busy, setBusy] = useState(false);
   const [tokenError, setTokenError] = useState<string | null>(null);
+  const [generated, setGenerated] = useState<string | null>(null);
 
   useEffect(() => {
     api
@@ -219,6 +220,20 @@ function GitBackupDeployKey() {
       setWebhookSecret(await api.gitBackupWebhookSecret());
     } catch (e) {
       setTokenError(e instanceof ApiError ? e.message : 'failed to save the webhook token');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const generateWebhookSecret = async () => {
+    setTokenError(null);
+    setBusy(true);
+    try {
+      const made = await api.generateGitBackupWebhookSecret();
+      setGenerated(made.path);
+      setWebhookSecret(await api.gitBackupWebhookSecret());
+    } catch (e) {
+      setTokenError(e instanceof ApiError ? e.message : 'failed to generate the webhook token');
     } finally {
       setBusy(false);
     }
@@ -268,9 +283,10 @@ function GitBackupDeployKey() {
       <label style={{ marginTop: 16 }}>Webhook (git &rarr; cluster)</label>
       <span className="field-hint">
         Point the repository's webhook at <code>/api/git-backup/webhook/&lt;token&gt;</code>, with the token below
-        pasted directly into the url - most webhook integrations offer no way to attach a custom header, but every one
-        of them accepts an arbitrary url, so the token lives there instead. Treat the full url as the secret: it grants
-        the same access a header token would have. A push notification pulls the branch above; a commit that fails to
+        pasted directly into the url (at least 32 characters; generate one below). Treat the full url as the secret. If your
+        git host signs deliveries (GitHub, Gitea, Forgejo), post to <code>/api/git-backup/webhook</code> instead and set
+        the same token as the webhook secret: the signature is checked and the token stays out of the url. Repeated
+        failed calls from one address are rate limited. A push notification pulls the branch above; a commit that fails to
         parse or validate is never applied - it is preserved on its own
         <code> rejected/...</code> branch and the branch above is force-pushed back to a tree reflecting what the
         cluster is currently running. Use <code>clouduler git-backup pull</code> to trigger the same pull by hand.
@@ -279,7 +295,7 @@ function GitBackupDeployKey() {
         id="backup-webhook-token"
         type="password"
         autoComplete="new-password"
-        placeholder={webhookSecret?.configured ? 'already configured' : 'token to paste into the webhook url'}
+        placeholder={webhookSecret?.configured ? 'already configured' : 'token (at least 32 characters)'}
         value={tokenInput}
         onChange={(e) => setTokenInput(e.target.value)}
         disabled={busy}
@@ -289,8 +305,19 @@ function GitBackupDeployKey() {
         <button type="button" onClick={saveWebhookSecret} disabled={busy || !tokenInput.trim()}>
           <Icon name="key" /> Save webhook token
         </button>
+        <button type="button" onClick={generateWebhookSecret} disabled={busy}>
+          <Icon name="refresh" /> Generate random token
+        </button>
         {webhookSecret?.configured && <Tag tone="ok">configured</Tag>}
       </div>
+      {generated && (
+        <>
+          <span className="field-hint" style={{ marginTop: 8 }}>
+            Shown once, the token cannot be read back. Use this path (after your dashboard address) as the webhook url:
+          </span>
+          <pre className="mono">{generated}</pre>
+        </>
+      )}
       {tokenError && (
         <p className="field-error" style={{ marginTop: 8 }}>
           <Icon name="alert-circle" /> {tokenError}

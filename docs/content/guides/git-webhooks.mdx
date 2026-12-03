@@ -102,7 +102,7 @@ Without a webhook Clouduler still exports, but changes you push are only applied
 <UiCli>
 <UiCli.Ui>
 
-On the same Git backup page set a **webhook token** and click **Save webhook token**. The UI shows the URL pattern:
+On the same Git backup page set a **webhook token** (at least 32 characters) and click **Save webhook token**, or click **Generate random token** (shown once). The UI shows the URL pattern:
 
 ```text
 https://cloud.example.com/api/git-backup/webhook/<token>
@@ -122,7 +122,7 @@ clouduler git-backup pull --via boreas
 </UiCli>
 
 :::warning The token is in the URL
-It appears in proxy and access logs, and Clouduler does not verify a signature or filter events: any request to that URL triggers a pull. Treat the URL as a secret. A wrong token answers 401 `bad webhook token`.
+It appears in proxy and access logs, and Clouduler does not filter events: any request to that URL triggers a pull. Treat the URL as a secret. A wrong token answers 401 `bad webhook token`, and 10 failures in 60 seconds from one address answer 429. To keep the token out of the URL, post to `https://cloud.example.com/api/git-backup/webhook` and enter the same token as the webhook **Secret** on GitHub or Forgejo; they sign the body (`X-Hub-Signature-256`) and Clouduler verifies it.
 :::
 
 ### Tell GitHub
@@ -164,7 +164,8 @@ If the pushed commit is invalid, Clouduler moves it to a branch named `rejected/
 | `push rejected by remote: ...` | Deploy key missing, or read-only. | Add it with write access. |
 | `remote ssh host key for HOST does not match the one pinned on first connection ...` | The Git host rotated its key. | Delete the pinned entry named in the message to re-pin. |
 | `invalid age recipient: ...` / `must be an age X25519 recipient, starting with age1` | Wrong age key. | Paste the public key (`age1...`). |
-| Webhook returns 401 `bad webhook token` | Wrong token in the URL. | Copy the URL again. |
+| Webhook returns 401 `bad webhook token` | Wrong token in the URL, or the signing secret differs from the token. | Copy the URL again, or re-enter the same token as the secret. |
+| Webhook returns 429 | Too many failed attempts from this address. | Fix the token and wait a minute. |
 | Webhook cannot connect | The dashboard is not reachable from the Git host. | Publish the dashboard on a public network, or use `clouduler git-backup pull`. |
 | Commit moved to `rejected/...` | Pull validation failed, for example `secret S does not already exist in the cluster - git cannot supply new secret content, create it through the api first`. | Fix the commit. Secret values never come from Git. |
 

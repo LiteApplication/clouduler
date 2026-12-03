@@ -149,7 +149,7 @@ curl -N -H "Authorization: Bearer $KEY" \
 | POST | `/api/stacks/{name}/validate` | user | `{"spec": "<yaml>"}` | `{valid, errors: [{path, message}], requirements, per_service}` | Does not deploy. A spec that uses a reserved secret is `valid: false`. |
 | GET | `/api/stacks/{name}/update-webhook` | admin | none | `{"path": "/api/stacks/<name>/update-webhook/<token>"}` | Issues a token on first call. |
 | POST | `/api/stacks/{name}/update-webhook/regenerate` | admin | none | `{"path": ...}` | The old token stops working. |
-| POST | `/api/stacks/{name}/update-webhook/{token}` | token | none | 202 `{"accepted": [ids]}` | Rolling update of every instance. 401 `bad webhook token`. |
+| POST | `/api/stacks/{name}/update-webhook/{token}` | token | none | 202 `{"accepted": [ids]}` | Rolling update of every instance. 401 `bad webhook token`; 429 after 10 failures in 60 seconds from one address. |
 
 ### Terraform
 
@@ -271,8 +271,10 @@ curl -N -H "Authorization: Bearer $KEY" \
 |---|---|---|---|---|---|
 | GET | `/api/git-backup/status` | user | none | GitBackupStatus | |
 | GET | `/api/git-backup/webhook-secret` | user | none | `{configured}` | |
-| PUT | `/api/git-backup/webhook-secret` | admin | `{"token": "..."}` | 204 | |
-| POST | `/api/git-backup/webhook/{token}` | token | none | 204 | Called by your git host. 401 `bad webhook token`. |
+| PUT | `/api/git-backup/webhook-secret` | admin | `{"token": "..."}` | 204 | The token must be 32 to 256 characters, else 400. |
+| POST | `/api/git-backup/webhook-secret/generate` | admin | none | `{token, path}` | Stores a random 48 hex character token and returns it, once. |
+| POST | `/api/git-backup/webhook/{token}` | token | none | 204 | Called by your git host. 401 `bad webhook token`; 429 after 10 failures in 60 seconds from one address. With an `X-Hub-Signature-256` header the HMAC-SHA256 of the body keyed with the token is checked instead of the path token. |
+| POST | `/api/git-backup/webhook` | signature | the webhook payload | 204 | Same as above, but only a valid `X-Hub-Signature-256` is accepted. |
 | POST | `/api/git-backup/export-now` | admin | none | 202 or 204 | |
 | POST | `/api/git-backup/pull-now` | admin | none | 202 or 204 | |
 | POST | `/api/git-backup/reconcile-now` | admin | none | 202 or 204 | |
@@ -376,7 +378,7 @@ Compare `state_version` in `/api/status` between nodes to see how far behind a n
 </Quirk>
 
 <Quirk title="Webhook tokens are in the URL">
-`/api/git-backup/webhook/{token}` and `/api/stacks/{name}/update-webhook/{token}` check a token in the path, not a header, and need no other login. Anyone with the token can call them. Rotate with the regenerate endpoint.
+`/api/git-backup/webhook/{token}` and `/api/stacks/{name}/update-webhook/{token}` check a token in the path and need no other login (the git-backup one also accepts an `X-Hub-Signature-256` signature). Anyone with the token can call them. Failed attempts are limited to 10 per 60 seconds per source address (429). Rotate with the regenerate endpoint (git-backup: set or generate a new token).
 </Quirk>
 
 <Quirk title="Self-signed certificate until ACME">

@@ -1317,8 +1317,14 @@ export function buildHttpRoutes(): HttpRoute[] {
     }),
     route('POST', '/api/git-backup/reconcile-now', () => undefined),
     route('GET', '/api/git-backup/webhook-secret', ({ db }) => ({ configured: db.gitWebhookSecretSet })),
-    route('PUT', '/api/git-backup/webhook-secret', ({ db }) => {
+    route('PUT', '/api/git-backup/webhook-secret', ({ db, body }) => {
+      if (typeof body?.token !== 'string' || body.token.trim().length < 32) throw new HttpError(400, 'the token must be 32 to 256 characters long (use generate for a random one)');
       db.gitWebhookSecretSet = true;
+    }),
+    route('POST', '/api/git-backup/webhook-secret/generate', ({ db }) => {
+      db.gitWebhookSecretSet = true;
+      const token = '0123456789abcdef'.repeat(3);
+      return { token, path: `/api/git-backup/webhook/${token}` };
     }),
 
     // ---- restic backups
