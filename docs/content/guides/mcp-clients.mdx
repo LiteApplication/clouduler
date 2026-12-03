@@ -141,7 +141,7 @@ In **Connected AI clients** click the trash button `Revoke <client>`. "It loses 
 | `only an admin can grant admin access` | A viewer asked for Admin. | Approve as an admin, or choose Read-only. |
 | `needs an admin grant; this connection is read-only...` | The tool needs Admin. | Re-approve with Admin. |
 | Approval page loses the request | Pending approvals live in memory on the leader and a leader change drops them. | Start the connection again. |
-| `too many unapproved clients registered` (429) | More than 100 never-approved clients are stored. | Wait; unapproved ones expire after 24 hours. |
+| `too many unapproved client registrations are waiting, try again later` (429) | 20 never-approved clients are stored; new registrations are refused rather than evicting old ones. | Wait; unapproved ones expire after 24 hours. |
 | Tools refuse with a missing cluster key | The node you reached has no cluster key. | Connect through a node that holds `/etc/clouduler/secrets.key`. |
 | Refresh stops working | A replayed refresh token fails. | Approve the client again. |
 

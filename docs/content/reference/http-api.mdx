@@ -332,11 +332,11 @@ See [Alerts](/docs/features/alerts).
 |---|---|---|---|---|---|
 | GET | `/.well-known/oauth-protected-resource` | none | none | RFC 9728 JSON | Also with a `/mcp` suffix. 404 when MCP is disabled. |
 | GET | `/.well-known/oauth-authorization-server` | none | none | RFC 8414 JSON | Also with a `/mcp` suffix. |
-| POST | `/oauth/register` | none | RFC 7591 body | 201 client metadata | Public clients only. |
+| POST | `/oauth/register` | none | RFC 7591 body | 201 client metadata | Public clients only. 429 `temporarily_unavailable` when 20 never-approved clients already exist (none is evicted). |
 | GET | `/oauth/authorize` | none | query parameters | 303 to `/oauth/consent?req=<id>` | PKCE S256 required. |
 | POST | `/oauth/token` | none | form: `grant_type`, `code`, `client_id`, `code_verifier`, `redirect_uri`, or `refresh_token` | token JSON | |
 | GET | `/api/oauth/requests` | admin | none | pending consents on this node | |
-| GET | `/api/oauth/requests/{id}` | user | none | `{client_name, redirect_host, scope, requested_grant, allowed_grants}` | 404 when expired. |
+| GET | `/api/oauth/requests/{id}` | user | none | `{client_name, redirect_host, client_registered_at, scope, requested_grant, allowed_grants}` | 404 when expired. |
 | POST | `/api/oauth/requests/{id}/approve` | user | `{"grant": "read"}` or `"admin"` | `{"redirect": "..."}` | Admin grant needs an admin: `only an admin can grant admin access`. |
 | POST | `/api/oauth/requests/{id}/deny` | user | none | `{"redirect": "..."}` | |
 | GET | `/api/mcp/clients` | user | none | `[{client_id, client_name, ...}]` | |

@@ -20,7 +20,7 @@ use serde_json::json;
 use crate::auth::keys::random_token;
 use crate::auth::oauth::{
     self, ct_eq, now_secs, pkce_challenge, require_enabled, sha256_hex, McpClient, McpClientStore,
-    McpGrant, MAX_UNAPPROVED_CLIENTS, MCP_CLIENTS_CONFIG,
+    McpGrant, MCP_CLIENTS_CONFIG,
 };
 use crate::auth::{Identity, RequireAdmin};
 use crate::error::ApiError;
@@ -318,7 +318,13 @@ async fn register(
     let mut store = load_store(&state).await;
     let now = now_secs();
     store.prune_unapproved(now);
-    store.evict_oldest_unapproved(MAX_UNAPPROVED_CLIENTS - 1);
+    if store.unapproved_full() {
+        return Err(OAuthError::Oauth {
+            status: StatusCode::TOO_MANY_REQUESTS,
+            error: "temporarily_unavailable",
+            description: "too many unapproved client registrations are waiting, try again later".into(),
+        });
+    }
     let client = McpClient {
         client_id: format!("mcp_{}", random_token(24)),
         client_name: name,
@@ -436,6 +442,8 @@ async fn authorize(
 struct RequestInfo {
     client_name: String,
     redirect_host: String,
+    /// Unix seconds the (unauthenticated, self-registered) client registered at.
+    client_registered_at: i64,
     scope: String,
     requested_grant: McpGrant,
     allowed_grants: Vec<McpGrant>,
@@ -506,6 +514,7 @@ async fn request_info(
     Ok(Json(RequestInfo {
         client_name: pending.client_name,
         redirect_host: display_target(&pending.redirect_uri),
+        client_registered_at: pending.client_created_at,
         scope: pending.scope,
         requested_grant: if wants_admin {
             McpGrant::Admin

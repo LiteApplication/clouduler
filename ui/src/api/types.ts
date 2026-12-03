@@ -696,6 +696,8 @@ export interface McpClient {
 export interface OAuthRequestInfo {
   client_name: string;
   redirect_host: string;
+  /** Unix seconds the self-registered client registered at. */
+  client_registered_at: number;
   scope: string;
   requested_grant: McpGrant;
   allowed_grants: McpGrant[];

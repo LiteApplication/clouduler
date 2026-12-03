@@ -40,8 +40,8 @@ export function OAuthConsent() {
     api.getOAuthRequest(requestId).then(
       (i) => {
         setInfo(i);
-        // Default to what the client asked for, but never above what this user may give.
-        setGrant(i.allowed_grants.includes(i.requested_grant) ? i.requested_grant : 'read');
+        // Always start on read-only: the client is self-registered, so admin must be an explicit choice.
+        setGrant('read');
       },
       (e) =>
         setError(
@@ -85,10 +85,16 @@ export function OAuthConsent() {
 
           {info && requestId && (
             <Panel>
-              <p>
-                <strong>{info.client_name}</strong> wants to access this cluster on your behalf. After you approve, it returns to{' '}
-                <code>{info.redirect_host}</code>.
+              <p className="sub">After you approve, you are sent to</p>
+              <p style={{ fontSize: 'var(--font-size-xl, 1.5rem)', fontWeight: 600, wordBreak: 'break-all' }}>
+                <code>{info.redirect_host}</code>
               </p>
+              <Banner tone="warn" title="Self-registered, unverified">
+                This application registered itself on {new Date(info.client_registered_at * 1000).toLocaleString()} and calls
+                itself <strong>{info.client_name}</strong>. Anyone can choose that name; only approve it if you recognise the
+                address above.
+              </Banner>
+              {info.requested_grant === 'admin' && <p className="sub">It asked for admin access.</p>}
 
               <fieldset className="wl-grants" disabled={busy !== null}>
                 <legend className="eyebrow">What may it do?</legend>

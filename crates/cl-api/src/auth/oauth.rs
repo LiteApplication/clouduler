@@ -148,22 +148,10 @@ impl McpClientStore {
             .retain(|c| c.approved_by.is_some() || now - c.created_at < UNAPPROVED_CLIENT_TTL_SECS);
     }
 
-    /// Drops the oldest never-approved clients until at most `keep` remain.
-    pub fn evict_oldest_unapproved(&mut self, keep: usize) {
-        let excess = self.unapproved().saturating_sub(keep);
-        if excess == 0 {
-            return;
-        }
-        let mut ages: Vec<(i64, String)> = self
-            .clients
-            .iter()
-            .filter(|c| c.approved_by.is_none())
-            .map(|c| (c.created_at, c.client_id.clone()))
-            .collect();
-        ages.sort();
-        let drop: std::collections::HashSet<String> =
-            ages.into_iter().take(excess).map(|(_, id)| id).collect();
-        self.clients.retain(|c| !drop.contains(&c.client_id));
+    /// True when no more never-approved clients may be registered. Nothing is evicted to make room: an attacker
+    /// could otherwise push a legitimate client's registration out; unapproved ones expire on their own instead.
+    pub fn unapproved_full(&self) -> bool {
+        self.unapproved() >= MAX_UNAPPROVED_CLIENTS
     }
 
     pub fn unapproved(&self) -> usize {
@@ -183,6 +171,8 @@ pub struct PendingRequest {
     pub code_challenge: String,
     pub scope: String,
     pub resource: Option<String>,
+    /// When the client registered (unix seconds), so the consent page can show how fresh a self-registered client is.
+    pub client_created_at: i64,
     created: Instant,
 }
 
@@ -254,6 +244,7 @@ impl OAuthMemory {
                 code_challenge,
                 scope,
                 resource,
+                client_created_at: client.created_at,
                 created: Instant::now(),
             },
         );
@@ -614,12 +605,12 @@ mod tests {
     }
 
     #[test]
-    fn eviction_drops_the_oldest_unapproved_only() {
+    fn full_store_refuses_instead_of_evicting_and_expiry_frees_room() {
         let mut store = McpClientStore::default();
-        for i in 0..5 {
+        for i in 0..MAX_UNAPPROVED_CLIENTS {
             let mut c = client();
             c.client_id = format!("c{i}");
-            c.created_at = i;
+            c.created_at = i as i64;
             c.approved_by = None;
             store.clients.push(c);
         }
@@ -628,9 +619,17 @@ mod tests {
         approved.created_at = -10;
         approved.approved_by = Some("admin".into());
         store.clients.push(approved);
-        store.evict_oldest_unapproved(2);
-        let ids: Vec<_> = store.clients.iter().map(|c| c.client_id.as_str()).collect();
-        assert_eq!(ids, ["c3", "c4", "approved"]);
+        assert!(store.unapproved_full());
+        // Pruning inside the TTL drops nothing, so the store stays full.
+        store.prune_unapproved(100);
+        assert!(store.unapproved_full());
+        assert_eq!(store.clients.len(), MAX_UNAPPROVED_CLIENTS + 1);
+        // Once the oldest expire, there is room again and approved clients survive.
+        store.prune_unapproved(UNAPPROVED_CLIENT_TTL_SECS + 5);
+        assert!(!store.unapproved_full());
+        assert!(store.find("approved").is_some());
+        assert!(store.find("c0").is_none());
+        assert!(store.find(&format!("c{}", MAX_UNAPPROVED_CLIENTS - 1)).is_some());
     }
 
     #[test]
