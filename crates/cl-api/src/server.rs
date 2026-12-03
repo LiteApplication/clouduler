@@ -461,7 +461,7 @@ async fn relay_to_leader(state: &AppState, request: Request) -> Response {
             .into_response();
     };
     let (parts, body) = request.into_parts();
-    let Ok(bytes) = axum::body::to_bytes(body, MAX_RELAYED_BODY).await else {
+    let Some(body) = limited_relay_body(&parts.headers, body, MAX_RELAYED_BODY) else {
         return ApiError::BadRequest("request body too large".into()).into_response();
     };
     let pq = parts
@@ -470,7 +470,7 @@ async fn relay_to_leader(state: &AppState, request: Request) -> Response {
         .map(|pq| pq.as_str())
         .unwrap_or_else(|| parts.uri.path());
     let url = format!("{}{}", leader.trim_end_matches('/'), pq);
-    let mut req = state.http.request(parts.method.clone(), url).body(bytes);
+    let mut req = state.http.request(parts.method.clone(), url).body(body);
     for (name, value) in &parts.headers {
         if matches!(
             *name,
@@ -485,6 +485,47 @@ async fn relay_to_leader(state: &AppState, request: Request) -> Response {
         req = req.header(name, value);
     }
     send_to_leader(req).await
+}
+
+/// Streams a request body to the leader instead of buffering it on the follower. A declared
+/// Content-Length over `limit` is refused up front (`None`); otherwise the stream fails once more
+/// than `limit` bytes have passed, so a chunked body cannot dodge the cap.
+pub(crate) fn limited_relay_body(
+    headers: &header::HeaderMap,
+    body: Body,
+    limit: usize,
+) -> Option<reqwest::Body> {
+    let declared = headers
+        .get(header::CONTENT_LENGTH)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse::<u64>().ok());
+    if declared.is_some_and(|n| n > limit as u64) {
+        return None;
+    }
+    Some(reqwest::Body::wrap_stream(limit_stream(
+        body.into_data_stream(),
+        limit,
+    )))
+}
+
+fn limit_stream<S, E>(
+    stream: S,
+    limit: usize,
+) -> impl futures::Stream<Item = Result<axum::body::Bytes, std::io::Error>>
+where
+    S: futures::Stream<Item = Result<axum::body::Bytes, E>>,
+    E: std::error::Error + Send + Sync + 'static,
+{
+    use futures::StreamExt;
+    let mut seen = 0usize;
+    stream.map(move |chunk| {
+        let chunk = chunk.map_err(std::io::Error::other)?;
+        seen += chunk.len();
+        if seen > limit {
+            return Err(std::io::Error::other("request body too large"));
+        }
+        Ok(chunk)
+    })
 }
 
 /// Sends a prepared leader request and streams its answer back, minus hop-by-hop headers.
@@ -636,5 +677,31 @@ mod fingerprint_tests {
     #[test]
     fn errors_without_a_certificate_marker() {
         assert!(leaf_fingerprint(b"not a pem at all").is_err());
+    }
+
+    #[test]
+    fn relay_refuses_oversized_declared_length() {
+        use super::limited_relay_body;
+        use axum::body::Body;
+        use axum::http::header;
+        let mut h = header::HeaderMap::new();
+        h.insert(header::CONTENT_LENGTH, "11".parse().unwrap());
+        assert!(limited_relay_body(&h, Body::from("hello world"), 10).is_none());
+        assert!(limited_relay_body(&h, Body::from("hello world"), 11).is_some());
+    }
+
+    #[tokio::test]
+    async fn relay_stream_enforces_cap_without_content_length() {
+        use super::limit_stream;
+        use futures::StreamExt;
+        let chunks = |n: usize| {
+            futures::stream::iter(
+                (0..n).map(|_| Ok::<_, std::io::Error>(axum::body::Bytes::from_static(b"abcd"))),
+            )
+        };
+        let ok: Vec<_> = limit_stream(chunks(2), 8).collect().await;
+        assert!(ok.iter().all(Result::is_ok));
+        let over: Vec<_> = limit_stream(chunks(3), 8).collect().await;
+        assert!(over.last().unwrap().is_err());
     }
 }

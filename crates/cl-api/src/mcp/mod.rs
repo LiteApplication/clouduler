@@ -132,11 +132,13 @@ pub(crate) async fn forward_to_leader(state: &AppState, request: Request) -> Res
         return ApiError::NotLeader { leader: None }.into_response();
     };
     let (parts, body) = request.into_parts();
-    let Ok(bytes) = axum::body::to_bytes(body, MAX_RELAYED_BODY).await else {
+    let Some(body) =
+        crate::server::limited_relay_body(&parts.headers, body, MAX_RELAYED_BODY)
+    else {
         return ApiError::BadRequest("request body too large".into()).into_response();
     };
     let url = format!("{}{}", leader.trim_end_matches('/'), parts.uri.path());
-    let mut req = state.http.request(parts.method.clone(), url).body(bytes);
+    let mut req = state.http.request(parts.method.clone(), url).body(body);
     for name in [
         header::AUTHORIZATION,
         header::CONTENT_TYPE,
