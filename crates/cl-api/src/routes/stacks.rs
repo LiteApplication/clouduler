@@ -286,7 +286,27 @@ fn cluster_check(
     parsed
         .validate_named(name, cfg)
         .map_err(|e| ApiError::BadRequest(e.to_string()))?;
+    check_no_reserved_secrets(&parsed.requirements()).map_err(ApiError::BadRequest)?;
     super::terraform::check_output_targets(parsed)
+}
+
+/// Reserved secrets are the cluster's own credentials (git deploy key, registry logins, tokens): no
+/// workload may mount them, and a stack may not claim one by bundling a `file:` secret under its name.
+pub(crate) fn check_no_reserved_secrets(r: &StackRequirements) -> Result<(), String> {
+    let bad: Vec<&str> = r
+        .secrets
+        .iter()
+        .chain(&r.file_secrets)
+        .map(String::as_str)
+        .filter(|n| super::objects::is_reserved_secret(n))
+        .collect();
+    if bad.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "secret(s) {} are reserved for the cluster's own use and cannot be used by a stack",
+        bad.join(", ")
+    ))
 }
 
 /// `terraform` (service to module text) is validated and replaces the stack's modules after the deploy; `None` keeps them.
@@ -388,6 +408,7 @@ pub(crate) async fn deploy_from_files(
     check_overlay_collision(state, name, &parsed).await?;
     check_proxy_hosts(state, name, &parsed).await?;
     let requirements = parsed.requirements();
+    check_no_reserved_secrets(&requirements).map_err(ApiError::BadRequest)?;
 
     // Owned names come from the stack's own spec, not this request: a redeploy that omits an unchanged
     // config must keep its claim, and a config renamed out of the spec must not linger.
@@ -579,6 +600,17 @@ pub(crate) async fn validate_stack(state: &AppState, name: &str, spec: &str) -> 
                 };
             }
             let mut requirements = parsed.requirements();
+            if let Err(message) = check_no_reserved_secrets(&requirements) {
+                return ValidateResponse {
+                    valid: false,
+                    errors: vec![ValidationError {
+                        path: String::new(),
+                        message,
+                    }],
+                    requirements: None,
+                    per_service: BTreeMap::new(),
+                };
+            }
             requirements.hosts = parsed.hosts(&cfg);
             ValidateResponse {
                 valid: true,
@@ -747,6 +779,31 @@ web:
   network: cluster
   port: 8443
 ";
+
+    #[test]
+    fn stacks_cannot_use_reserved_secrets() {
+        let cfg = cl_config::ClusterConfig::parse(CLUSTER).unwrap();
+        for name in [
+            "_clouduler_git_backup_webhook_secret",
+            "_clouduler_stack_webhook_x",
+            "_clouduler_registry_ghcr",
+        ] {
+            let spec = format!(
+                "services:\n  a:\n    image: x\n    secrets:\n      - {name}\nsecrets:\n  {name}: {{}}\n"
+            );
+            let parsed = StackFile::parse(&spec).unwrap();
+            let r = cluster_check("a", &parsed, &cfg);
+            assert!(
+                r.is_err() && format!("{r:?}").contains("reserved"),
+                "{name}: {r:?}"
+            );
+        }
+        let ok = StackFile::parse(
+            "services:\n  a:\n    image: x\n    secrets:\n      - db\nsecrets:\n  db: {}\n",
+        )
+        .unwrap();
+        assert!(cluster_check("a", &ok, &cfg).is_ok());
+    }
 
     #[test]
     fn deploy_checks_the_spec_against_the_cluster() {

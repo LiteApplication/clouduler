@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::time::{Duration, Instant};
 
-use cl_config::StackFile;
+use cl_config::{DockerSocketMode, StackFile};
 use cl_raft::terraform::{terraform_key, TerraformMode, TerraformOutcome, TerraformRun};
 use rmcp::schemars::{self, JsonSchema};
 use serde::Deserialize;
@@ -12,6 +12,7 @@ use serde::Deserialize;
 use super::{api, instance_line, parse_instance, secrets, Ctx, ToolResult};
 use crate::mcp::problems::{self, Problem};
 use crate::routes::instances::{self, InstanceSummary};
+use crate::routes::objects::is_reserved_secret;
 use crate::routes::stacks;
 
 const MAX_WAIT_SECS: u64 = 120;
@@ -268,11 +269,63 @@ pub(super) async fn get_instance(ctx: &Ctx, args: GetInstanceArgs) -> ToolResult
     Ok(out)
 }
 
+/// What an AI may not put in a stack, however it is deployed: host-level privilege and cluster-internal
+/// secrets. The admin API and UI have no such limit; a human deploys those.
+fn mcp_spec_refusal(spec: &str) -> Option<String> {
+    let parsed = StackFile::parse(spec).ok()?;
+    let human = "A human must deploy this through the UI or CLI.";
+    for (name, svc) in &parsed.services {
+        let local_socket = svc
+            .x_clouduler
+            .as_ref()
+            .and_then(|x| x.docker_socket.as_ref())
+            .is_some_and(|d| d.mode == DockerSocketMode::Local);
+        if local_socket {
+            return Some(format!(
+                "service {name}: x-clouduler.docker_socket with mode local is root on the host and \
+                 cannot be deployed through MCP. {human} (mode: clouduler is allowed.)"
+            ));
+        }
+        if !svc.cap_add.is_empty() {
+            return Some(format!(
+                "service {name}: cap_add ({}) grants extra Linux capabilities and cannot be \
+                 deployed through MCP. {human}",
+                svc.cap_add.join(", ")
+            ));
+        }
+        if !svc.devices.is_empty() {
+            return Some(format!(
+                "service {name}: devices ({}) exposes host devices and cannot be deployed through \
+                 MCP. {human}",
+                svc.devices.join(", ")
+            ));
+        }
+    }
+    let r = parsed.requirements();
+    let reserved: Vec<&str> = r
+        .secrets
+        .iter()
+        .chain(&r.file_secrets)
+        .map(String::as_str)
+        .filter(|n| is_reserved_secret(n))
+        .collect();
+    if !reserved.is_empty() {
+        return Some(format!(
+            "secret(s) {} are the cluster's own credentials and cannot be used by a stack",
+            reserved.join(", ")
+        ));
+    }
+    None
+}
+
 pub(super) async fn validate_stack(ctx: &Ctx, args: ValidateArgs) -> ToolResult {
     let name = args.name.or_else(|| ctx.focus()).ok_or_else(|| {
         "give `name`, or call focus_stack first, so the spec is validated under a stack name"
             .to_string()
     })?;
+    if let Some(why) = mcp_spec_refusal(&args.spec) {
+        return Err(format!("not allowed through MCP: {why}"));
+    }
     let response = stacks::validate_stack(&ctx.state, &name, &args.spec).await;
     serde_json::to_string_pretty(&response).map_err(|e| e.to_string())
 }
@@ -291,6 +344,9 @@ fn leaked_secret_names(redacted: &str) -> Vec<String> {
 
 pub(super) async fn deploy_stack(ctx: &Ctx, args: DeployArgs) -> ToolResult {
     let name = ctx.require_focus()?;
+    if let Some(why) = mcp_spec_refusal(&args.spec) {
+        return Err(format!("refusing to deploy: {why}"));
+    }
 
     let configs = args.configs.unwrap_or_default();
     let mut inputs: Vec<(&str, &str)> = vec![("the spec", args.spec.as_str())];
@@ -447,4 +503,29 @@ pub(super) async fn update_instance(ctx: &Ctx, args: InstanceArgs) -> ToolResult
     Ok(format!(
         "update of {id} started; check list_problems in a few seconds"
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn svc(extra: &str) -> String {
+        format!("services:\n  a:\n    image: x\n{extra}")
+    }
+
+    #[test]
+    fn mcp_refuses_host_privilege_and_internal_secrets() {
+        assert!(mcp_spec_refusal(&svc("")).is_none());
+        for extra in [
+            "    x-clouduler:\n      docker_socket:\n        target: /var/run/docker.sock\n",
+            "    cap_add:\n      - NET_ADMIN\n",
+            "    devices:\n      - /dev/fuse\n",
+            "    secrets:\n      - _clouduler_git_backup_webhook_secret\n",
+        ] {
+            assert!(mcp_spec_refusal(&svc(extra)).is_some(), "{extra}");
+        }
+        let scanner =
+            "    x-clouduler:\n      docker_socket:\n        target: /s.sock\n        mode: clouduler\n        read_only: true\n";
+        assert!(mcp_spec_refusal(&svc(scanner)).is_none());
+    }
 }

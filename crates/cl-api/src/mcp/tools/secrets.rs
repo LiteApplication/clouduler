@@ -116,7 +116,7 @@ pub(super) async fn get_config(ctx: &Ctx, args: NameArgs) -> ToolResult {
         .decode()
         .map_err(|e| format!("config is corrupt: {e}"))?;
     match String::from_utf8(bytes) {
-        Ok(text) => Ok(text),
+        Ok(text) => Ok(super::untrusted("cluster config content", &text)),
         Err(e) => Ok(format!(
             "config {} is binary ({} bytes); not shown",
             args.name,

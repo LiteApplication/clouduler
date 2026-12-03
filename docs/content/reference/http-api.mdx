@@ -144,9 +144,9 @@ curl -N -H "Authorization: Bearer $KEY" \
 |---|---|---|---|---|---|
 | GET | `/api/stacks` | user | none | `[{name, revision, deployed_at}]` | |
 | GET | `/api/stacks/{name}` | user | none | `{name, spec, revision, configs, secrets, used_configs, used_secrets, requirements, deployed_at, previous_spec}` | 404 if missing. |
-| PUT | `/api/stacks/{name}` | admin | `{"spec": "<yaml>", "configs": {name: base64}, "secrets": {name: base64}, "terraform": {service: ".tf text"}}` | 200 | The server seals `secrets`; unreferenced ones are ignored. A given `terraform` replaces the stack's modules. |
+| PUT | `/api/stacks/{name}` | admin | `{"spec": "<yaml>", "configs": {name: base64}, "secrets": {name: base64}, "terraform": {service: ".tf text"}}` | 200 | The server seals `secrets`; unreferenced ones are ignored. A given `terraform` replaces the stack's modules. 400 if the spec uses or bundles a reserved (cluster-internal) secret. |
 | DELETE | `/api/stacks/{name}` | admin | none | 204 | |
-| POST | `/api/stacks/{name}/validate` | user | `{"spec": "<yaml>"}` | `{valid, errors: [{path, message}], requirements, per_service}` | Does not deploy. |
+| POST | `/api/stacks/{name}/validate` | user | `{"spec": "<yaml>"}` | `{valid, errors: [{path, message}], requirements, per_service}` | Does not deploy. A spec that uses a reserved secret is `valid: false`. |
 | GET | `/api/stacks/{name}/update-webhook` | admin | none | `{"path": "/api/stacks/<name>/update-webhook/<token>"}` | Issues a token on first call. |
 | POST | `/api/stacks/{name}/update-webhook/regenerate` | admin | none | `{"path": ...}` | The old token stops working. |
 | POST | `/api/stacks/{name}/update-webhook/{token}` | token | none | 202 `{"accepted": [ids]}` | Rolling update of every instance. 401 `bad webhook token`. |

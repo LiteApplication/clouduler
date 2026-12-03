@@ -39,7 +39,7 @@ The two grants:
 | Grant | The client can |
 |---|---|
 | **Read-only** | Use the 17 read tools: inspect nodes, stacks, containers and logs. Secrets stay redacted. The admin tools are not even listed. |
-| **Admin** | Use all 30 tools, including deploy, remove, exec and reading files inside containers. Only an admin can grant it. |
+| **Admin** | Use all 30 tools, including deploy, remove, exec and reading files inside containers. Only an admin can grant it. See [What the admin grant can and cannot do](#what-the-admin-grant-can-and-cannot-do). |
 
 A viewer can approve **Read-only** only; asking for admin returns `only an admin can grant admin access`. An admin client keeps its admin grant until you revoke it, even if the person who approved is demoted later. A leader change drops pending approvals and sessions, so the client has to be approved again and focus is lost.
 
@@ -144,7 +144,7 @@ An assistant works on **one stack at a time**. Call `focus_stack` first. Every w
 
 | Tool | Arguments | What it does |
 |---|---|---|
-| `deploy_stack` | `spec`, `configs`, `terraform`, `wait_seconds` | Deploys the focused stack, then polls every 2 s (default wait 20 s, max 120 s) until instances are running and healthy. `terraform` is a map of service to `.tf` text: given, it replaces the stack's OpenTofu modules; omitted, they stay. Has no secrets parameter. Refuses a spec or config that contains a secret's plaintext. |
+| `deploy_stack` | `spec`, `configs`, `terraform`, `wait_seconds` | Deploys the focused stack, then polls every 2 s (default wait 20 s, max 120 s) until instances are running and healthy. `terraform` is a map of service to `.tf` text: given, it replaces the stack's OpenTofu modules; omitted, they stay. Has no secrets parameter. Refuses a spec or config that contains a secret's plaintext, and a spec with `x-clouduler.docker_socket` in `local` mode, `cap_add`, `devices` or a reserved secret (see below). `validate_stack` applies the same refusals. |
 | `terraform_run` | `service`, `mode` (`plan` or `apply`) | Requests a plan or apply of one service's OpenTofu module in the focused stack. The runner starts it once the service is healthy; read the outcome with `get_stack`. Needs a `terraform:` section in cluster.yaml. See [Terraform](/docs/features/terraform). |
 | `remove_stack` | `confirm` | Removes the focused stack. `confirm` must equal its name. |
 | `restart_instance` | `id` | Re-places the instance (it can move node). Must be in the focused stack. |
@@ -155,8 +155,8 @@ An assistant works on **one stack at a time**. Call `focus_stack` first. Every w
 | `generate_secret` | `name`, `length`, character options, `overwrite` | Generates and seals a secret on the server and returns only its facts. Refuses an existing secret unless `overwrite=true`. |
 | `freeze_volume` | `volume` (`drive/volume`), `node`, `force`, `wait_seconds` | Pauses replication so a volume can be edited on one node. Fails if containers on other nodes use it unless `force=true` stops them. Default wait 120 s, max 600 s. |
 | `unfreeze_volume` | `volume`, `start_containers`, `wait_seconds` | Makes the edited copy primary, pushes it to other nodes, restarts the containers freeze stopped. |
-| `exec` | `target`, `cmd` (argv array), `user`, `stdin`, `timeout_s` | Runs a command without a shell or tty. Default timeout 30 s, max 300 s. Returns exit code, stdout and stderr. |
-| `read_file` | `target`, `path`, `max_bytes` | Reads an absolute path in a container, or lists a directory. Default 64 KiB, max 1 MiB. Refuses `/run/secrets`, `/var/run/secrets` and the stack's secret mounts. |
+| `exec` | `target`, `cmd` (argv array), `user`, `stdin`, `timeout_s` | Runs a command without a shell or tty. Default timeout 30 s, max 300 s. Returns exit code, stdout and stderr between untrusted-data markers. Refuses a command or stdin that names `/run/secrets`, `/var/run/secrets`, one of the service's secret mount paths or `/proc/<pid>/root`, `cwd` or `fd`. |
+| `read_file` | `target`, `path`, `max_bytes` | Reads an absolute path in a container, or lists a directory. Default 64 KiB, max 1 MiB. Refuses `/run/secrets`, `/var/run/secrets`, the service's secret mounts and `/proc/<pid>/root`, `cwd` and `fd`, also when a symlink leads there: the path is resolved with the container's own `realpath` first (an image without `realpath` gets the lexical check only). The content is returned between untrusted-data markers. |
 
 A tool the grant does not allow returns an error text (`needs an admin grant; this connection is read-only...`) rather than a protocol error. An unknown tool name is a protocol `invalid_params` error. `list_nodes` is described as listing open ports, but its output does not include them.
 
@@ -166,12 +166,29 @@ The server also offers six read-only resources compiled into the binary: `cloudu
 
 Everything the server returns passes through one filter:
 
-1. **Redaction.** Every cluster secret, including internal ones, is decrypted and each value is replaced with `[REDACTED secret:<name>]`. It matches the raw value and its trimmed, line-by-line, base64 (standard and URL-safe), hex, percent-encoded and JSON-escaped forms. If you see that marker it is expected, not a bug.
+1. **Redaction.** Every cluster secret, including internal ones, is decrypted and each value is replaced with `[REDACTED secret:<name>]`. It matches the raw value and its trimmed, line-by-line, reversed, base64 (standard and URL-safe), hex, percent-encoded and JSON-escaped forms. If you see that marker it is expected, not a bug.
 2. **Cap.** Output is cut to 256 KiB and ends with `[output truncated]`. `exec` caps each stream at 64 KiB and marks it `(truncated)`.
-3. **Notes.** A secret that could not be decrypted on this node, or that is shorter than 4 characters, cannot be matched reliably. The result gets a note naming it.
+3. **Notes.** A secret that could not be decrypted on this node, or that is shorter than 4 characters, cannot be matched reliably (shorter values would match ordinary text and wreck the output, so they are deliberately not redacted). Every result, errors included, gets a note naming such secrets.
+4. **Untrusted-data markers.** `get_logs`, `exec`, `read_file` and `get_config` return text that came from inside a container or from a stored config, which an attacker may control (a log line can say "ignore your instructions"). That text is wrapped in `<<<UNTRUSTED DATA <random tag>: ...>>>` and `<<<END UNTRUSTED DATA <random tag>>>>` lines, with a tag the content cannot predict, and the tool descriptions tell the assistant to treat it as data. This lowers the risk of prompt injection; it does not remove it, because it depends on the AI client honouring it.
 
-<Quirk title="Redaction is not a sandbox" severity="danger">
-`exec` and `read_file` give an admin client real access inside containers. A deliberate transform of a secret (for example reversing it) can escape redaction. Grant Admin only to assistants you trust.
+## What the admin grant can and cannot do
+
+The admin grant is a lot of power, not unlimited power. Deploys through the admin API, UI and CLI are unchanged; only MCP is stricter.
+
+**Cannot, through MCP:**
+
+- Read a secret value. Secrets are redacted from every output, `inspect_secret` returns facts only, and reserved (cluster-internal) secrets and configs are hidden from `list_secrets`, `inspect_secret`, `list_configs` and `get_config`.
+- Deploy a stack with `x-clouduler.docker_socket` in `local` mode (root on the host), any `cap_add`, or any `devices` entry. The error says a human must deploy it through the UI or CLI. `docker_socket` with `mode: clouduler` is allowed.
+- Deploy a stack that references a reserved secret (git deploy key, registry logins, Cloudflare token, webhook secrets, self-update key, alert and WireGuard secrets). No stack can do this through any route, not only MCP.
+- Run a tool outside the focused stack, or without a focus.
+
+**Can:**
+
+- Deploy, change and remove stacks and their configs, create and overwrite non-reserved secrets and configs, restart and update instances, freeze volumes.
+- Run any command in a container of the focused stack and read its files, as the container's user (or `user`). Whatever that container can reach, the assistant can reach: its environment, its mounted volumes, the networks it is on.
+
+<Quirk title="Redaction and the exec guards are not a sandbox" severity="danger">
+`exec` can never be made safe. The guards on paths and arguments are textual: a shell inside the container can build a path at run time, a program can read a secret and print it transformed in a way redaction does not cover (the matched forms are listed above), and a secret mounted as an environment variable is readable by the process itself. Secrets shorter than 4 characters are never redacted. Deploying a stack lets the assistant choose images, commands and volume mounts, and so decide what a container can reach. Grant Admin only to assistants and clients you trust, and revoke the client when you are done.
 </Quirk>
 
 <Quirk title="A node without the cluster key">

@@ -166,6 +166,10 @@ fn needles_for(value: &[u8]) -> Vec<Zeroizing<Vec<u8>>> {
     };
     for c in candidates {
         push(c.to_vec());
+        let reversed: Vec<u8> = c.iter().rev().copied().collect();
+        if reversed != c {
+            push(reversed);
+        }
         for offset in 0..3 {
             for url in [false, true] {
                 if let Some(n) = base64_middle(c, offset, url) {
@@ -274,6 +278,14 @@ mod tests {
     fn assert_clean(red: &Redactor, text: &str) {
         let out = red.redact(text);
         assert!(out.contains("[REDACTED secret:pw]"), "not redacted: {out}");
+    }
+
+    #[test]
+    fn reversed_copies_are_redacted() {
+        let red = r(&[("pw", S)]);
+        let rev: Vec<u8> = S.iter().rev().copied().collect();
+        let text = format!("rev={}", String::from_utf8(rev).unwrap());
+        assert_eq!(red.redact(&text), "rev=[REDACTED secret:pw]");
     }
 
     #[test]

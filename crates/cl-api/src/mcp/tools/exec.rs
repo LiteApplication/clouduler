@@ -6,7 +6,7 @@ use cl_config::{StackFile, SECRET_DIR};
 use rmcp::schemars::{self, JsonSchema};
 use serde::Deserialize;
 
-use super::{api, resolve_in_focus, resolve_target, Ctx, ToolResult};
+use super::{api, resolve_in_focus, resolve_target, untrusted, Ctx, ToolResult};
 use crate::mcp::problems::unix_now;
 use crate::routes::instances::{self, ExecRunRequest};
 
@@ -17,6 +17,7 @@ const DEFAULT_EXEC_TIMEOUT: u64 = 30;
 const MAX_EXEC_TIMEOUT: u64 = 300;
 const DEFAULT_FILE_BYTES: usize = 64 * 1024;
 const MAX_FILE_BYTES: usize = 1024 * 1024;
+const REALPATH_TIMEOUT: u64 = 5;
 
 #[derive(Deserialize, JsonSchema)]
 pub struct GetLogsArgs {
@@ -102,7 +103,7 @@ pub(super) async fn get_logs(ctx: &Ctx, args: GetLogsArgs) -> ToolResult {
             let _ = writeln!(out, "-- {id}: no log lines");
         }
     }
-    Ok(out)
+    Ok(untrusted("container logs", &out))
 }
 
 pub(super) async fn exec(ctx: &Ctx, args: ExecArgs) -> ToolResult {
@@ -110,6 +111,15 @@ pub(super) async fn exec(ctx: &Ctx, args: ExecArgs) -> ToolResult {
         return Err("cmd must be a non-empty argv array, e.g. [\"ls\",\"-la\"]".into());
     }
     let id = resolve_in_focus(ctx, &args.target).await?;
+    let secret_targets = secret_targets(ctx, &id).await;
+    for text in args.cmd.iter().chain(args.stdin.as_ref()) {
+        if let Some(why) = exec_text_refusal(text, &secret_targets) {
+            return Err(format!(
+                "refusing to run: {why}. Secret values are never shown; use inspect_secret to \
+                 check a secret's shape."
+            ));
+        }
+    }
     let req = ExecRunRequest {
         cmd: args.cmd,
         user: args.user,
@@ -125,7 +135,7 @@ pub(super) async fn exec(ctx: &Ctx, args: ExecArgs) -> ToolResult {
     let r = instances::exec_run(&ctx.state, &id, req)
         .await
         .map_err(api)?;
-    let mut out = format!("instance {id}\n");
+    let mut out = String::new();
     match (r.timed_out, r.exit_code) {
         (true, _) => out.push_str("TIMED OUT before the command finished\n"),
         (false, Some(code)) => {
@@ -153,7 +163,10 @@ pub(super) async fn exec(ctx: &Ctx, args: ExecArgs) -> ToolResult {
         },
         r.stderr
     );
-    Ok(out)
+    Ok(format!(
+        "instance {id}\n{}",
+        untrusted("command output", &out)
+    ))
 }
 
 pub(super) fn normalize_path(path: &str) -> Option<String> {
@@ -180,7 +193,54 @@ fn is_under(path: &str, dir: &str) -> bool {
             .is_some_and(|rest| rest.starts_with('/'))
 }
 
+/// `/proc/<pid>/{root,cwd,fd}` (also under `task/<tid>`) are symlinks into another process's filesystem
+/// view, so they reach a secret mount without the path ever naming it.
+fn proc_escape(path: &str) -> bool {
+    let mut rest = path;
+    while let Some(i) = rest.find("/proc/") {
+        let segs: Vec<&str> = rest[i + "/proc/".len()..].split('/').collect();
+        let leaf = match segs.as_slice() {
+            [_, "task", _, leaf, ..] => Some(leaf),
+            [_, leaf, ..] => Some(leaf),
+            _ => None,
+        };
+        if leaf.is_some_and(|l| matches!(*l, "root" | "cwd" | "fd")) {
+            return true;
+        }
+        rest = &rest[i + "/proc/".len()..];
+    }
+    false
+}
+
+/// Refusal for free text (an exec argument or stdin) that mentions a secret location anywhere in it.
+/// A substring test, not a path parse: the text may be a shell script. A shell can still build a path
+/// at run time, so this is a speed bump, not a boundary.
+fn exec_text_refusal(text: &str, secret_targets: &[String]) -> Option<String> {
+    for dir in [SECRET_DIR, "/var/run/secrets"] {
+        if text.contains(dir) {
+            return Some(format!("it mentions {dir}, where secrets are mounted"));
+        }
+    }
+    if let Some(t) = secret_targets.iter().find(|t| text.contains(t.as_str())) {
+        return Some(format!("it mentions {t}, where a secret is mounted"));
+    }
+    if proc_escape(text) {
+        return Some(
+            "it mentions /proc/<pid>/root, cwd or fd, which reach other processes' files".into(),
+        );
+    }
+    if let Some(p) = normalize_path(text) {
+        return refused_path(&p, secret_targets);
+    }
+    None
+}
+
 fn refused_path(path: &str, secret_targets: &[String]) -> Option<String> {
+    if proc_escape(path) {
+        return Some(format!(
+            "{path} goes through /proc/<pid>/root, cwd or fd, which can reach secret mounts"
+        ));
+    }
     if is_under(path, SECRET_DIR) || is_under(path, "/var/run/secrets") {
         return Some(format!(
             "{path} is under {SECRET_DIR}, where secrets are mounted"
@@ -199,17 +259,10 @@ fn refusal(path: &str, why: &str) -> String {
     )
 }
 
-pub(super) async fn read_file(ctx: &Ctx, args: ReadFileArgs) -> ToolResult {
-    // Secret mount points are known without the service, so refuse first: the answer must not depend on which instances exist.
-    let path = normalize_path(&args.path)
-        .ok_or_else(|| format!("path must be absolute, got {:?}", args.path))?;
-    if let Some(why) = refused_path(&path, &[]) {
-        return Err(refusal(&path, &why));
-    }
-    let id = resolve_in_focus(ctx, &args.target).await?;
-
+/// Mount targets of the service's file secrets, normalized.
+async fn secret_targets(ctx: &Ctx, id: &cl_raft::InstanceId) -> Vec<String> {
     let state = ctx.state.cluster.snapshot().await;
-    let secret_targets: Vec<String> = state
+    state
         .stacks
         .get(&id.stack)
         .and_then(|s| StackFile::parse(&s.spec).ok())
@@ -221,10 +274,50 @@ pub(super) async fn read_file(ctx: &Ctx, args: ReadFileArgs) -> ToolResult {
                 .filter_map(|r| normalize_path(&r.secret_target().to_string_lossy()))
                 .collect()
         })
-        .unwrap_or_default();
+        .unwrap_or_default()
+}
+
+/// The path with every symlink resolved, by the container's own `realpath`; None when it cannot say.
+async fn resolve_in_container(ctx: &Ctx, id: &cl_raft::InstanceId, path: &str) -> Option<String> {
+    let req = ExecRunRequest {
+        cmd: vec!["realpath".into(), "--".into(), path.to_string()],
+        user: None,
+        stdin: None,
+        timeout_secs: REALPATH_TIMEOUT,
+        max_output: 8 * 1024,
+        standalone: false,
+        image: None,
+    };
+    let r = instances::exec_run(&ctx.state, id, req).await.ok()?;
+    if r.timed_out || r.exit_code != Some(0) {
+        return None;
+    }
+    normalize_path(r.stdout.trim_end_matches('\n'))
+}
+
+pub(super) async fn read_file(ctx: &Ctx, args: ReadFileArgs) -> ToolResult {
+    // Secret mount points are known without the service, so refuse first: the answer must not depend on which instances exist.
+    let path = normalize_path(&args.path)
+        .ok_or_else(|| format!("path must be absolute, got {:?}", args.path))?;
+    if let Some(why) = refused_path(&path, &[]) {
+        return Err(refusal(&path, &why));
+    }
+    let id = resolve_in_focus(ctx, &args.target).await?;
+    let secret_targets = secret_targets(ctx, &id).await;
     if let Some(why) = refused_path(&path, &secret_targets) {
         return Err(refusal(&path, &why));
     }
+    // The lexical check cannot see symlinks, so resolve inside the container and check again. An image
+    // without `realpath` falls back to the lexical check alone.
+    let path = match resolve_in_container(ctx, &id, &path).await {
+        Some(real) => {
+            if let Some(why) = refused_path(&real, &secret_targets) {
+                return Err(refusal(&path, &format!("it resolves to {real}, and {why}")));
+            }
+            real
+        }
+        None => path,
+    };
 
     let max = args
         .max_bytes
@@ -240,14 +333,18 @@ pub(super) async fn read_file(ctx: &Ctx, args: ReadFileArgs) -> ToolResult {
         f.size,
         if f.truncated { ", truncated" } else { "" }
     );
+    let mut body = String::new();
     if f.kind == "dir" {
         for e in &f.entries {
-            let _ = writeln!(out, "{e}");
+            let _ = writeln!(body, "{e}");
         }
     } else if f.is_binary {
         out.push_str("binary file; content not shown\n");
     } else if let Some(content) = &f.content {
-        out.push_str(content);
+        body.push_str(content);
+    }
+    if !body.is_empty() {
+        out.push_str(&untrusted("file content", &body));
     }
     Ok(out)
 }
@@ -265,6 +362,38 @@ mod tests {
         );
         assert_eq!(normalize_path("/../etc").as_deref(), Some("/etc"));
         assert_eq!(normalize_path("relative"), None);
+    }
+
+    #[test]
+    fn proc_root_cwd_and_fd_are_refused() {
+        for p in [
+            "/proc/1/root/run/secrets/x",
+            "/proc/self/cwd/x",
+            "/proc/12/fd/3",
+            "/proc/1/task/1/root",
+        ] {
+            assert!(refused_path(p, &[]).is_some(), "{p}");
+        }
+        for p in ["/proc/1/status", "/proc/cpuinfo", "/proc"] {
+            assert!(refused_path(p, &[]).is_none(), "{p}");
+        }
+    }
+
+    #[test]
+    fn exec_text_that_names_a_secret_location_is_refused() {
+        let targets = vec!["/etc/app/db_password".to_string()];
+        for t in [
+            "cat /run/secrets/db",
+            "cat /etc/app/db_password",
+            "ls /proc/1/root/etc",
+            "/var/run/secrets/x",
+            "/etc/app/../app/db_password",
+        ] {
+            assert!(exec_text_refusal(t, &targets).is_some(), "{t}");
+        }
+        for t in ["ls", "-la", "/app", "cat /etc/hostname", "echo hi"] {
+            assert!(exec_text_refusal(t, &targets).is_none(), "{t}");
+        }
     }
 
     #[test]
