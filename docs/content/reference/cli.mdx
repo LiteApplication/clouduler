@@ -18,7 +18,7 @@ The CLI does not discover anything on the network. It reads one YAML file, the c
 | `--node NAME` or env `CLOUDULER_NODE` | Which node this machine is | the system hostname |
 | `--data-dir PATH` or env `CLOUDULER_DATA` | Node data directory override | the node's `data_dir`, else `/var/lib/clouduler` |
 
-There is no CLI login and no API key. **Access means being able to read `cluster.yaml` and the cluster key file** (`/etc/clouduler/secrets.key` by default). The key file is created with mode `0640`, owned by root and by the group of the process that created it. The daemon does not change file ownership on start, so adding yourself to a `clouduler` group does not grant read access. Run the CLI with `sudo`, or give your own user read access to the two files yourself.
+There is no CLI login and no API key. **Access means being able to read `cluster.yaml` and the cluster key file** (`/etc/clouduler/secrets.key` by default). The key file is created with mode `0600` (owner only), and the daemon tightens an older `0640` file to `0600` on start. The group is not given read access to it, so CLI commands that authenticate with the key run as root (`sudo`) or as the user that owns the file.
 
 Treat the key file as root-equivalent: whoever reads it can seal secrets and read registry logins.
 

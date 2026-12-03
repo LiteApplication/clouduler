@@ -19,6 +19,12 @@ pub mod stream_auth;
 mod wrap;
 
 pub use error::{Result, SecretError};
+
+/// Tighten an existing key file (cluster key or node keypair) to owner-only,
+/// returning whether its mode changed. See `keyfile::tighten`.
+pub fn tighten_key_file(path: &std::path::Path) -> Result<bool> {
+    keyfile::tighten(path)
+}
 pub use key::{ClusterKey, KEY_BYTES};
 pub use keypair::{NodeKeypair, PUBLIC_KEY_BYTES};
 pub use seal::{Sealed, NONCE_BYTES};

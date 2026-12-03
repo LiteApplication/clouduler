@@ -361,7 +361,7 @@ Network names are referenced by nodes, `web.network`, `proxy.auth.networks` and 
 ### secrets
 
 <OptionTable rows={[
-  {"key": "secrets.key_file", "type": "absolute path", "default": "/etc/clouduler/secrets.key", "reload": "restart", "description": "Cluster key used to decrypt stored secrets. Not editable in the UI, on purpose.", "quirks": "Mode must be owner read/write with at most group read."},
+  {"key": "secrets.key_file", "type": "absolute path", "default": "/etc/clouduler/secrets.key", "reload": "restart", "description": "Cluster key used to decrypt stored secrets. Not editable in the UI, on purpose.", "quirks": "Mode must be owner read/write only (0600). A 0640 file is tightened by the daemon on start."},
   {"key": "secrets.generate_if_missing", "type": "bool", "default": "true", "reload": "restart", "description": "Cluster-wide default for whether a node may create the key when the file is missing.", "quirks": "Per-node override is nodes.<name>.generate_secret_key."},
   {"key": "secrets.node_key_file", "type": "absolute path", "default": "/etc/clouduler/node.key", "reload": "restart", "description": "This node's own keypair. Its public half lets another key holder wrap the cluster key for it. Not editable in the UI."},
 ]} />

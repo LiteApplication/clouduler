@@ -133,7 +133,8 @@ pub async fn run(
     // root (see permissions: it is just file ownership, not a second auth
     // mechanism). Run before the key files are loaded so a freshly chowned key is
     // what the rest of startup sees.
-    cl_init::permissions::ensure(&cfg, &data_dir, &config_path);
+    cl_init::permissions::ensure(&data_dir, &config_path);
+    tighten_key_files(&cfg);
 
     // `ClusterKey` is deliberately not `Clone` (see its doc comment), so it is
     // wrapped in an `Arc` the moment it is loaded: every subsystem that needs
@@ -963,6 +964,20 @@ async fn connect_docker() -> Option<cl_docker::Docker> {
     }
     warn!(waited = ?DOCKER_WAIT, error = ?last, "docker never answered");
     None
+}
+
+/// Key files written by older versions are 0640; they must be owner-only now.
+/// Tighten them rather than refuse to start, logging once per file changed.
+fn tighten_key_files(cfg: &ClusterConfig) {
+    for path in [&cfg.secrets.key_file, &cfg.secrets.node_key_file] {
+        match cl_secret::tighten_key_file(path) {
+            Ok(true) => info!(path = %path.display(), "tightened key file permissions to 0600"),
+            Ok(false) => {}
+            Err(e) => {
+                warn!(path = %path.display(), error = %e, "could not tighten key file permissions")
+            }
+        }
+    }
 }
 
 /// A node without a key is not an error: it replicates sealed secrets like any

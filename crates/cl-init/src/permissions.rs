@@ -7,13 +7,13 @@
 //! - the config file, for `cfg.rpc_addr`, and
 //! - `cfg.secrets.key_file`, to authenticate and to seal/unseal secrets.
 //!
-//! `node_key_file` and `data_dir` are chowned too, so a later config pointing
-//! a cli command at them does not silently regress.
+//! The key files are deliberately NOT shared with the group: they stay
+//! owner-only (0600), so cli commands that authenticate with the cluster key
+//! need root. `data_dir` is chowned so the group can traverse it.
 
 use std::path::Path;
 use std::process::Command;
 
-use cl_config::ClusterConfig;
 use nix::unistd::{chown, Gid, Group};
 use tracing::warn;
 
@@ -22,13 +22,13 @@ use tracing::warn;
 pub const GROUP: &str = "clouduler";
 
 /// Idempotent, best-effort, cheap enough to run on every daemon startup:
-/// creates the group if missing, then chowns the config file, both key files
-/// and the data directory to `root:clouduler`, adding group read (group
-/// execute for the data directory) to their mode.
+/// creates the group if missing, then chowns the config file and the
+/// data directory to `root:clouduler`, adding group read (group execute for
+/// the data directory) to their mode. Key files are left alone.
 ///
 /// Failures are logged and swallowed: root works regardless, and a failing
 /// `groupadd` must not stop the daemon. Retried on every restart.
-pub fn ensure(cfg: &ClusterConfig, data_dir: &Path, config_path: &Path) {
+pub fn ensure(data_dir: &Path, config_path: &Path) {
     if let Err(e) = ensure_group() {
         warn!(
             error = %e,
@@ -43,12 +43,8 @@ pub fn ensure(cfg: &ClusterConfig, data_dir: &Path, config_path: &Path) {
         return;
     };
 
-    // Group-readable, never group-writable: nothing a cli invocation does
-    // needs to write these, and group write on the cluster key would let any
-    // member overwrite it and brick every secret sealed with the old one.
+    // Group-readable, never group-writable.
     fixup(config_path, gid, 0o640);
-    fixup(&cfg.secrets.key_file, gid, 0o640);
-    fixup(&cfg.secrets.node_key_file, gid, 0o640);
 
     // Group execute only: traversal needs it, and the directory holds many
     // files, so only the entry itself is touched, not its contents.

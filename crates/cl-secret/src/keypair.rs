@@ -55,7 +55,7 @@ impl NodeKeypair {
         )
     }
 
-    /// Write the keypair out owner read/write, group read.
+    /// Write the keypair out owner read/write only.
     pub fn save(&self, path: impl AsRef<Path>) -> Result<()> {
         keyfile::save(path.as_ref(), &self.encode())
     }
@@ -114,7 +114,7 @@ mod tests {
     }
 
     #[test]
-    fn saving_creates_a_group_readable_file() {
+    fn saving_creates_an_owner_only_file() {
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("sub").join("node.key");
 
@@ -126,14 +126,14 @@ mod tests {
             let mode = std::fs::metadata(&path).expect("meta").permissions().mode();
             assert_eq!(
                 mode & 0o777,
-                0o640,
-                "keypair file must be owner read/write, group read, and nothing for others"
+                0o600,
+                "keypair file must be owner read/write only"
             );
         }
     }
 
     #[test]
-    fn a_group_readable_keypair_is_accepted() {
+    fn a_group_readable_keypair_is_refused() {
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("node.key");
         std::fs::write(&path, NodeKeypair::generate().encode()).expect("write");
@@ -142,7 +142,8 @@ mod tests {
         {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640)).expect("chmod");
-            NodeKeypair::load(&path).expect("a group-read keypair must load");
+            let err = NodeKeypair::load(&path).unwrap_err();
+            assert!(matches!(err, SecretError::KeyPermissions { .. }));
         }
     }
 

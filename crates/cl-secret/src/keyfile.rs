@@ -1,14 +1,13 @@
 //! Reading and writing the key files shared by [`crate::ClusterKey`] and
-//! [`crate::NodeKeypair`]: one base64 line, owner read/write plus group read,
+//! [`crate::NodeKeypair`]: one base64 line, owner read/write only,
 //! created atomically.
 
 use std::path::Path;
 
 use crate::error::{Result, SecretError};
 
-/// A key other users can read is a key you have to assume is gone, except group
-/// read, which is allowed so the `clouduler` group can run the cli. Group
-/// write/execute and any "other" bit are refused.
+/// A key other users can read is a key you have to assume is gone: any group or
+/// "other" bit is refused. Only the owner may touch it.
 fn check_permissions(path: &Path) -> Result<()> {
     #[cfg(unix)]
     {
@@ -17,8 +16,7 @@ fn check_permissions(path: &Path) -> Result<()> {
             path: path.to_path_buf(),
             source,
         })?;
-        const ALLOWED_GROUP_READ: u32 = 0o040;
-        if meta.permissions().mode() & 0o077 & !ALLOWED_GROUP_READ != 0 {
+        if meta.permissions().mode() & 0o077 != 0 {
             return Err(SecretError::KeyPermissions {
                 path: path.to_path_buf(),
             });
@@ -26,6 +24,42 @@ fn check_permissions(path: &Path) -> Result<()> {
     }
     let _ = path;
     Ok(())
+}
+
+/// Strip group and "other" bits from an existing key file (older versions
+/// created them 0640). Returns whether the mode changed; a missing file is not
+/// an error.
+pub(crate) fn tighten(path: &Path) -> Result<bool> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let meta = match std::fs::metadata(path) {
+            Ok(meta) => meta,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(source) => {
+                return Err(SecretError::ReadKey {
+                    path: path.to_path_buf(),
+                    source,
+                })
+            }
+        };
+        let mode = meta.permissions().mode();
+        if mode & 0o077 == 0 {
+            return Ok(false);
+        }
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode & !0o077)).map_err(
+            |source| SecretError::WriteKey {
+                path: path.to_path_buf(),
+                source,
+            },
+        )?;
+        Ok(true)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        Ok(false)
+    }
 }
 
 /// Check permissions, read the file and hand its trimmed text to `parse`.
@@ -73,7 +107,7 @@ pub(crate) fn load_or_create<T>(
     }
 }
 
-/// Write `line` to `path` with owner-only (plus group read) permissions.
+/// Write `line` to `path` with owner-only permissions.
 pub(crate) fn save(path: &Path, line: &str) -> Result<()> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|source| SecretError::WriteKey {
@@ -101,17 +135,14 @@ pub(crate) fn save(path: &Path, line: &str) -> Result<()> {
 fn write_temp(temp: &Path, line: &str) -> Result<()> {
     use std::io::Write;
 
-    // Owner read/write, group read, from creation: the `clouduler`
-    // system group needs to read this file for the cli to seal/unseal
-    // secrets as any group member, and there is no window where it is
-    // briefly wider than that since the mode is set at open time, not
-    // chmod'd on afterwards.
+    // Owner read/write only, from creation: there is no window where it is
+    // wider since the mode is set at open time, not chmod'd on afterwards.
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o640);
+        options.mode(0o600);
     }
 
     let mut file = options.open(temp).map_err(|source| SecretError::WriteKey {

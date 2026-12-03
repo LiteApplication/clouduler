@@ -144,7 +144,7 @@ mod tests {
     }
 
     #[test]
-    fn saving_creates_a_group_readable_file() {
+    fn saving_creates_an_owner_only_file() {
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("sub").join("secrets.key");
 
@@ -157,8 +157,8 @@ mod tests {
             let mode = std::fs::metadata(&path).expect("meta").permissions().mode();
             assert_eq!(
                 mode & 0o777,
-                0o640,
-                "key file must be owner read/write, group read, and nothing for others"
+                0o600,
+                "key file must be owner read/write only"
             );
         }
 
@@ -167,7 +167,7 @@ mod tests {
     }
 
     #[test]
-    fn a_group_readable_key_is_accepted() {
+    fn a_group_readable_key_is_refused_and_tighten_fixes_it() {
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("secrets.key");
         std::fs::write(&path, ClusterKey::generate().encode()).expect("write");
@@ -176,7 +176,14 @@ mod tests {
         {
             use std::os::unix::fs::PermissionsExt;
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o640)).expect("chmod");
-            ClusterKey::load(&path).expect("a group-read key must load");
+            let err = ClusterKey::load(&path).unwrap_err();
+            assert!(matches!(err, SecretError::KeyPermissions { .. }));
+
+            assert!(crate::tighten_key_file(&path).expect("tighten"));
+            let mode = std::fs::metadata(&path).expect("meta").permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+            assert!(!crate::tighten_key_file(&path).expect("tighten again"));
+            ClusterKey::load(&path).expect("tightened key must load");
         }
     }
 
@@ -204,7 +211,6 @@ mod tests {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            // Group read plus group write: only the read bit is allowed.
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o660)).expect("chmod");
             let err = ClusterKey::load(&path).unwrap_err();
             assert!(matches!(err, SecretError::KeyPermissions { .. }));

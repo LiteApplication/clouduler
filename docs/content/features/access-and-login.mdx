@@ -300,7 +300,7 @@ Work down this list:
 
 ## Cluster key and node trust (for completeness)
 
-Nodes do not use logins. They prove they hold the **cluster key** (`/etc/clouduler/secrets.key`) in a challenge-response handshake on the raft, drive and relay connections, and HMAC-sign the HTTP calls they make to each other. The same key seals every stored secret (including the OIDC client secrets) and signs MCP tokens. Back it up: without it every stored secret is unrecoverable. A key file readable by the world or writable by the group is refused. See [File locations](/docs/reference/file-locations).
+Nodes do not use logins. They prove they hold the **cluster key** (`/etc/clouduler/secrets.key`) in a challenge-response handshake on the raft, drive and relay connections, and HMAC-sign the HTTP calls they make to each other. The same key seals every stored secret (including the OIDC client secrets) and signs MCP tokens. Back it up: without it every stored secret is unrecoverable. A key file with any group or world permission bit is refused (the daemon tightens an old `0640` file to `0600` on start). See [File locations](/docs/reference/file-locations).
 
 ## Options
 
