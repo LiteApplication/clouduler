@@ -948,14 +948,22 @@ fn ensure_policy_route_v6(
             remove_stale();
             Ok(false)
         }
-        RoutePlan::Routed { via } => {
+        RoutePlan::Routed { via, onlink } => {
             let mut args = vec!["-6", "route", "replace", "default"];
             if let Some(via) = &via {
                 args.extend(["via", via]);
             }
             args.extend(["dev", iface, "table", &table]);
-            if !ip(&args)?.status.success() {
-                anyhow::bail!("ip -6 route replace failed");
+            if onlink && via.is_some() {
+                args.push("onlink");
+            }
+            let out = ip(&args)?;
+            if !out.status.success() {
+                anyhow::bail!(
+                    "ip {} failed: {}",
+                    args.join(" "),
+                    String::from_utf8_lossy(&out.stderr).trim()
+                );
             }
             if !rule_present
                 && !ip(&[
@@ -1082,6 +1090,9 @@ async fn ensure_one(
                 .position(|&x| x == "via")
                 .and_then(|i| parts.get(i + 1))
                 .copied();
+            // A gateway outside the connected prefix needs `onlink`, or the
+            // per-network table (which has no covering route) rejects it.
+            let onlink = parts.contains(&"onlink");
 
             // No gateway found for `iface` (down, no DHCP lease, unplugged): a
             // `dev`-only default route would blackhole every packet from this
@@ -1116,21 +1127,27 @@ async fn ensure_one(
                 return Ok(false);
             };
 
-            let status = std::process::Command::new("ip")
-                .args([
-                    "route",
-                    "replace",
-                    "default",
-                    "via",
-                    via,
-                    "dev",
-                    &iface_for_route,
-                    "table",
-                    &table_str,
-                ])
-                .status()?;
-            if !status.success() {
-                anyhow::bail!("ip route replace failed");
+            let mut args = vec![
+                "route",
+                "replace",
+                "default",
+                "via",
+                via,
+                "dev",
+                &iface_for_route,
+                "table",
+                &table_str,
+            ];
+            if onlink {
+                args.push("onlink");
+            }
+            let out = std::process::Command::new("ip").args(&args).output()?;
+            if !out.status.success() {
+                anyhow::bail!(
+                    "ip {} failed: {}",
+                    args.join(" "),
+                    String::from_utf8_lossy(&out.stderr).trim()
+                );
             }
         }
 

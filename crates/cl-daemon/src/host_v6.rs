@@ -189,12 +189,24 @@ pub fn default_gateway_v6(output: &str) -> Option<String> {
         })
 }
 
+/// Whether the default route in `ip -6 route show default` output carries the
+/// `onlink` flag.
+fn default_route_has_onlink(route_show: &str) -> bool {
+    route_show
+        .lines()
+        .filter(|l| l.split_whitespace().next() == Some("default"))
+        .any(|l| l.split_whitespace().any(|p| p == "onlink"))
+}
+
 /// What the v6 routing of a bridge needs, decided from the network's kind and
 /// what the host/tunnel offers. Pure so the choice is testable.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RoutePlan {
     /// Install `default [via gw] dev iface` in the bridge's table and its rule.
-    Routed { via: Option<String> },
+    /// `onlink` is set when the source route carried the `onlink` flag (its
+    /// gateway is outside any connected prefix), which the copy must keep or
+    /// the kernel rejects it in a table without a covering connected route.
+    Routed { via: Option<String>, onlink: bool },
     /// No v6 route out: no rule, nothing installed; the kill-switch drops.
     Blocked,
 }
@@ -205,13 +217,19 @@ pub enum RoutePlan {
 pub fn route_plan(wireguard: bool, tunnel_has_v6: bool, route_show: &str) -> RoutePlan {
     if wireguard {
         return if tunnel_has_v6 {
-            RoutePlan::Routed { via: None }
+            RoutePlan::Routed {
+                via: None,
+                onlink: false,
+            }
         } else {
             RoutePlan::Blocked
         };
     }
     match default_gateway_v6(route_show) {
-        Some(gw) => RoutePlan::Routed { via: Some(gw) },
+        Some(gw) => RoutePlan::Routed {
+            via: Some(gw),
+            onlink: default_route_has_onlink(route_show),
+        },
         None => RoutePlan::Blocked,
     }
 }
@@ -289,7 +307,13 @@ mod tests {
 
     #[test]
     fn wireguard_routes_only_with_a_v6_tunnel_address() {
-        assert_eq!(route_plan(true, true, ""), RoutePlan::Routed { via: None });
+        assert_eq!(
+            route_plan(true, true, ""),
+            RoutePlan::Routed {
+                via: None,
+                onlink: false
+            }
+        );
         assert_eq!(
             route_plan(true, false, "default via fe80::1 dev x"),
             RoutePlan::Blocked
@@ -301,9 +325,25 @@ mod tests {
         assert_eq!(
             route_plan(false, false, "default via fe80::1 dev eth0"),
             RoutePlan::Routed {
-                via: Some("fe80::1".to_string())
+                via: Some("fe80::1".to_string()),
+                onlink: false
             }
         );
         assert_eq!(route_plan(false, false, ""), RoutePlan::Blocked);
+    }
+
+    #[test]
+    fn an_onlink_default_keeps_its_flag() {
+        assert_eq!(
+            route_plan(
+                false,
+                false,
+                "default via 2001:660:3203:40a::1 dev eth0 metric 1024 onlink pref medium\n"
+            ),
+            RoutePlan::Routed {
+                via: Some("2001:660:3203:40a::1".to_string()),
+                onlink: true
+            }
+        );
     }
 }
