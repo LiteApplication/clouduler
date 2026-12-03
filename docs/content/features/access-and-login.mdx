@@ -19,7 +19,7 @@ There are no local usernames or passwords. You sign in with an identity provider
 ## How it works
 
 - Every successful login becomes a session stored in the cluster state. The browser only holds an opaque `cl_session` cookie (HttpOnly, Secure, SameSite=Lax). A session lasts `auth.session_ttl` (12 hours by default) from login and **does not slide**: an active admin is asked to sign in again after 12 hours.
-- Two roles. **admin** can change anything. **viewer** can read; secret values are never shown to anyone. API keys are always admin. An OIDC user is admin only when a claim in their ID token (default `groups`) contains the configured `admin_value`. Everyone else the provider lets in is a viewer.
+- Two roles. **admin** can change anything. **viewer** can read; secret values are never shown to anyone. For a viewer, container logs and config contents have any cluster secret value replaced by `[REDACTED secret:NAME]`, and `/api/state` leaves out the internal `_clouduler_*` configs (API-key and OAuth client hashes). Admins see logs and configs unchanged. API keys are always admin. An OIDC user is admin only when a claim in their ID token (default `groups`) contains the configured `admin_value`. Everyone else the provider lets in is a viewer.
 - Clouduler has no allow list. Who may sign in is decided at your identity provider.
 - A role is fixed when the session is created. A user demoted at the provider keeps admin until the session expires.
 

@@ -388,6 +388,66 @@ async fn a_secret_embedded_in_a_config_is_redacted() {
     assert!(!text.contains(SECRET));
 }
 
+async fn get_as(h: &Harness, uri: &str, cookie: Option<String>) -> Value {
+    let mut b = Request::builder().uri(uri);
+    b = match cookie {
+        Some(c) => b.header("cookie", c),
+        None => b.header("authorization", format!("Bearer {}", h.admin_key)),
+    };
+    let resp = h
+        .router
+        .clone()
+        .oneshot(b.body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let bytes = resp.into_body().collect().await.unwrap().to_bytes();
+    serde_json::from_slice(&bytes).unwrap()
+}
+
+#[tokio::test]
+async fn a_viewer_reads_config_with_secrets_redacted_but_an_admin_does_not() {
+    let h = harness().await;
+    plant_secret(&h).await;
+    let decode = |v: &Value| {
+        let bytes = cl_raft::base64_decode(v["content"].as_str().unwrap()).unwrap();
+        String::from_utf8(bytes).unwrap()
+    };
+    let admin_view = get_as(&h, "/api/configs/app-conf", None).await;
+    assert!(decode(&admin_view).contains(SECRET));
+    let cookie = viewer_cookie(&h.state).await;
+    let viewer_view = get_as(&h, "/api/configs/app-conf", Some(cookie)).await;
+    let text = decode(&viewer_view);
+    assert!(!text.contains(SECRET), "{text}");
+    assert!(text.contains("[REDACTED secret:dbpass]") && text.contains("mode=prod"));
+}
+
+#[tokio::test]
+async fn api_state_omits_reserved_configs_the_ui_does_not_need() {
+    let h = harness().await;
+    plant_secret(&h).await;
+    let state = get_as(&h, "/api/state", None).await;
+    let configs = state["configs"].as_object().unwrap();
+    assert!(configs.contains_key("app-conf"));
+    assert!(
+        !configs.contains_key("_clouduler_api_keys"),
+        "{:?}",
+        configs.keys()
+    );
+    assert!(!configs.contains_key("_clouduler_mcp_clients"));
+}
+
+#[test]
+fn state_visibility_keeps_only_the_ui_status_configs() {
+    use crate::routes::objects::is_state_visible;
+    assert!(is_state_visible("anything"));
+    assert!(is_state_visible("_clouduler_self_update_run"));
+    assert!(is_state_visible("_clouduler_git_backup_last_pull"));
+    assert!(!is_state_visible("_clouduler_api_keys"));
+    assert!(!is_state_visible("_clouduler_mcp_clients"));
+    assert!(!is_state_visible("_clouduler_git_deploy_key_pub"));
+}
+
 #[tokio::test]
 async fn deploy_refuses_a_spec_with_a_secrets_plaintext() {
     let h = harness().await;

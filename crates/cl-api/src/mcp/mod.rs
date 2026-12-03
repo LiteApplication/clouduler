@@ -21,7 +21,7 @@
 //!   in the serving node's memory.
 
 pub(crate) mod problems;
-pub mod redact;
+pub use crate::redact;
 mod resources;
 mod session;
 mod tools;

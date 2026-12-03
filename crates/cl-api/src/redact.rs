@@ -44,6 +44,32 @@ impl fmt::Debug for Redactor {
     }
 }
 
+/// What a Viewer's read of logs or config is passed through; admins get `None` (unredacted).
+pub async fn for_identity(
+    state: &crate::server::AppState,
+    identity: &crate::auth::Identity,
+) -> Result<Option<Redactor>, crate::error::ApiError> {
+    if identity.role.is_admin() {
+        return Ok(None);
+    }
+    for_viewer(state).await.map(Some)
+}
+
+/// Rebuilt per call so a secret rotated a second ago is already covered. Without the cluster key nothing can be checked, so it refuses.
+pub async fn for_viewer(
+    state: &crate::server::AppState,
+) -> Result<Redactor, crate::error::ApiError> {
+    let key = state.key.read().await.clone().ok_or_else(|| {
+        crate::error::ApiError::Unavailable(
+            "this node holds no cluster key, so output cannot be checked for secret values; refusing to return it"
+                .to_string(),
+        )
+    })?;
+    let cluster_state = state.cluster.snapshot().await;
+    Redactor::from_state(&cluster_state, &key)
+        .map_err(|e| crate::error::ApiError::Internal(format!("could not build the redactor: {e}")))
+}
+
 impl Redactor {
     /// Internal secrets included: an AI must not see the cluster's own credentials either.
     pub fn from_state(state: &ClusterState, key: &ClusterKey) -> Result<Redactor, RedactError> {

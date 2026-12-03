@@ -84,9 +84,9 @@ curl -N -H "Authorization: Bearer $KEY" \
 
 | Endpoint | Event | Data | Notes |
 |---|---|---|---|
-| `GET /api/events` | `state` | The redacted cluster state (no secret values) | Sent on connect, then whenever the state version changes (polled every 500 ms). |
+| `GET /api/events` | `state` | The redacted cluster state (no secret values; same filtering as `GET /api/state`) | Sent on connect, then whenever the state version changes (polled every 500 ms). |
 | `GET /api/instances/events` | `progress` | `{instance_id, state, reason, step}`; `step` is `[n, m]` or null | First event per instance is its current value, then only changes (polled every 1 s). |
-| `GET /api/instances/{id}/logs` | `stdout`, `stderr`, `error` | `{timestamp, text}` per line; `error` carries a message string | Query: `follow` (default false), `tail` (default 200), `since` (unix seconds). Without `follow` the stream ends after the tail. Relayed for remote instances. |
+| `GET /api/instances/{id}/logs` | `stdout`, `stderr`, `error` | `{timestamp, text}` per line; `error` carries a message string | Query: `follow` (default false), `tail` (default 200), `since` (unix seconds). Without `follow` the stream ends after the tail. Relayed for remote instances. For a viewer, every line has the values of cluster secrets replaced by `[REDACTED secret:NAME]` (a secret rotated during a long `follow` is covered only after reconnecting). Admins get the raw lines. |
 | `GET /api/instances/{id}/stats` | `stats` | `{cpu_percent, memory_used_bytes, memory_limit_bytes, network_rx_bytes, network_tx_bytes, io_read_bytes, io_write_bytes}` | One sample per tick until you disconnect. Relayed for remote instances. |
 | `GET /api/nodes/{name}/logs` (admin) | `log` | `{seq, timestamp (unix ms), level, target, message}` | Query: `tail` (default 200, up to the 2000-line ring) and `follow` (default true). An unreachable node answers 503. |
 
@@ -110,7 +110,7 @@ curl -N -H "Authorization: Bearer $KEY" \
 | Method | Path | Auth | Body | Success | Notes |
 |---|---|---|---|---|---|
 | GET | `/api/status` | user | none | `{node, is_leader, has_quorum, leader, voters, reachable, managers_total, managers_reachable, version, state_version}` | Answered by this node. |
-| GET | `/api/state` | user | none | Redacted cluster state | |
+| GET | `/api/state` | user | none | Redacted cluster state | Secret values are blank. Reserved `_clouduler_*` configs (API-key hashes, MCP client and refresh-token hashes, settings) are left out, except the update and git-backup status entries the dashboard reads. |
 | GET | `/api/events` | user | none | SSE `state` | |
 | GET | `/api/nodes/connectivity` | user | none | `{reports: [{node, reported, disk_ms, links: [{peer, raft, api, drive, raft_ms, state, failures, history}]}]}` | Each node probes its peers itself: `raft` is an authenticated raft ping, `api` a TCP connect to the web port, `drive` a TCP connect to the drive-sync port (raft port plus 1). `history` is that node's last 30 background probe rounds of the peer (`{at, raft, api, drive, raft_ms}`, `at` in unix seconds, oldest first, one round every 10 s), `failures` how many of them failed (any of the three not answering), and `state` is `ok`, `flapping` (at least 2 failures, newest 3 not all failed) or `down` (newest 3 all failed). The booleans are this request's fresh probe; `history` and `state` come from the background rounds and are empty/`ok` right after a restart. `disk_ms` is a write plus fsync on that node's data dir, null if unreported, failed, or `disk_probe: false`. |
 | GET | `/api/tls-fingerprint` | user | none | Fingerprint of the certificate this node serves | |
@@ -199,7 +199,7 @@ curl -N -H "Authorization: Bearer $KEY" \
 | Method | Path | Auth | Body | Success | Notes |
 |---|---|---|---|---|---|
 | GET | `/api/configs` | user | none | `[{name, size, revision, owner}]` | Reserved names hidden. |
-| GET | `/api/configs/{name}` | user | none | `{name, content, revision, owner}` | `content` is base64. |
+| GET | `/api/configs/{name}` | user | none | `{name, content, revision, owner}` | `content` is base64. For a viewer, cluster secret values inside it are replaced by `[REDACTED secret:NAME]`; admins get it unchanged. |
 | PUT | `/api/configs/{name}` | admin | `{"content": "<base64>"}` | 200 | |
 | DELETE | `/api/configs/{name}` | admin | none | 204 | |
 | GET | `/api/secrets` | user | none | `[{name, revision, owner, key_fingerprint, used_by, stale}]` | Never values. `used_by` has one entry per instance that references the secret: `{instance, stack, service, node, delivery, target, running, running_revision, freshness}`. `delivery` is `file` or `env`, `target` the path or variable name, `freshness` is `current`, `stale` (created with an older revision) or `unknown` (no revision recorded). `stale` counts the stale ones. |

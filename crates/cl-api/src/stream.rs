@@ -26,7 +26,7 @@ pub fn cluster_state_events(
                 if Some(version) != last_version {
                     let state = cluster.snapshot().await;
                     let version = state.version;
-                    let redacted = state.redacted();
+                    let redacted = crate::routes::objects::public_state(&state);
                     let event = Event::default()
                         .event("state")
                         .json_data(&redacted)

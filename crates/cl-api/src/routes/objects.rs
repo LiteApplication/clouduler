@@ -20,6 +20,22 @@ use crate::server::AppState;
 use crate::static_routes::STATIC_ROUTES_CONFIG;
 use crate::wireguard::{is_reserved_wireguard_secret, WIREGUARD_INGRESS_CONFIG};
 
+/// Reserved configs the ui reads live from `/api/state` (update and backup status); every other reserved one stays out of it.
+pub(crate) fn is_state_visible(name: &str) -> bool {
+    !is_reserved(name)
+        || name == cl_update::plan::RUN_CONFIG
+        || name == cl_update::plan::CHECK_CONFIG
+        || name == cl_backup::status::LAST_EXPORT_CONFIG
+        || name == cl_backup::status::LAST_PULL_CONFIG
+}
+
+/// `/api/state` and `/api/events` payload: secrets blanked and configs holding credential hashes or internal settings dropped.
+pub(crate) fn public_state(state: &cl_raft::ClusterState) -> cl_raft::ClusterState {
+    let mut copy = state.redacted();
+    copy.configs.retain(|name, _| is_state_visible(name));
+    copy
+}
+
 /// `pub(crate)` so `routes::git_backup`'s reverse sync skips these too: they have dedicated validated write paths a raw `PutConfig` must not overwrite.
 pub(crate) fn is_reserved(name: &str) -> bool {
     name == API_KEYS_CONFIG
@@ -102,7 +118,7 @@ struct ConfigDetail {
 }
 
 async fn get_config(
-    _identity: Identity,
+    identity: Identity,
     State(state): State<AppState>,
     Path(name): Path<String>,
 ) -> Result<Json<ConfigDetail>, ApiError> {
@@ -114,9 +130,19 @@ async fn get_config(
         .configs
         .get(&name)
         .ok_or_else(|| ApiError::NotFound(format!("no config {name}")))?;
+    let content = match crate::redact::for_identity(&state, &identity).await? {
+        // The stored content is base64, so redact the decoded bytes and encode them again.
+        Some(redactor) => {
+            let bytes = entry
+                .decode()
+                .map_err(|e| ApiError::Internal(format!("config is corrupt: {e}")))?;
+            cl_raft::base64_encode(&redactor.redact_bytes(&bytes))
+        }
+        None => entry.content.clone(),
+    };
     Ok(Json(ConfigDetail {
         name: entry.name.clone(),
-        content: entry.content.clone(),
+        content,
         revision: entry.revision,
         owner: entry.owner.clone(),
     }))

@@ -1282,20 +1282,7 @@
       }
     },
     "cluster_config": null,
-    "configs": {
-      "_clouduler_alerts": {
-        "content": "<volatile>",
-        "name": "_clouduler_alerts",
-        "owner": null,
-        "revision": 1
-      },
-      "_clouduler_api_keys": {
-        "content": "<volatile>",
-        "name": "_clouduler_api_keys",
-        "owner": null,
-        "revision": 1
-      }
-    },
+    "configs": {},
     "container_status": {},
     "crash_moves": {},
     "dns_records": {

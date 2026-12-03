@@ -6,14 +6,18 @@ pub(super) struct LogsQuery {
     follow: bool,
     tail: Option<u32>,
     since: Option<i64>,
+    /// Set by the node serving the caller (never trusted from a client): the owning node then redacts secrets in the lines.
+    #[serde(default)]
+    redact: bool,
 }
 
 pub(super) async fn logs(
-    _identity: Identity,
+    identity: Identity,
     State(state): State<AppState>,
     Path(id): Path<String>,
-    Query(query): Query<LogsQuery>,
+    Query(mut query): Query<LogsQuery>,
 ) -> Result<Response, ApiError> {
+    query.redact = !identity.role.is_admin();
     let instance = parse_id(&id)?;
     let cluster_state = state.cluster.snapshot().await;
     let assignment = cluster_state
@@ -44,15 +48,26 @@ pub(super) async fn serve_logs(
         since: query.since,
     };
     let container_name = instance.container_name();
+    let redactor = if query.redact {
+        Some(crate::redact::for_viewer(state).await?)
+    } else {
+        None
+    };
+    let scrub = move |mut line: cl_docker::LogLine| {
+        if let Some(r) = &redactor {
+            line.text = r.redact(&line.text);
+        }
+        line
+    };
     let docker = state.docker().await?;
     let log_stream = async_stream::stream! {
         let stream = docker.logs(&container_name, &opts);
         futures::pin_mut!(stream);
         while let Some(item) = futures::StreamExt::next(&mut stream).await {
-            yield item;
+            yield item.map(&scrub);
         }
         if let Some(line) = docker.start_failure_line(&container_name).await {
-            yield Ok(line);
+            yield Ok(scrub(line));
         }
     };
     Ok(stream::container_log_events(log_stream).into_response())
@@ -172,6 +187,7 @@ pub(crate) async fn fetch_logs(
                 follow: false,
                 tail: Some(tail),
                 since,
+                redact: false,
             })
             .unwrap_or_default();
             let path = format!("{}?{qs}", internal_logs_path(instance));

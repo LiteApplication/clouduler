@@ -16,6 +16,7 @@ pub mod node_logs;
 pub mod node_metrics;
 pub mod nudges;
 pub mod oidc;
+pub mod redact;
 pub mod redirects;
 pub mod routes;
 pub mod secrets;
