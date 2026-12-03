@@ -29,4 +29,14 @@ prereleases: boolean,
  * Minisign public key (the base64 line of `minisign.pub`) that release manifests must be
  * signed with. Unset or empty uses the key built into the binary.
  */
-release_public_key?: string | null, };
+release_public_key?: string | null, 
+/**
+ * Like `release_public_key`, for pre-releases (CI builds of master), which are signed with a
+ * separate key. Only used when `prereleases` is on.
+ */
+prerelease_public_key?: string | null, 
+/**
+ * Insecure. Accept a release whose signature is missing or invalid (or that has no
+ * manifest): the failure is logged and shown in the ui instead of refusing the update.
+ */
+allow_unsigned: boolean, };

@@ -16,7 +16,7 @@ use crate::peers;
 use crate::plan::{
     NodePhase, UpdateCheck, UpdateRunState, CHECK_CONFIG, GITHUB_TOKEN_SECRET, RUN_CONFIG,
 };
-use crate::release;
+use crate::release::{self, VerifyPolicy};
 use crate::reset::{self, ResetPhase, ResetPlan};
 
 /// How often the leader checks the run's progress.
@@ -122,7 +122,7 @@ impl Orchestrator {
             &self_update.release_url,
             token.as_deref(),
             self_update.prereleases,
-            self_update.release_public_key.as_deref(),
+            &VerifyPolicy::from(self_update),
         )
         .await
         {
@@ -308,7 +308,7 @@ impl Orchestrator {
             &source,
             token.as_deref(),
             self_update.prereleases,
-            self_update.release_public_key.as_deref(),
+            &VerifyPolicy::from(self_update),
         )
         .await
         {

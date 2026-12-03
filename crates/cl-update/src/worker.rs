@@ -12,6 +12,7 @@ use cl_secret::{ClusterKey, Sealed};
 use tracing::{info, warn};
 
 use crate::plan::{NodePhase, UpdateRunState, GITHUB_TOKEN_SECRET};
+use crate::release::VerifyPolicy;
 use crate::{orchestrator, release, ui};
 
 /// Same cadence as the orchestrator's poll.
@@ -77,7 +78,7 @@ impl Worker {
         match crate::ui_bootstrap::fetch_running_ui(
             &self_update.release_url,
             token.as_deref(),
-            self_update.release_public_key.as_deref(),
+            &VerifyPolicy::from(self_update),
             &self.data_dir,
             version,
             false,
@@ -185,13 +186,18 @@ impl Worker {
         token: Option<&str>,
         running_hash: &str,
     ) -> Result<(), String> {
-        // Hashes only ever come from a signed manifest; a run without one is refused.
-        let recorded = Some(
-            run.arch_hashes
-                .get(arch)
-                .cloned()
-                .ok_or_else(|| format!("the release publishes no signed hash for {arch}"))?,
-        );
+        // Hashes come from the (verified) manifest. Without one, only `allow_unsigned` lets the
+        // node go on, trusting the first node's download (see `check_agrees` below).
+        let recorded = run.arch_hashes.get(arch).cloned();
+        if recorded.is_none()
+            && !self
+                .cluster_config
+                .self_update
+                .as_ref()
+                .is_some_and(|s| s.allow_unsigned)
+        {
+            return Err(format!("the release publishes no signed hash for {arch}"));
+        }
         if let Some(recorded) = &recorded {
             // A lost save race re-enters this step with the same run id, and an unchanged
             // backend needs no download at all: report what is already there.

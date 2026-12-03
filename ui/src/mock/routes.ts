@@ -1232,8 +1232,14 @@ export function buildHttpRoutes(): HttpRoute[] {
       };
     }),
     route('PUT', '/api/self-update/public-key', ({ db, body }) => {
-      const key = String(body?.public_key ?? '').trim();
-      if (db.selfUpdate.repo) db.selfUpdate.repo = { ...db.selfUpdate.repo, release_public_key: key || null };
+      if (!db.selfUpdate.repo) return;
+      const next = { ...db.selfUpdate.repo };
+      if (body?.public_key !== undefined) next.release_public_key = String(body.public_key).trim() || null;
+      if (body?.prerelease_public_key !== undefined) next.prerelease_public_key = String(body.prerelease_public_key).trim() || null;
+      db.selfUpdate.repo = next;
+    }),
+    route('PUT', '/api/self-update/allow-unsigned', ({ db, body }) => {
+      if (db.selfUpdate.repo) db.selfUpdate.repo = { ...db.selfUpdate.repo, allow_unsigned: Boolean(body?.enabled) };
     }),
     route('PUT', '/api/self-update/prereleases', ({ db, body }) => {
       if (db.selfUpdate.repo) db.selfUpdate.repo = { ...db.selfUpdate.repo, prereleases: Boolean(body?.enabled) };

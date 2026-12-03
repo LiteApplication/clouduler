@@ -34,7 +34,7 @@ sequenceDiagram
   Note over W,L: each node must rejoin within 180 s
 ```
 
-1. **Release source.** `self_update.release_url` in `cluster.yaml` is either `https://github.com/OWNER/REPO` (follow the latest release) or `https://github.com/OWNER/REPO/releases/tag/TAG` (pin one release). A release publishes the binary as one asset per architecture named `clouduler-<arch>-unknown-linux-gnu` (`x86_64` and `aarch64` are checked), the web UI as `clouduler-ui.zip`, a `manifest.json` that lists the version, source hash and blake3 of each, and `manifest.json.minisig`, a minisign signature of that manifest made by the maintainer's release key. Every lookup (check, rollout, UI download) downloads both and verifies the signature before it trusts a single hash. A release without a manifest or without a valid signature is refused (`release <tag> has no manifest.json.minisig; unsigned releases are refused`), which includes pre-releases built by CI unless their manifest is signed too, and releases from before manifests existed. The binary and the UI are separate artifacts: a release that changed only one of them reuses the other's file from the previous release, byte for byte.
+1. **Release source.** `self_update.release_url` in `cluster.yaml` is either `https://github.com/OWNER/REPO` (follow the latest release) or `https://github.com/OWNER/REPO/releases/tag/TAG` (pin one release). A release publishes the binary as one asset per architecture named `clouduler-<arch>-unknown-linux-gnu` (`x86_64` and `aarch64` are checked), the web UI as `clouduler-ui.zip`, a `manifest.json` that lists the version, source hash and blake3 of each, and `manifest.json.minisig`, a minisign signature of that manifest made in CI. Every lookup (check, rollout, UI download) downloads both and verifies the signature before it trusts a single hash. A release without a manifest or without a valid signature is refused (`release <tag> has no manifest.json.minisig; unsigned releases are refused`), which includes releases from before manifests existed, unless `allow_unsigned` is on. The binary and the UI are separate artifacts: a release that changed only one of them reuses the other's file from the previous release, byte for byte.
 2. **Check.** If `check_updates` is on, the leader looks up the latest release every `check_interval` (default 24 hours) and records the tag. Settings shows "newer". A check never starts a rollout.
 3. **Start.** An admin clicks **Start update**. Only nodes whose availability is Active take part. Drained nodes, and nodes that join later, are left on their current version.
 4. **Download.** Every node reads the manifest and checks what it already holds: a binary whose blake3 equals the manifest's is not downloaded again, and a manager whose UI directory for that blake3 already exists does not download the UI. Anything new is downloaded and checked against the manifest's blake3, and all nodes of one architecture must also get identical bytes. Workers never download the UI. The UI is unpacked into `<data_dir>/self-update/ui/<blake3>/` next to a `.backend-version` file that lists every backend version this UI may be served with, one per line (a UI that did not change between two releases is compatible with both, so it is downloaded once). A node is Ready only when its binary and, for a manager, its UI are staged and verified; if either fails, no node restarts.
@@ -87,21 +87,27 @@ self_update:
   check_updates: true
   check_interval: 24h
   prereleases: false   # discouraged: true follows every master push
-  # release_public_key: RWQ...   # optional: minisign public key to verify manifests with (default: the key built into the binary)
+  # release_public_key: RWQ...      # optional: minisign public key for stable releases (default: built into the binary)
+  # prerelease_public_key: RWQ...   # optional: the same for pre-releases
+  allow_unsigned: false   # insecure: true accepts missing or invalid signatures with a warning
 ```
 
 ### Signature verification {#signatures}
 
-Releases are verified with [minisign](https://jedisct1.github.io/minisign/) (ed25519). The maintainer's public key is compiled into the binary (`crates/cl-update/release.pub`). To trust a different signer, for example your own fork, set `self_update.release_public_key` in **Settings > Updates** or in `cluster.yaml`. The field takes the base64 line of a `minisign.pub` file (or the whole two-line file); empty goes back to the built-in key. A fork signs its releases with `release.sh`, which needs the `minisign` CLI and the secret key (`CLOUDULER_MINISIGN_KEY`, default `~/.minisign/clouduler.key`) and uploads `manifest.json.minisig`.
+Releases are verified with [minisign](https://jedisct1.github.io/minisign/) (ed25519). CI signs `manifest.json` before it publishes a release, with two separate keys: stable releases with the release key, pre-releases (every master push) with a pre-release key. Their public halves are compiled into the binary (`crates/cl-update/release.pub` and `crates/cl-update/prerelease.pub`). A node verifies a stable release only with the release key and a pre-release only with the pre-release key, and only follows pre-releases when `prereleases` is on; a pre-release resolved while that channel is off is refused (`release <tag> is a pre-release and the pre-release channel is off`).
 
-Print the public key to paste, from the machine that holds the secret key:
+To trust other signers, for example your own fork, set `self_update.release_public_key` and `self_update.prerelease_public_key` in **Settings > Updates** or in `cluster.yaml`. Each takes the base64 line of a `minisign.pub` file (or the whole two-line file); empty goes back to that channel's built-in key. A fork needs its own CI secrets, see [the release process](/docs/contributing/building#release-process).
+
+Print a public key to paste, from the machine that holds the secret key:
 
 ```bash
-minisign -R -s ~/.minisign/clouduler.key -p /dev/stdout   # derive the public key
-cat ~/.minisign/clouduler.pub                              # or read the file written by minisign -G
+cat ~/.minisign/clouduler.pub                              # the file written by minisign -G
+minisign -R -s ~/.minisign/clouduler.key -p /dev/stdout    # or derive it from the secret key
 ```
 
-If the built-in key is still the placeholder and no override is set, updates fail with `no release signing key configured`.
+If a channel's built-in key is still the placeholder and no override is set, updates from that channel fail with `no release signing key configured` (`no pre-release signing key configured`).
+
+**Allowing unsigned releases.** `self_update.allow_unsigned` (default `false`, toggle in **Settings > Updates**) is an insecure escape hatch. When on, a missing signature, an invalid signature, a missing or invalid key, or a release without a manifest is logged as a warning (`...; continuing because self_update.allow_unsigned is on`) and shown as a red banner on the Updates page (`signature_warning` in `GET /api/self-update/latest`), and the update goes ahead using the hashes in the manifest. For a release with no manifest at all, nodes only check that every node of an architecture downloaded the same bytes. Anyone who can alter a release, or the connection to GitHub, can then run code as root on every node. Turn it off again as soon as the signing problem is fixed.
 
 From a shell on a node, `clouduler self-update` downloads the web UI on a manager, starts a run and follows it (`--tag`, `--force` to reinstall everything even when the nodes already run the release, `--ui-only` for just the UI). See the [CLI reference](/docs/reference/cli).
 
@@ -118,7 +124,7 @@ curl -X POST -H "Authorization: Bearer $KEY" https://cloud.example.com/api/self-
 
 `POST /api/self-update/run` without a body installs the latest release (or the tag pinned in `release_url`). With `{"tag": "v0.17.3"}` it installs exactly that release from the configured repository, overriding a pinned tag; the tag must be non-empty with no `/` or whitespace, otherwise the answer is 400. The run state then shows it as `target_tag`. To follow the [upgrade path](#upgrade-path) by hand, start each tag in order and wait for `finished_at` before the next.
 
-Other routes: `PUT /api/self-update/repo` (write-once), `PUT /api/self-update/check` with `{"enabled": true, "interval": "24h"}`, `PUT /api/self-update/prereleases` with `{"enabled": true}`, `PUT /api/self-update/public-key` with `{"public_key": "RWQ..."}` (empty string restores the built-in key), and `PUT /api/self-update/github-token` with `{"token": "..."}`. See the [HTTP API](/docs/reference/http-api#self-update).
+Other routes: `PUT /api/self-update/repo` (write-once), `PUT /api/self-update/check` with `{"enabled": true, "interval": "24h"}`, `PUT /api/self-update/prereleases` with `{"enabled": true}`, `PUT /api/self-update/public-key` with `{"public_key"?: "RWQ...", "prerelease_public_key"?: "RWQ..."}` (an absent field is unchanged, an empty string restores the built-in key), `PUT /api/self-update/allow-unsigned` with `{"enabled": true}`, and `PUT /api/self-update/github-token` with `{"token": "..."}`. See the [HTTP API](/docs/reference/http-api#self-update).
 
 </UiCli.Cli>
 </UiCli>
@@ -152,6 +158,8 @@ Without `"downgrade": true` the answer is 400 `tag v0.17.3 is older than the run
   {key: 'self_update.check_updates', type: 'bool', default: 'true', reload: 'live', description: 'Whether the leader periodically looks up the latest release. Nothing is installed automatically.'},
   {key: 'self_update.prereleases', type: 'bool', default: 'false', reload: 'live', description: 'Discouraged. Follow every push to master (unoptimised debug builds published as pre-releases, tagged `v<version>-next-<sha>`) instead of the latest stable release, and list pre-releases as rollback targets.', quirks: 'Only affects a repository URL; a pinned release URL stays pinned. The pre-release carries the same version number as the last stable release, so the page cannot tell whether it is current: Start update is always offered and nodes that already run the exact binary are not restarted.'},
   {key: 'self_update.release_public_key', type: 'string', default: 'built-in key', reload: 'live', description: "Minisign public key (the base64 line of `minisign.pub`) that release manifests must be signed with. Empty or absent uses the key built into the binary. The web UI validates the format; a key in the config file that does not parse makes updates fail closed.", quirks: 'Release manifests (manifest.json plus manifest.json.minisig) are verified against this key before any hash is trusted.'},
+  {key: 'self_update.prerelease_public_key', type: 'string', default: 'built-in key', reload: 'live', description: 'Minisign public key that pre-release manifests must be signed with (pre-releases use a separate key). Empty or absent uses the pre-release key built into the binary.', quirks: 'Only used when self_update.prereleases is on.'},
+  {key: 'self_update.allow_unsigned', type: 'bool', default: 'false', reload: 'live', description: 'Insecure. Accept a release whose signature is missing or invalid, or that has no manifest: the failure is logged and shown in the web UI instead of refusing the update.', quirks: 'Anyone who can alter a release can then run code as root on every node.'},
   {key: 'self_update.check_interval', type: 'duration', default: '24h', reload: 'live', description: 'How often the leader checks.', quirks: 'The web route refuses less than 1h (interval must be at least 1h; GitHub rate-limits unauthenticated requests). The config file does not enforce the minimum.'},
   {key: '_clouduler_self_update_github_token', type: 'sealed secret', reload: 'live', description: 'Optional GitHub token for private repos or higher rate limits. Write-only.', quirks: 'Errors: the token is empty; this node holds no cluster key'},
 ]} />
@@ -165,8 +173,10 @@ Without `"downgrade": true` the answer is 400 `tag v0.17.3 is older than the run
 | `no asset published for arch <arch>` | One node's architecture has no asset. |
 | `release <tag> has no manifest.json.minisig; unsigned releases are refused` | The release has no signature (or no manifest). |
 | `manifest.json has no valid signature from the release key: ...` | The signature does not match the manifest or was made by another key. |
-| `no release signing key configured (...)` | The built-in key is the placeholder and `self_update.release_public_key` is empty. |
-| `self_update.release_public_key is invalid: ...` | The configured key is not a minisign public key. |
+| `no release signing key configured (...)` / `no pre-release signing key configured (...)` | That channel's built-in key is the placeholder and its override setting is empty. |
+| `release <tag> is a pre-release and the pre-release channel is off` | A pre-release was resolved (for example pinned by tag) while `self_update.prereleases` is off. |
+| `self_update.release_public_key is invalid: ...` (or `prerelease_public_key`) | The configured key is not a minisign public key. |
+| `the release publishes no signed hash for <arch>` | The run has no manifest hashes (only possible with `allow_unsigned`, where it is not an error). |
 | `manifest.json is malformed: ...` | The release's manifest cannot be read. |
 | `manifest.json has schema N, this version understands M` | The release was made for a different manifest layout. |
 | `release <tag> lists <asset> but did not publish it` | The manifest names a binary or UI asset that is not attached to the release. |

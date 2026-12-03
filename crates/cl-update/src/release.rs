@@ -15,13 +15,15 @@ fn asset_name(arch: &str) -> String {
 /// Asset names of the ui bundle and the manifest tying the release's pieces together.
 pub const UI_ASSET: &str = "clouduler-ui.zip";
 pub const MANIFEST_ASSET: &str = "manifest.json";
-/// The detached minisign signature of `manifest.json`, uploaded by `release.sh`.
+/// The detached minisign signature of `manifest.json`, made in CI before the release is published.
 pub const SIGNATURE_ASSET: &str = "manifest.json.minisig";
 
-/// The maintainer's minisign public key (`minisign.pub`), compiled in. The cluster setting
-/// `self_update.release_public_key` overrides it. While the file still holds the placeholder it
-/// does not parse, and updates fail closed.
-const BUILT_IN_PUBLIC_KEY: &str = include_str!("../release.pub");
+/// The maintainer's minisign public keys (`minisign.pub`), compiled in: stable releases are
+/// signed with the release key, CI pre-releases with the separate pre-release key. The cluster
+/// settings `self_update.release_public_key` / `prerelease_public_key` override them. While a file
+/// still holds its placeholder it does not parse, and updates from that channel fail closed.
+const BUILT_IN_RELEASE_KEY: &str = include_str!("../release.pub");
+const BUILT_IN_PRERELEASE_KEY: &str = include_str!("../prerelease.pub");
 
 /// Parses a minisign public key: the two-line `minisign.pub` file or just its base64 line.
 pub fn parse_public_key(text: &str) -> Result<minisign_verify::PublicKey, String> {
@@ -36,17 +38,53 @@ pub fn parse_public_key(text: &str) -> Result<minisign_verify::PublicKey, String
         .map_err(|e| format!("not a minisign public key: {e}"))
 }
 
-/// The key manifests are verified against: `custom` (the cluster setting) when set, else the
-/// built-in one.
-fn signing_key(custom: Option<&str>) -> Result<minisign_verify::PublicKey, String> {
-    match custom.map(str::trim).filter(|k| !k.is_empty()) {
-        Some(key) => parse_public_key(key)
-            .map_err(|e| format!("self_update.release_public_key is invalid: {e}")),
-        None => parse_public_key(BUILT_IN_PUBLIC_KEY).map_err(|e| {
-            format!(
-                "no release signing key configured ({e}); set self_update.release_public_key to the maintainer's minisign public key"
+/// How release manifests are verified: the optional key overrides of the cluster config and
+/// whether a failed verification is tolerated (`self_update.allow_unsigned`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct VerifyPolicy {
+    pub release_key: Option<String>,
+    pub prerelease_key: Option<String>,
+    pub allow_unsigned: bool,
+}
+
+impl From<&cl_config::SelfUpdateConfig> for VerifyPolicy {
+    fn from(c: &cl_config::SelfUpdateConfig) -> Self {
+        Self {
+            release_key: c.release_public_key.clone(),
+            prerelease_key: c.prerelease_public_key.clone(),
+            allow_unsigned: c.allow_unsigned,
+        }
+    }
+}
+
+impl VerifyPolicy {
+    /// The key a release of this channel must be signed with: the cluster setting when set,
+    /// else the built-in one.
+    fn key_for(&self, prerelease: bool) -> Result<minisign_verify::PublicKey, String> {
+        let (custom, built_in, setting, what) = if prerelease {
+            (
+                &self.prerelease_key,
+                BUILT_IN_PRERELEASE_KEY,
+                "prerelease_public_key",
+                "pre-release",
             )
-        }),
+        } else {
+            (
+                &self.release_key,
+                BUILT_IN_RELEASE_KEY,
+                "release_public_key",
+                "release",
+            )
+        };
+        match custom.as_deref().map(str::trim).filter(|k| !k.is_empty()) {
+            Some(key) => parse_public_key(key)
+                .map_err(|e| format!("self_update.{setting} is invalid: {e}")),
+            None => parse_public_key(built_in).map_err(|e| {
+                format!(
+                    "no {what} signing key configured ({e}); set self_update.{setting} to the maintainer's minisign public key"
+                )
+            }),
+        }
     }
 }
 
@@ -177,6 +215,10 @@ pub struct ResolvedRelease {
     /// The ui zip asset; always present when `manifest` is.
     #[serde(default)]
     pub ui: Option<ReleaseAsset>,
+    /// Why the manifest's signature was not accepted. Only ever set when
+    /// `self_update.allow_unsigned` let the release through anyway.
+    #[serde(default)]
+    pub signature_warning: Option<String>,
 }
 
 /// Picks the assets a release is rolled out with from the names and ids it published. With a
@@ -332,11 +374,11 @@ pub async fn validate_pinned<'a>(
     source: &str,
     tag: &str,
     token: Option<&str>,
-    public_key: Option<&str>,
+    policy: &VerifyPolicy,
     arches: impl IntoIterator<Item = &'a str>,
 ) -> Result<ResolvedRelease, String> {
     let pinned = pinned_source(source, tag)?;
-    let resolved = resolve(&pinned, token, public_key).await?;
+    let resolved = resolve(&pinned, token, policy).await?;
     let missing = missing_arches(&resolved.assets, arches);
     if !missing.is_empty() {
         return Err(format!(
@@ -389,9 +431,9 @@ where
 pub async fn resolve(
     source: &str,
     token: Option<&str>,
-    public_key: Option<&str>,
+    policy: &VerifyPolicy,
 ) -> Result<ResolvedRelease, String> {
-    resolve_with(source, token, false, public_key).await
+    resolve_with(source, token, false, policy).await
 }
 
 /// Like [`resolve`]; with `prereleases` a repo url (no pinned tag) resolves to the newest
@@ -400,11 +442,11 @@ pub async fn resolve_with(
     source: &str,
     token: Option<&str>,
     prereleases: bool,
-    public_key: Option<&str>,
+    policy: &VerifyPolicy,
 ) -> Result<ResolvedRelease, String> {
     tokio::time::timeout(
         RESOLVE_TIMEOUT,
-        resolve_inner(source, token, prereleases, public_key),
+        resolve_inner(source, token, prereleases, policy),
     )
     .await
     .map_err(|_| {
@@ -419,9 +461,8 @@ async fn resolve_inner(
     source: &str,
     token: Option<&str>,
     prereleases: bool,
-    public_key: Option<&str>,
+    policy: &VerifyPolicy,
 ) -> Result<ResolvedRelease, String> {
-    let key = signing_key(public_key)?;
     let repo_ref = parse_source(source)?;
     let octocrab = client(token)?;
     let repo_handler = octocrab.repos(&repo_ref.owner, &repo_ref.repo);
@@ -467,44 +508,23 @@ async fn resolve_inner(
         .iter()
         .map(|a| (a.name.clone(), a.id.0))
         .collect();
-    // Unsigned and manifest-less releases are refused: the signed manifest is the only source of
-    // the hashes nodes verify downloads against.
-    let fetch = |name: &str| {
-        published
-            .iter()
-            .find(|(n, _)| n == name)
-            .map(|(n, id)| ReleaseAsset {
-                id: *id,
-                name: n.clone(),
-            })
-            .ok_or_else(|| {
-                format!(
-                    "release {} has no {name}; unsigned releases are refused",
-                    release.tag_name
-                )
-            })
-    };
-    let manifest_asset = fetch(MANIFEST_ASSET)?;
-    let signature_asset = fetch(SIGNATURE_ASSET)?;
-    let client = download_client()?;
-    let raw = download_asset(
-        &client,
-        &repo_ref.owner,
-        &repo_ref.repo,
-        &manifest_asset,
+    // A pre-release is only accepted on the pre-release channel, and is verified with the
+    // pre-release key; a stable release must verify with the release key.
+    if release.prerelease && !prereleases {
+        return Err(format!(
+            "release {} is a pre-release and the pre-release channel is off",
+            release.tag_name
+        ));
+    }
+    let (manifest, signature_warning) = fetch_manifest(
+        &published,
+        &release.tag_name,
+        release.prerelease,
+        &repo_ref,
         token,
+        policy,
     )
     .await?;
-    let signature = download_asset(
-        &client,
-        &repo_ref.owner,
-        &repo_ref.repo,
-        &signature_asset,
-        token,
-    )
-    .await?;
-    verify_manifest(&raw, &String::from_utf8_lossy(&signature), &key)?;
-    let manifest = Some(parse_manifest(&raw)?);
     let (assets, ui) = pick_assets(&published, manifest.as_ref())?;
     if assets.is_empty() {
         return Err(format!(
@@ -520,7 +540,68 @@ async fn resolve_inner(
         assets,
         manifest,
         ui,
+        signature_warning,
     })
+}
+
+/// Downloads and verifies the release's manifest. A missing or invalid signature (or manifest,
+/// or key) is an error, unless `policy.allow_unsigned` turns it into a warning.
+async fn fetch_manifest(
+    published: &[(String, u64)],
+    tag: &str,
+    prerelease: bool,
+    repo_ref: &RepoRef,
+    token: Option<&str>,
+    policy: &VerifyPolicy,
+) -> Result<(Option<Manifest>, Option<String>), String> {
+    let asset = |name: &str| {
+        published
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(n, id)| ReleaseAsset {
+                id: *id,
+                name: n.clone(),
+            })
+    };
+    let client = download_client()?;
+    let Some(manifest_asset) = asset(MANIFEST_ASSET) else {
+        let reason =
+            format!("release {tag} has no {MANIFEST_ASSET}; unsigned releases are refused");
+        return tolerate(policy, reason).map(|w| (None, Some(w)));
+    };
+    let raw = download_asset(
+        &client,
+        &repo_ref.owner,
+        &repo_ref.repo,
+        &manifest_asset,
+        token,
+    )
+    .await?;
+    let verified = async {
+        let key = policy.key_for(prerelease)?;
+        let sig_asset = asset(SIGNATURE_ASSET).ok_or_else(|| {
+            format!("release {tag} has no {SIGNATURE_ASSET}; unsigned releases are refused")
+        })?;
+        let signature =
+            download_asset(&client, &repo_ref.owner, &repo_ref.repo, &sig_asset, token).await?;
+        verify_manifest(&raw, &String::from_utf8_lossy(&signature), &key)
+    }
+    .await;
+    let warning = match verified {
+        Ok(()) => None,
+        Err(reason) => Some(tolerate(policy, reason)?),
+    };
+    Ok((Some(parse_manifest(&raw)?), warning))
+}
+
+/// The failure as an error, or as a logged warning when unsigned releases are allowed.
+fn tolerate(policy: &VerifyPolicy, reason: String) -> Result<String, String> {
+    if policy.allow_unsigned {
+        tracing::warn!("{reason}; continuing because self_update.allow_unsigned is on");
+        Ok(reason)
+    } else {
+        Err(reason)
+    }
 }
 
 /// Download one release asset's raw bytes via the GitHub API, which (unlike
@@ -615,7 +696,7 @@ QtKMXWyYcwdpZAlPF7tE2ENJkRd1ujvKjlj1m9RtHTBnZPa5WKU5uWRs5GoP5M/VqE81QFuMKI5k/SfN
 
     #[test]
     fn a_signed_manifest_verifies_and_a_tampered_one_does_not() {
-        let key = signing_key(Some(TEST_KEY)).unwrap();
+        let key = parse_public_key(TEST_KEY).unwrap();
         assert!(verify_manifest(b"test", TEST_SIG, &key).is_ok());
         assert!(verify_manifest(b"Test", TEST_SIG, &key).is_err());
         assert!(verify_manifest(b"test", "garbage", &key)
@@ -634,18 +715,50 @@ QtKMXWyYcwdpZAlPF7tE2ENJkRd1ujvKjlj1m9RtHTBnZPa5WKU5uWRs5GoP5M/VqE81QFuMKI5k/SfN
     }
 
     #[test]
-    fn the_placeholder_built_in_key_fails_closed_and_the_setting_overrides_it() {
-        // release.pub still holds the placeholder until the maintainer's key is committed.
-        if parse_public_key(BUILT_IN_PUBLIC_KEY).is_err() {
-            assert!(signing_key(None)
-                .unwrap_err()
-                .contains("no release signing key configured"));
-            assert!(signing_key(Some("  ")).is_err());
+    fn each_channel_uses_its_own_key_and_the_placeholders_fail_closed() {
+        let none = VerifyPolicy::default();
+        // The built-in files hold placeholders until the maintainer's keys are committed.
+        if parse_public_key(BUILT_IN_RELEASE_KEY).is_err() {
+            let e = none.key_for(false).unwrap_err();
+            assert!(e.contains("no release signing key configured"), "{e}");
         }
-        assert!(signing_key(Some(TEST_KEY)).is_ok());
-        assert!(signing_key(Some("junk"))
+        if parse_public_key(BUILT_IN_PRERELEASE_KEY).is_err() {
+            let e = none.key_for(true).unwrap_err();
+            assert!(e.contains("no pre-release signing key configured"), "{e}");
+        }
+        // An override on one channel does not leak into the other.
+        let only_release = VerifyPolicy {
+            release_key: Some(TEST_KEY.into()),
+            ..VerifyPolicy::default()
+        };
+        assert!(only_release.key_for(false).is_ok());
+        if parse_public_key(BUILT_IN_PRERELEASE_KEY).is_err() {
+            assert!(only_release.key_for(true).is_err());
+        }
+        let only_pre = VerifyPolicy {
+            prerelease_key: Some(TEST_KEY.into()),
+            ..VerifyPolicy::default()
+        };
+        assert!(only_pre.key_for(true).is_ok());
+        let bad = VerifyPolicy {
+            release_key: Some("junk".into()),
+            ..VerifyPolicy::default()
+        };
+        assert!(bad
+            .key_for(false)
             .unwrap_err()
             .contains("release_public_key is invalid"));
+    }
+
+    #[test]
+    fn allow_unsigned_turns_a_refusal_into_a_warning() {
+        let strict = VerifyPolicy::default();
+        assert_eq!(tolerate(&strict, "bad".into()), Err("bad".into()));
+        let lax = VerifyPolicy {
+            allow_unsigned: true,
+            ..VerifyPolicy::default()
+        };
+        assert_eq!(tolerate(&lax, "bad".into()), Ok("bad".into()));
     }
 
     fn sample_manifest() -> Manifest {

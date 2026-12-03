@@ -98,6 +98,14 @@ pub struct SelfUpdateConfig {
     /// signed with. Unset or empty uses the key built into the binary.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub release_public_key: Option<String>,
+    /// Like `release_public_key`, for pre-releases (CI builds of master), which are signed with a
+    /// separate key. Only used when `prereleases` is on.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prerelease_public_key: Option<String>,
+    /// Insecure. Accept a release whose signature is missing or invalid (or that has no
+    /// manifest): the failure is logged and shown in the ui instead of refusing the update.
+    #[serde(default)]
+    pub allow_unsigned: bool,
 }
 
 /// Where and how the cluster mirrors its state into git.

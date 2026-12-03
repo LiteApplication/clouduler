@@ -436,6 +436,8 @@ The API token is a sealed secret set from **Settings > Network > Cloudflare DNS*
   {"key": "self_update.check_updates", "type": "bool", "default": "true", "reload": "live", "description": "Whether the leader looks up the latest release on an interval."},
   {"key": "self_update.prereleases", "type": "bool", "default": "false", "reload": "live", "description": "Discouraged. Follow every push to master (pre-releases) instead of the latest stable release, and list pre-releases as rollback targets."},
   {"key": "self_update.release_public_key", "type": "string", "default": "built-in key", "reload": "live", "description": "Minisign public key (the base64 line of `minisign.pub`) that release manifests must be signed with. Empty or absent uses the key built into the binary. The web UI validates the format; a key in the config file that does not parse makes updates fail closed."},
+  {"key": "self_update.prerelease_public_key", "type": "string", "default": "built-in key", "reload": "live", "description": "Minisign public key (base64 line of `minisign.pub`) that pre-release manifests must be signed with. Empty or absent uses the pre-release key built into the binary. Only used when `prereleases` is on."},
+  {"key": "self_update.allow_unsigned", "type": "bool", "default": "false", "reload": "live", "description": "Insecure. Accept a release whose signature is missing or invalid (or that has no manifest); the failure is logged and shown in the web UI instead of refusing the update."},
   {"key": "self_update.check_interval", "type": "duration", "default": "24h", "reload": "live", "description": "How often the lookup runs.", "quirks": "The API enforces at least 1h; the file does not."},
 ]} />
 

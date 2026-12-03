@@ -112,14 +112,33 @@ It refuses to run unless the version looks like `x.y.z` (an optional `-suffix` i
 3. Regenerates the API fixture with `UPDATE_API_FIXTURES=1 cargo test -p cl-api api_shapes` (see [Testing](/docs/contributing/testing#the-apiui-contract)) and the TypeScript bindings.
 4. Commits as `release: vX.Y.Z`, tags `vX.Y.Z`, and pushes the branch and the tag.
 
-Pushing a `v*` tag triggers the `release` workflow. A release publishes four assets: `clouduler-x86_64-unknown-linux-gnu`, `clouduler-aarch64-unknown-linux-gnu`, `clouduler-ui.zip` and `manifest.json`. The manifest lists, for the backend and for the UI, the version, the source hash and the blake3 of each asset. The workflow runs these jobs:
+Pushing a `v*` tag triggers the `release` workflow. A release publishes five assets: `clouduler-x86_64-unknown-linux-gnu`, `clouduler-aarch64-unknown-linux-gnu`, `clouduler-ui.zip`, `manifest.json` and `manifest.json.minisig`. The manifest lists, for the backend and for the UI, the version, the source hash and the blake3 of each asset. The workflow runs these jobs:
 
 - `plan` finds the newest full release that has a `manifest.json` and compares its source hashes with the ones of the tagged tree. A component is rebuilt only when its hash differs, or when the previous release lacks the manifest or the asset (the first release after this scheme, for example, rebuilds both).
 - `build` compiles the two binaries when the backend changed. `ui` builds and zips the UI (a deterministic zip) when the UI changed.
 - `reuse` downloads the unchanged component's assets from the previous release and checks their blake3 against the previous manifest. A mismatch fails the run.
 - `publish` computes the blake3 of the final four assets, writes `manifest.json`, and creates the release with generated notes.
 
+- The `sign the manifest` step then signs `manifest.json` with minisign and adds `manifest.json.minisig` to the assets, before the release is created. Releases are immutable, so the signature cannot be attached afterwards. The step fails when the key secret is missing.
+
 Every push to master runs the same workflow in debug mode and publishes a pre-release `v<version>-next-<sha>` (the 5 newest, and every one newer than the last full release, are kept). A pre-release may reuse assets of any earlier release, a tagged release only of full releases, since pre-release binaries are unoptimized.
+
+### Signing keys {#signing-keys}
+
+Nodes only install releases whose manifest carries a valid minisign signature, see [Updates](/docs/features/updates#signatures). There are two keys, so that the pre-release key (used on every master push) can be rotated or leaked without touching what signs stable releases. Generate each once, on a trusted machine, with an empty or real password:
+
+```bash
+minisign -G -s release.key -p release.pub              # stable releases
+minisign -G -s prerelease.key -p prerelease.pub        # master pre-releases
+```
+
+Then:
+
+1. Copy `release.pub` to `crates/cl-update/release.pub` and `prerelease.pub` to `crates/cl-update/prerelease.pub` (replacing the placeholders; the file is the two-line `minisign.pub` format) and commit them. They are compiled into the binary.
+2. Create these GitHub Actions secrets: `MINISIGN_SECRET_KEY` (the content of `release.key`), `MINISIGN_PASSWORD` (its password, or empty), `MINISIGN_PRERELEASE_SECRET_KEY` and `MINISIGN_PRERELEASE_PASSWORD` (the same for the pre-release key). The workflow downloads minisign 0.12 and checks its sha256 before use; when bumping the version, update the checksum in `.github/workflows/release.yml` from the upstream release.
+3. Keep the secret key files offline. Rotating a key means committing the new `.pub`, releasing, and, on running clusters, either updating after that release or setting `self_update.release_public_key` / `prerelease_public_key` first.
+
+`release.sh` does not need minisign: signing happens in CI.
 
 The in-product self-update flow downloads these assets and uses the manifest to download only what changed; see [Updates](/docs/features/updates).
 

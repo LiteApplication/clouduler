@@ -25,23 +25,6 @@ VERSION="${ARGS[0]}"
 # otherwise. See scripts/release-manifest.sh.
 VERSIONED_BY_HASH_CRATES=(clouduler)
 
-# The release workflow publishes manifest.json; this script signs it with the
-# maintainer's minisign key and uploads manifest.json.minisig once it exists.
-# Nodes refuse a release without a valid signature, so check the tools first.
-MINISIGN_KEY="${CLOUDULER_MINISIGN_KEY:-$HOME/.minisign/clouduler.key}"
-SIGNING_PROBLEM=""
-if ! command -v minisign >/dev/null 2>&1; then
-    SIGNING_PROBLEM="the minisign CLI is not installed (https://jedisct1.github.io/minisign/)"
-elif [ ! -f "$MINISIGN_KEY" ]; then
-    SIGNING_PROBLEM="the minisign secret key $MINISIGN_KEY is missing; create one with 'minisign -G -s $MINISIGN_KEY' (and commit its public half to crates/cl-update/release.pub) or point CLOUDULER_MINISIGN_KEY at it"
-elif ! command -v gh >/dev/null 2>&1; then
-    SIGNING_PROBLEM="the gh CLI is not installed, it is needed to download and upload the manifest"
-fi
-if [ -n "$SIGNING_PROBLEM" ] && [ "${DRY_RUN}" != 1 ]; then
-    echo "error: cannot sign the release: $SIGNING_PROBLEM" >&2
-    exit 1
-fi
-
 if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
     echo "error: version must look like x.y.z (e.g. 0.2.0)" >&2
     exit 1
@@ -137,7 +120,6 @@ echo "Backend changed: $([ "$BACKEND_CHANGED" = 1 ] && echo "yes, new binaries" 
 echo "Ui changed:      $([ "$UI_CHANGED" = 1 ] && echo "yes, new ui zip" || echo "no, the release reuses the previous ui zip")"
 
 if [ "$DRY_RUN" = 1 ]; then
-    [ -z "$SIGNING_PROBLEM" ] || echo "warning: a real release would refuse to run: $SIGNING_PROBLEM" >&2
     echo "Dry run: nothing modified."
     exit 0
 fi
@@ -209,24 +191,5 @@ git tag -a "v${VERSION}" -m "v${VERSION}"
 
 git push origin HEAD
 git push origin "v${VERSION}"
-
-echo "Pushed v${VERSION}. Waiting for the release workflow to publish manifest.json to sign it..."
-SIGN_DIR="$(mktemp -d)"
-trap 'rm -rf "$SIGN_DIR"' EXIT
-SIGNED=0
-for _ in $(seq 1 120); do
-    if gh release download "v${VERSION}" --pattern manifest.json --dir "$SIGN_DIR" --clobber >/dev/null 2>&1; then
-        SIGNED=1
-        break
-    fi
-    sleep 30
-done
-if [ "$SIGNED" != 1 ]; then
-    echo "error: v${VERSION} has no manifest.json yet; once it does run:" >&2
-    echo "  gh release download v${VERSION} --pattern manifest.json && minisign -S -s \"$MINISIGN_KEY\" -m manifest.json && gh release upload v${VERSION} manifest.json.minisig" >&2
-    exit 1
-fi
-minisign -S -s "$MINISIGN_KEY" -m "$SIGN_DIR/manifest.json" -x "$SIGN_DIR/manifest.json.minisig"
-gh release upload "v${VERSION}" "$SIGN_DIR/manifest.json.minisig"
 
 echo "Released v${VERSION}"

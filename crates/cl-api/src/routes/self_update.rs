@@ -13,6 +13,7 @@ use cl_raft::Request as ClusterRequest;
 use cl_secret::Sealed;
 use cl_update::orchestrator::load_run;
 use cl_update::plan::{UpdateRunState, GITHUB_TOKEN_SECRET, RUN_CONFIG};
+use cl_update::release::VerifyPolicy;
 use serde::{Deserialize, Serialize};
 
 use crate::auth::internal::{InternalAuth, InternalBodyAuth};
@@ -40,6 +41,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/self-update/check", put(set_check))
         .route("/api/self-update/prereleases", put(set_prereleases))
         .route("/api/self-update/public-key", put(set_public_key))
+        .route("/api/self-update/allow-unsigned", put(set_allow_unsigned))
         .route("/api/self-update/latest", get(latest))
         .route("/api/self-update/releases", get(releases))
         .route("/api/self-update/run", post(start_run).get(get_run))
@@ -137,6 +139,8 @@ async fn set_repo(
         check_interval: std::time::Duration::from_secs(24 * 60 * 60),
         prereleases: false,
         release_public_key: None,
+        prerelease_public_key: None,
+        allow_unsigned: false,
     });
     super::config::apply_config(&state, &config).await?;
     Ok(StatusCode::OK)
@@ -198,8 +202,23 @@ async fn set_prereleases(
 
 #[derive(Deserialize)]
 struct SetPublicKeyRequest {
-    /// A minisign public key; empty restores the key built into the binary.
-    public_key: String,
+    /// Minisign public key for stable releases. Absent leaves it unchanged; empty restores the
+    /// built-in key.
+    #[serde(default)]
+    public_key: Option<String>,
+    /// Same, for pre-releases.
+    #[serde(default)]
+    prerelease_public_key: Option<String>,
+}
+
+fn checked_key(field: &str, key: &str) -> Result<Option<String>, ApiError> {
+    let key = key.trim();
+    if key.is_empty() {
+        return Ok(None);
+    }
+    cl_update::release::parse_public_key(key)
+        .map_err(|e| ApiError::BadRequest(format!("{field}: {e}")))?;
+    Ok(Some(key.to_string()))
 }
 
 async fn set_public_key(
@@ -207,20 +226,53 @@ async fn set_public_key(
     State(state): State<AppState>,
     Json(body): Json<SetPublicKeyRequest>,
 ) -> Result<StatusCode, ApiError> {
-    let key = body.public_key.trim();
-    if !key.is_empty() {
-        cl_update::release::parse_public_key(key)
-            .map_err(|e| ApiError::BadRequest(format!("public_key: {e}")))?;
-    }
+    let release = body
+        .public_key
+        .as_deref()
+        .map(|k| checked_key("public_key", k))
+        .transpose()?;
+    let prerelease = body
+        .prerelease_public_key
+        .as_deref()
+        .map(|k| checked_key("prerelease_public_key", k))
+        .transpose()?;
     let mut config = state.cluster_config.read().await.clone();
     let Some(self_update) = config.self_update.as_mut() else {
         return Err(ApiError::Conflict(
             "no self-update release is configured".into(),
         ));
     };
-    self_update.release_public_key = (!key.is_empty()).then(|| key.to_string());
+    if let Some(key) = release {
+        self_update.release_public_key = key;
+    }
+    if let Some(key) = prerelease {
+        self_update.prerelease_public_key = key;
+    }
     super::config::apply_config(&state, &config).await?;
-    // The cached lookup was verified against the old key.
+    // The cached lookup was verified against the old keys.
+    *latest_cache().lock() = None;
+    Ok(StatusCode::OK)
+}
+
+#[derive(Deserialize)]
+struct SetAllowUnsignedRequest {
+    enabled: bool,
+}
+
+/// Insecure switch: a missing or invalid release signature is warned about instead of refused.
+async fn set_allow_unsigned(
+    _admin: RequireAdmin,
+    State(state): State<AppState>,
+    Json(body): Json<SetAllowUnsignedRequest>,
+) -> Result<StatusCode, ApiError> {
+    let mut config = state.cluster_config.read().await.clone();
+    let Some(self_update) = config.self_update.as_mut() else {
+        return Err(ApiError::Conflict(
+            "no self-update release is configured".into(),
+        ));
+    };
+    self_update.allow_unsigned = body.enabled;
+    super::config::apply_config(&state, &config).await?;
     *latest_cache().lock() = None;
     Ok(StatusCode::OK)
 }
@@ -395,20 +447,20 @@ async fn internal_fetch_ui(
         serde_json::from_slice(&body)
             .map_err(|e| ApiError::BadRequest(format!("invalid body: {e}")))?
     };
-    let (release_url, public_key) = state
+    let (release_url, policy) = state
         .cluster_config
         .read()
         .await
         .self_update
         .as_ref()
-        .map(|s| (s.release_url.clone(), s.release_public_key.clone()))
+        .map(|s| (s.release_url.clone(), VerifyPolicy::from(s)))
         .ok_or_else(|| ApiError::Conflict("no self-update release is configured".into()))?;
     let version = cl_config::version();
     let token = unseal_github_token(&state).await;
     let hash = cl_update::ui_bootstrap::fetch_running_ui(
         &release_url,
         token.as_deref(),
-        public_key.as_deref(),
+        &policy,
         &state.data_dir,
         version,
         req.force,
@@ -514,6 +566,9 @@ struct SelfUpdateLatest {
     /// Whether the release's UI differs from the one this node serves now.
     ui_changed: bool,
     fetched_at: i64,
+    /// Why the release's signature was not accepted; only set when `allow_unsigned` let it
+    /// through, so the ui can warn.
+    signature_warning: Option<String>,
     /// Whether the answer was resolved with pre-releases on; keys the cache, not sent.
     #[serde(skip)]
     prereleases: bool,
@@ -530,19 +585,13 @@ async fn latest(
     _identity: Identity,
     State(state): State<AppState>,
 ) -> Result<Json<SelfUpdateLatest>, ApiError> {
-    let (source, prereleases, public_key) = state
+    let (source, prereleases, policy) = state
         .cluster_config
         .read()
         .await
         .self_update
         .as_ref()
-        .map(|c| {
-            (
-                c.release_url.clone(),
-                c.prereleases,
-                c.release_public_key.clone(),
-            )
-        })
+        .map(|c| (c.release_url.clone(), c.prereleases, VerifyPolicy::from(c)))
         .ok_or_else(|| ApiError::Conflict("no self-update release is configured".into()))?;
     if let Some((at, cached)) = latest_cache().lock().clone() {
         if at.elapsed() < LATEST_TTL && cached.source == source && cached.prereleases == prereleases
@@ -551,14 +600,10 @@ async fn latest(
         }
     }
     let token = unseal_github_token(&state).await;
-    let resolved = cl_update::release::resolve_with(
-        &source,
-        token.as_deref(),
-        prereleases,
-        public_key.as_deref(),
-    )
-    .await
-    .map_err(ApiError::Unavailable)?;
+    let resolved =
+        cl_update::release::resolve_with(&source, token.as_deref(), prereleases, &policy)
+            .await
+            .map_err(ApiError::Unavailable)?;
     let (ui_version, ui_blake3) = ui_of(&resolved);
     let serving = cl_update::ui::serving_dir(&state.data_dir, cl_config::version())
         .and_then(|d| d.file_name().map(|n| n.to_string_lossy().into_owned()));
@@ -571,6 +616,7 @@ async fn latest(
         running_version: cl_config::version().to_string(),
         fetched_at: now(),
         prereleases,
+        signature_warning: resolved.signature_warning,
     };
     *latest_cache().lock() = Some((std::time::Instant::now(), answer.clone()));
     Ok(Json(answer))

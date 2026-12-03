@@ -58,6 +58,7 @@ export function SettingsUpdate() {
   const [releaseUrl, setReleaseUrl] = useState(DEFAULT_RELEASE_URL);
   const [tokenInput, setTokenInput] = useState('');
   const [keyInput, setKeyInput] = useState<string | null>(null);
+  const [preKeyInput, setPreKeyInput] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -133,36 +134,88 @@ export function SettingsUpdate() {
       </Panel>
 
       {repo && (
-        <Panel title="Release signing key" actions={<Tag tone={repo.release_public_key ? 'warn' : 'ok'}>{repo.release_public_key ? 'custom key' : 'built-in key'}</Tag>}>
+        <Panel title="Release signing keys" actions={<Tag tone={repo.release_public_key || repo.prerelease_public_key ? 'warn' : 'ok'}>{repo.release_public_key || repo.prerelease_public_key ? 'custom key' : 'built-in keys'}</Tag>}>
           <p className="cl-sm cl-muted">
-            Every release is verified against a minisign signature of its manifest, and unsigned releases are refused. Leave empty to
-            trust the key built into this binary, or paste another minisign public key (for example your fork's) to trust it instead.
+            Every release is verified against a minisign signature of its manifest, and unsigned releases are refused. Stable releases
+            are checked with the release key, pre-releases with a separate pre-release key. Leave a field empty to trust the key built
+            into this binary, or paste another minisign public key (for example your fork's).
+          </p>
+          <p className="cl-sm cl-muted">
             To print a public key, run <code>cat ~/.minisign/clouduler.pub</code> on the signing machine, or{' '}
             <code>minisign -R -s ~/.minisign/clouduler.key -p /dev/stdout</code> to derive it from the secret key; paste the line
             starting with <code>RWQ</code>.
           </p>
           <TextField
-            label="Public key"
+            label="Release public key"
             mono
             placeholder="RWQ... (empty: built-in key)"
             value={keyInput ?? repo.release_public_key ?? ''}
             onChange={(e) => setKeyInput(e.target.value)}
             disabled={!isAdmin}
           />
+          <TextField
+            label="Pre-release public key"
+            mono
+            placeholder="RWQ... (empty: built-in key)"
+            value={preKeyInput ?? repo.prerelease_public_key ?? ''}
+            onChange={(e) => setPreKeyInput(e.target.value)}
+            disabled={!isAdmin}
+          />
           {isAdmin && (
             <Button
               variant="secondary"
-              disabled={busy || keyInput === null || keyInput.trim() === (repo.release_public_key ?? '')}
+              disabled={busy || (keyInput === null && preKeyInput === null)}
               onClick={() =>
                 void attempt(async () => {
-                  await api.setSelfUpdatePublicKey({ public_key: (keyInput ?? '').trim() });
+                  await api.setSelfUpdatePublicKey({
+                    ...(keyInput !== null ? { public_key: keyInput.trim() } : {}),
+                    ...(preKeyInput !== null ? { prerelease_public_key: preKeyInput.trim() } : {}),
+                  });
                   setRepo(await api.selfUpdateRepo());
                   setKeyInput(null);
-                  toast('Saved the release signing key.');
-                }, 'Could not save the key.')
+                  setPreKeyInput(null);
+                  toast('Saved the signing keys.');
+                }, 'Could not save the keys.')
               }
             >
-              Save key
+              Save keys
+            </Button>
+          )}
+        </Panel>
+      )}
+
+      {repo && (
+        <Panel title="Unsigned releases" actions={<Tag tone={repo.allow_unsigned ? 'danger' : 'ok'}>{repo.allow_unsigned ? 'allowed' : 'refused'}</Tag>}>
+          {repo.allow_unsigned && (
+            <Banner tone="danger" title="Insecure">
+              Releases with a missing or invalid signature are accepted. Anyone who can tamper with the release (or the network path
+              to GitHub) can run code as root on every node.
+            </Banner>
+          )}
+          <p className="cl-sm cl-muted">
+            Insecure. When on, a missing or invalid signature is logged and shown on the Updates page as a warning, and the update
+            goes ahead using the hashes in the manifest (or, for a release without a manifest, only checking that nodes downloaded
+            the same bytes). Leave it off unless you know why a release is unsigned.
+          </p>
+          {isAdmin && (
+            <Button
+              variant={repo.allow_unsigned ? 'secondary' : 'danger'}
+              disabled={busy}
+              onClick={() =>
+                void attempt(async () => {
+                  const enable = !repo.allow_unsigned;
+                  if (enable && !(await confirm({
+                    title: 'Allow unsigned releases?',
+                    body: 'This is insecure: a tampered release would be installed on every node as root. Only enable it to get past a signing problem, and turn it off again afterwards.',
+                    confirmLabel: 'Allow unsigned releases',
+                    confirmVariant: 'danger',
+                  }))) return;
+                  await api.setSelfUpdateAllowUnsigned({ enabled: enable });
+                  setRepo(await api.selfUpdateRepo());
+                }, 'Could not change the setting.')
+              }
+            >
+              {repo.allow_unsigned ? 'Refuse unsigned releases' : 'Allow unsigned releases'}
             </Button>
           )}
         </Panel>
@@ -415,6 +468,7 @@ export function SelfUpdatePanel() {
   return (
     <>
       {error && <Banner tone="danger" onClose={() => setError(null)}>{error}</Banner>}
+      {latest?.signature_warning && <Banner tone="danger" title="Signature not verified">{latest.signature_warning}. This release is offered only because unsigned releases are allowed in Settings &gt; Updates.</Banner>}
       {run?.failure_reason && <Banner tone="warn" title="The update stopped">{run.failure_reason}</Banner>}
       <Panel
         title="Clouduler"

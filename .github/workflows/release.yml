@@ -292,6 +292,48 @@ jobs:
           ls -l dist
           test "$(ls dist | wc -l)" = 4
 
+      # Releases are immutable (assets can only be attached to a draft), so the
+      # manifest is signed here, before anything is published. Stable releases
+      # use the release key, pre-releases a separate pre-release key; nodes
+      # verify each channel with its own public key (crates/cl-update/*.pub).
+      # The job fails when the secret is missing: an unsigned release would be
+      # refused by every node anyway. MINISIGN_*PASSWORD may be empty for an
+      # unencrypted key.
+      - name: sign the manifest
+        env:
+          IS_TAG: ${{ github.ref_type == 'tag' }}
+          RELEASE_KEY: ${{ secrets.MINISIGN_SECRET_KEY }}
+          RELEASE_PASSWORD: ${{ secrets.MINISIGN_PASSWORD }}
+          PRERELEASE_KEY: ${{ secrets.MINISIGN_PRERELEASE_SECRET_KEY }}
+          PRERELEASE_PASSWORD: ${{ secrets.MINISIGN_PRERELEASE_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ "$IS_TAG" = true ]; then
+            key="$RELEASE_KEY"; password="$RELEASE_PASSWORD"; name=MINISIGN_SECRET_KEY
+          else
+            key="$PRERELEASE_KEY"; password="$PRERELEASE_PASSWORD"; name=MINISIGN_PRERELEASE_SECRET_KEY
+          fi
+          if [ -z "$key" ]; then
+            echo "::error::the $name secret is not set, so the manifest cannot be signed"
+            exit 1
+          fi
+          # minisign 0.12 linux tarball, pinned by sha256. The checksum was taken from
+          # the upstream release asset; compare it with the minisign release page
+          # (and its signature) when bumping the version.
+          mini=minisign-0.12-linux.tar.gz
+          curl -fsSL -o "$RUNNER_TEMP/$mini" "https://github.com/jedisct1/minisign/releases/download/0.12/$mini"
+          echo "9a599b48ba6eb7b1e80f12f36b94ceca7c00b7a5173c95c3efc88d9822957e73  $RUNNER_TEMP/$mini" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$mini" -C "$RUNNER_TEMP" minisign-linux/x86_64/minisign
+          umask 077
+          printf '%s\n' "$key" > "$RUNNER_TEMP/minisign.key"
+          if [ -n "$password" ]; then
+            printf '%s\n' "$password" | "$RUNNER_TEMP/minisign-linux/x86_64/minisign" -S -s "$RUNNER_TEMP/minisign.key" -m dist/manifest.json -x dist/manifest.json.minisig
+          else
+            "$RUNNER_TEMP/minisign-linux/x86_64/minisign" -S -W -s "$RUNNER_TEMP/minisign.key" -m dist/manifest.json -x dist/manifest.json.minisig
+          fi
+          rm -f "$RUNNER_TEMP/minisign.key"
+          ls -l dist
+
       - name: create the release
         if: github.ref_type == 'tag'
         uses: softprops/action-gh-release@v2

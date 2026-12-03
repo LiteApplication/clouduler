@@ -1085,6 +1085,12 @@ export interface SelfUpdateConfig {
   check_interval?: string;
   /** Follow every master push (pre-releases) instead of the latest stable release. */
   prereleases?: boolean;
+  /** Minisign public key stable releases must be signed with; empty or absent is the built-in key. */
+  release_public_key?: string | null;
+  /** Same for pre-releases, which CI signs with a separate key. */
+  prerelease_public_key?: string | null;
+  /** Insecure: a missing or invalid release signature only warns instead of refusing the update. */
+  allow_unsigned?: boolean;
 }
 
 /** The leader's last periodic release check, stored in the reserved config
@@ -1343,6 +1349,8 @@ export interface SelfUpdateLatest {
   ui_version: string | null;
   /** Whether the release's UI differs from the one this node serves now. */
   ui_changed: boolean;
+  /** Why the release's signature was not accepted; only set when unsigned releases are allowed. */
+  signature_warning: string | null;
   /** Unix seconds; the answer is cached for 5 minutes. */
   fetched_at: number;
 }
