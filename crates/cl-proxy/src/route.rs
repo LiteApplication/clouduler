@@ -440,7 +440,15 @@ fn best_path_match(candidates: &[Arc<Route>], path: &str) -> Option<Arc<Route>> 
 pub(crate) fn wildcard_matches(base: &str, host: &str) -> bool {
     match host.strip_suffix(base) {
         Some(prefix) => {
-            prefix.ends_with('.') && prefix.len() > 1 && !prefix[..prefix.len() - 1].contains('.')
+            // One label of letters, digits and hyphens only: a Host header
+            // with `@`, `#`, `?` or `/` must not match, since the https
+            // redirect copies it into the Location.
+            prefix.strip_suffix('.').is_some_and(|label| {
+                !label.is_empty()
+                    && label
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            })
         }
         None => false,
     }
@@ -528,6 +536,20 @@ mod tests {
         ]);
         let got = table.lookup("app.example.com", "/").unwrap();
         assert_eq!(got.backends(), &[addr(1)]);
+    }
+
+    #[test]
+    fn wildcard_rejects_non_hostname_labels() {
+        for bad in [
+            "evil@x.example.com",
+            "a#.example.com",
+            "a?b.example.com",
+            "a/b.example.com",
+            "a b.example.com",
+        ] {
+            assert!(!wildcard_matches("example.com", bad), "{bad}");
+        }
+        assert!(wildcard_matches("example.com", "Foo-1.example.com"));
     }
 
     #[test]

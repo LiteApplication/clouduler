@@ -765,7 +765,7 @@ Clouduler manages host firewall rules with iptables, and with `ip6tables` for IP
 
 | Chain | What it does |
 |---|---|
-| `CLDR-IN` (filter, `INPUT`) | Stops containers reaching the node's own listeners. From container addresses it accepts only: replies, DNS, the proxy's HTTP and HTTPS ports, every `expose` port, and ping. Everything else, including the API, raft, drive and relay ports, is dropped. Docker `-p` publishes bypass it. |
+| `CLDR-IN` (filter, `INPUT`) | Stops containers reaching the node's own listeners. From container addresses it accepts only: replies, DNS, the proxy's HTTP and HTTPS ports, every `expose` port, and ping. Everything else, including the API, raft, drive and relay ports, is dropped, and anything arriving from a container bridge that matched no accept rule is dropped by interface as well, so a spoofed source address does not get past the pool match. Docker `-p` publishes bypass it. |
 | `CLDR-OVL-SNAT` (nat, `POSTROUTING`) | Masquerades overlay traffic to another node's proxy ports (and ping), so the remote proxy sees a node address and can apply its network gate. |
 | `CLDR-IN` (`ip6tables`, `INPUT`) | The IPv6 twin, installed whenever `ip6tables` exists: from `fd63:6c64:7200::/48` it accepts only replies and neighbour/router solicitation and neighbour advertisement. A container reaches nothing on the host over IPv6. |
 | `CLDR-NAT-BRIDGE` (nat) | Masquerades an egress bridge out of its interface. In `ip6tables` the same chain name masquerades the bridge's ULA range (NAT66); a nat network gets `CLDR-NAT-v6-BRIDGE` and `CLDR-FWD-v6-BRIDGE` there. |

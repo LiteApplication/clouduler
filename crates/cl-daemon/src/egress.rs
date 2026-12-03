@@ -410,6 +410,7 @@ async fn ensure_container_input(
         },
         published,
         restricted: restricted.to_vec(),
+        bridges: v6_bridges.to_vec(),
         managed: crate::overlay::managed_local(cfg, node_name)
             .into_iter()
             .map(|m| (m.subnet, cl_config::managed_gateway(m.subnet)))

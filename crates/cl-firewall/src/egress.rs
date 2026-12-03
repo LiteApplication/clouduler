@@ -302,6 +302,10 @@ pub struct HostServices {
     /// their containers are held to the same rules as the overlay's, with DNS
     /// answered on the network's own gateway.
     pub managed: Vec<(Ipv4Net, Ipv4Addr)>,
+    /// Container bridges by interface name (egress, wireguard and nat). Each
+    /// gets a final `-i <bridge> -j DROP` behind the accepts and the pool
+    /// drops, so a spoofed source address cannot slip past the pool match.
+    pub bridges: Vec<String>,
 }
 
 /// The `INPUT` filter that keeps containers away from the host's own listeners.
@@ -426,6 +430,11 @@ pub fn container_input_plan(
     }
     for (pool, _) in &sources {
         chain.push(&["-s", &pool.to_string(), "-j", "DROP"]);
+    }
+    // Second net behind the source-pool drops, like the v6 chain: whatever
+    // arrives on a container bridge and matched no accept rule above.
+    for bridge in &services.bridges {
+        chain.push(&["-i", bridge, "-j", "DROP"]);
     }
 
     IptablesPlan {
@@ -672,6 +681,26 @@ mod tests {
                 "-s 10.246.0.0/16 -j DROP"
             ]
         );
+        let first_drop = rules.iter().position(|r| r.ends_with("-j DROP")).unwrap();
+        assert!(rules[first_drop..].iter().all(|r| r.ends_with("-j DROP")));
+    }
+
+    #[test]
+    fn container_bridges_are_dropped_last_by_interface() {
+        let plan = container_input_plan(
+            overlay_pool(),
+            &container_pools(),
+            &HostServices {
+                proxy_ports: vec![80, 443],
+                bridges: vec!["clex-vpn".into(), "clnat-a".into()],
+                ..HostServices::default()
+            },
+        );
+        let rules = rules(&plan, CONTAINER_INPUT_CHAIN);
+        let n = rules.len();
+        assert_eq!(rules[n - 2], "-i clex-vpn -j DROP");
+        assert_eq!(rules[n - 1], "-i clnat-a -j DROP");
+        // Every accept comes before the first drop.
         let first_drop = rules.iter().position(|r| r.ends_with("-j DROP")).unwrap();
         assert!(rules[first_drop..].iter().all(|r| r.ends_with("-j DROP")));
     }

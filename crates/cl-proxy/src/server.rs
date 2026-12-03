@@ -83,7 +83,15 @@ pub struct ProxyServer {
     /// listener regardless of which route (if any) matches the request host.
     http01: Arc<Http01Store>,
     peers: Arc<PeerPolicies>,
+    /// Caps open client connections across the http and https listeners.
+    connections: Arc<tokio::sync::Semaphore>,
 }
+
+/// Most client connections the proxy holds open at once, over both listeners.
+/// Generous: it only stops a flood from exhausting file descriptors. Further
+/// clients wait in the listen backlog. There is deliberately no default body
+/// cap (see `max_body_size`).
+const MAX_CONNECTIONS: usize = 4096;
 
 /// How long a backend (or its node's relay) gets to accept a TCP connection.
 /// Without it a dial waits out the OS SYN retry timeout (minutes) on a backend
@@ -174,6 +182,7 @@ impl ProxyServer {
             auth_gate,
             http01,
             peers: Arc::new(PeerPolicies::new()),
+            connections: Arc::new(tokio::sync::Semaphore::new(MAX_CONNECTIONS)),
         }
     }
 
@@ -212,12 +221,17 @@ impl ProxyServer {
     /// queue in the backlog instead of being refused.
     pub async fn serve_http_on(&self, listener: TcpListener) -> Result<()> {
         debug!(addr = ?listener.local_addr().ok(), "http listener started");
+        let conns = self.connections.clone();
         loop {
+            let Ok(permit) = conns.clone().acquire_owned().await else {
+                return Ok(());
+            };
             let (stream, peer) = listener.accept().await?;
             let local = stream.local_addr().ok().map(|a| a.ip());
             let routes = self.routes.clone();
             let backends = self.backends();
             tokio::spawn(async move {
+                let _permit = permit;
                 let io = TokioIo::new(stream);
                 let svc = service_fn(move |req| {
                     handle_http(req, routes.clone(), backends.clone(), peer, local)
@@ -255,7 +269,11 @@ impl ProxyServer {
         let config = Arc::new(config);
 
         debug!(addr = ?listener.local_addr().ok(), "https listener started");
+        let conns = self.connections.clone();
         loop {
+            let Ok(permit) = conns.clone().acquire_owned().await else {
+                return Ok(());
+            };
             let (stream, peer) = listener.accept().await?;
             let local = stream.local_addr().ok().map(|a| a.ip());
             let routes = self.routes.clone();
@@ -263,6 +281,7 @@ impl ProxyServer {
             let certs = self.certs.clone();
             let config = config.clone();
             tokio::spawn(async move {
+                let _permit = permit;
                 if let Err(e) =
                     accept_tls(stream, peer, local, config, certs, routes, backends).await
                 {
@@ -1002,11 +1021,9 @@ fn add_forwarded_headers(
     forwarded_host: Option<&HeaderValue>,
 ) {
     let client_ip = peer.ip().to_string();
-    let xff = match headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()) {
-        Some(existing) => format!("{existing}, {client_ip}"),
-        None => client_ip,
-    };
-    if let Ok(v) = HeaderValue::from_str(&xff) {
+    // The proxy is the edge and has no notion of a trusted upstream proxy, so
+    // a client-supplied chain is discarded rather than extended.
+    if let Ok(v) = HeaderValue::from_str(&client_ip) {
         headers.insert("x-forwarded-for", v);
     }
     // Set from the real socket peer, never trusted from the client.
@@ -1130,7 +1147,7 @@ mod tests {
         let peer: SocketAddr = "9.9.9.9:1234".parse().unwrap();
         add_forwarded_headers(&mut headers, "https", peer, None);
         assert_eq!(headers.get("x-real-ip").unwrap(), "9.9.9.9");
-        assert_eq!(headers.get("x-forwarded-for").unwrap(), "1.1.1.1, 9.9.9.9");
+        assert_eq!(headers.get("x-forwarded-for").unwrap(), "9.9.9.9");
         assert_eq!(headers.get("x-forwarded-proto").unwrap(), "https");
     }
 

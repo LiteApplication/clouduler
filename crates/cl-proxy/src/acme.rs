@@ -86,9 +86,28 @@ pub async fn load_or_create_account(
     if let Some(parent) = credentials_path.parent() {
         tokio::fs::create_dir_all(parent).await?;
     }
-    tokio::fs::write(credentials_path, serialized).await?;
+    write_private(credentials_path, &serialized).await?;
 
     Ok(account)
+}
+
+/// Writes a secret file readable by the owner only: created 0600 under a
+/// temporary name, then renamed over `path`, so the key is never visible
+/// with looser permissions or half-written.
+async fn write_private(path: &std::path::Path, data: &[u8]) -> std::io::Result<()> {
+    use tokio::io::AsyncWriteExt;
+    let mut tmp = path.as_os_str().to_owned();
+    tmp.push(".tmp");
+    let tmp = std::path::PathBuf::from(tmp);
+    let mut opts = tokio::fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    opts.mode(0o600);
+    let mut f = opts.open(&tmp).await?;
+    f.write_all(data).await?;
+    f.sync_all().await?;
+    drop(f);
+    tokio::fs::rename(&tmp, path).await
 }
 
 pub struct IssuedCertificate {
