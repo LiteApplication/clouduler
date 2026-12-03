@@ -95,8 +95,10 @@ pub struct InitArgs {
     pub key_file: Option<PathBuf>,
 
     /// SHA-256 fingerprint of the certificate the joined node should present.
-    /// A new cluster serves a self signed one, so without this the certificate
-    /// is accepted unchecked and its fingerprint printed for you to compare.
+    /// A new cluster serves a self signed one. Without this the fingerprint is
+    /// shown and you must confirm it interactively before the api key is sent;
+    /// with `--yes` it is required. Find it in the UI's "Add a node" sheet or
+    /// `GET /api/tls-fingerprint`.
     #[arg(long)]
     pub tls_fingerprint: Option<String>,
 
@@ -332,19 +334,12 @@ async fn join_cluster<R: BufRead, W: Write>(
     prompt.heading("joining")?;
 
     let token = read_token(prompt, args)?;
-    let peer = join::Peer::connect(address, token, args.tls_fingerprint.clone())?;
+    let pin = match args.tls_fingerprint.clone() {
+        Some(pin) => pin,
+        None => confirm_unpinned_certificate(prompt, address).await?,
+    };
+    let peer = join::Peer::connect(address, token, Some(pin))?;
     let existing = peer.fetch_config().await?;
-
-    if let Some(seen) = peer.peer_fingerprint() {
-        if args.tls_fingerprint.is_none() {
-            prompt.say(&format!(
-                "no --tls-fingerprint given: trusting the certificate on first use\n\
-                 accepted certificate SHA-256 fingerprint: {seen}\n\
-                 it is self signed, so nothing vouches for it. Compare it against that node now, and abort if it differs;\n\
-                 pass it as --tls-fingerprint on the next node you add"
-            ))?;
-        }
-    }
 
     let (internal_name, internal) = existing
         .internal_network()
@@ -412,6 +407,34 @@ async fn join_cluster<R: BufRead, W: Write>(
         .context("the cluster refused the join")?;
     prompt.say("the cluster accepted this node")?;
     Ok((amended, peer))
+}
+
+/// Without `--tls-fingerprint` nothing vouches for the self signed certificate,
+/// so show its fingerprint and have the operator compare it before the api key
+/// is sent anywhere. Returns the fingerprint to pin for the rest of the join.
+async fn confirm_unpinned_certificate<R: BufRead, W: Write>(
+    prompt: &mut Prompt<R, W>,
+    address: &str,
+) -> Result<String> {
+    if !prompt.is_interactive() {
+        bail!(
+            "no --tls-fingerprint given, and without a terminal to confirm it the api key cannot be sent safely. \
+             Get the certificate's SHA-256 fingerprint from the cluster (the UI's \"Add a node\" sheet, or \
+             GET /api/tls-fingerprint from a trusted machine) and pass it as --tls-fingerprint"
+        );
+    }
+
+    let seen = join::Peer::probe_fingerprint(address).await?;
+    prompt.say(&format!(
+        "no --tls-fingerprint given\n\
+         the node at {address} presents a self signed certificate with SHA-256 fingerprint:\n  {seen}\n\
+         compare it with the one the cluster shows (the UI's \"Add a node\" sheet, or GET /api/tls-fingerprint); \
+         the api key is only sent if you confirm"
+    ))?;
+    if !prompt.confirm("does the fingerprint match", false)? {
+        bail!("certificate fingerprint not confirmed, nothing was sent");
+    }
+    Ok(seen)
 }
 
 fn read_token<R: BufRead, W: Write>(prompt: &mut Prompt<R, W>, args: &InitArgs) -> Result<String> {

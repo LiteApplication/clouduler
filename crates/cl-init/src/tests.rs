@@ -277,6 +277,41 @@ async fn a_matching_certificate_pin_is_accepted() {
 }
 
 #[tokio::test]
+async fn probing_reports_the_served_certificate_fingerprint_without_credentials() {
+    let server = serve(&founding_config(), None).await;
+    let seen = super::join::Peer::probe_fingerprint(&server.address)
+        .await
+        .expect("probe");
+    assert_eq!(seen, server.fingerprint);
+}
+
+#[tokio::test]
+async fn an_unpinned_join_without_a_terminal_is_refused_before_connecting() {
+    let mut prompt = super::prompt::Prompt::new(std::io::empty(), Vec::new(), false);
+    let error = super::confirm_unpinned_certificate(&mut prompt, "127.0.0.1:1")
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("--tls-fingerprint"), "{error}");
+}
+
+#[tokio::test]
+async fn an_unpinned_join_needs_the_operator_to_confirm_the_fingerprint() {
+    let server = serve(&founding_config(), None).await;
+
+    let mut yes = super::prompt::Prompt::new("y\n".as_bytes(), Vec::new(), true);
+    let pin = super::confirm_unpinned_certificate(&mut yes, &server.address)
+        .await
+        .expect("confirmed");
+    assert_eq!(pin, server.fingerprint);
+
+    let mut no = super::prompt::Prompt::new("\n".as_bytes(), Vec::new(), true);
+    assert!(super::confirm_unpinned_certificate(&mut no, &server.address)
+        .await
+        .is_err());
+}
+
+#[tokio::test]
 async fn a_certificate_that_is_not_the_pinned_one_stops_the_join() {
     let server = serve(&founding_config(), None).await;
     let wrong = super::join::fingerprint(b"some other certificate");

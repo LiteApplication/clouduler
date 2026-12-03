@@ -69,7 +69,7 @@ sudo clouduler init --yes --join 192.168.1.10 --token-file /run/clouduler.token 
 | `--token KEY` | none | API key of the node you join through. Conflicts with `--token-file`. Prefer the file. |
 | `--token-file PATH` | none | File holding that key. |
 | `--key-file PATH` | none | Copy of the cluster key to install instead of fetching it. Joining only. |
-| `--tls-fingerprint SHA256` | none | Expected certificate fingerprint of the joined node. Without it the certificate is accepted and its fingerprint printed. |
+| `--tls-fingerprint SHA256` | none | Expected certificate fingerprint of the joined node. Without it, an interactive join prints the fingerprint and asks for confirmation before the API key is sent, then pins it; with `--yes` it is required. Get it from the UI's Add node sheet or `GET /api/tls-fingerprint`. |
 | `--cluster-name NAME` | `home` (suggested) | New cluster only. |
 | `--subnet CIDR` | `10.10.0.0/24` (suggested) | New cluster only. The internal network. |
 | `--internal-domain DOMAIN` | blank | New cluster only. |

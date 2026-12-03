@@ -22,7 +22,8 @@ use sha2::{Digest, Sha256};
 /// the certificate is verified by fingerprint instead.
 ///
 /// With a pin, a mismatch aborts the join. Without one, the certificate is
-/// accepted and its fingerprint recorded so the operator can compare it.
+/// accepted and its fingerprint recorded; `probe_fingerprint` uses that to show
+/// the operator the fingerprint before any request carries the api key.
 #[derive(Debug)]
 struct PinnedVerifier {
     expected: Option<String>,
@@ -157,6 +158,21 @@ impl Peer {
             token,
             seen,
         })
+    }
+
+    /// Learn the fingerprint of the certificate `address` serves, sending no
+    /// credentials: one unauthenticated request, whatever it answers, only to
+    /// complete the TLS handshake. The caller must have the operator confirm the
+    /// result and pin it before the api key goes anywhere.
+    pub async fn probe_fingerprint(address: &str) -> Result<String> {
+        let peer = Self::connect(address, String::new(), None)?;
+        peer.client
+            .get(format!("{}/api/tls-fingerprint", peer.base))
+            .send()
+            .await
+            .with_context(|| format!("connecting to {} to read its certificate", peer.base))?;
+        peer.peer_fingerprint()
+            .context("the peer completed no tls handshake, so there is no certificate to show")
     }
 
     /// Fingerprint of the certificate the peer presented, once a request was made.

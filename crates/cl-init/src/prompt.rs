@@ -24,6 +24,10 @@ impl<R: BufRead, W: Write> Prompt<R, W> {
         }
     }
 
+    pub fn is_interactive(&self) -> bool {
+        self.interactive
+    }
+
     pub fn say(&mut self, line: &str) -> Result<()> {
         writeln!(self.output, "{line}")?;
         Ok(())

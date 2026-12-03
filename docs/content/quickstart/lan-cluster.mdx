@@ -177,7 +177,7 @@ sudo clouduler init --yes \\
 
 sudo shred -u /root/join.token`}</Cmd>
 
-Using <code>--join <Var plain name="ip1" fallback="192.168.1.10" /></code> with the IP avoids the name resolution requirement. The pin is what protects you: with `--tls-fingerprint` the joining node checks the cluster's certificate against it before sending the key. Without it the certificate is accepted unchecked and the fingerprint is only printed afterwards. The UI's **Create join command** sheet shows the pin to paste.
+Using <code>--join <Var plain name="ip1" fallback="192.168.1.10" /></code> with the IP avoids the name resolution requirement. The pin is what protects you: with `--tls-fingerprint` the joining node checks the cluster's certificate against it before sending the key. Without it, an interactive run first connects without the key, prints the certificate's fingerprint and asks you to confirm it (default no) before sending the key, then pins it; with `--yes` the join fails instead, because there is no one to confirm. The UI's **Create join command** sheet shows the pin to paste.
 
 Repeat with <code>--node <Var plain name="n3" fallback="cirrus" /> --ip <Var plain name="ip3" fallback="192.168.1.12" /></code>.
 
