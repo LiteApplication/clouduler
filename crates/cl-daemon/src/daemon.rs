@@ -1282,8 +1282,12 @@ fn run_git_export(
     // Pulls and reconciles open the same on-disk repo from other tasks.
     let _repo_guard = cl_backup::git::lock_repo();
 
-    let repo =
+    let mut repo =
         cl_backup::git::GitBackup::open_or_init(dir, &backup_cfg.repo_url, &backup_cfg.branch)?;
+    // Signed with the deploy key, which a pull that requires signed commits trusts on its own.
+    if backup_cfg.require_signed_commits {
+        repo = repo.with_ssh_signing(&private_key_pem)?;
+    }
     // A fresh leader has no local cache; reuse what the remote already holds.
     if let Err(e) = repo.seed_secret_cache(secret_cache, &private_key_pem) {
         tracing::warn!(error = %e, "git backup: could not read committed secrets from the remote");

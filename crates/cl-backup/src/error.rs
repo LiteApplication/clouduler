@@ -17,6 +17,9 @@ pub enum BackupError {
     #[error("failed to generate an ssh keypair: {0}")]
     KeyGen(String),
 
+    #[error("commit signing: {0}")]
+    Signing(String),
+
     #[error("git operation failed: {0}")]
     Git(#[from] git2::Error),
 

@@ -28,6 +28,8 @@ pub struct GitBackup {
     pub(crate) repo: Repository,
     repo_url: String,
     branch: String,
+    /// When set, every commit the cluster creates on the tracked branch is ssh-signed with it.
+    signing_key: Option<ssh_key::PrivateKey>,
 }
 
 impl GitBackup {
@@ -68,7 +70,40 @@ impl GitBackup {
             repo,
             repo_url: repo_url.to_string(),
             branch: branch.to_string(),
+            signing_key: None,
         })
+    }
+
+    /// Signs every commit this handle creates on the tracked branch with the ssh private key
+    /// `private_key_pem` (git's `gpg.format=ssh`), so a pull that requires signed commits
+    /// accepts the cluster's own exports.
+    pub fn with_ssh_signing(mut self, private_key_pem: &str) -> Result<Self> {
+        let key = ssh_key::PrivateKey::from_openssh(private_key_pem)
+            .map_err(|e| BackupError::Signing(format!("cannot read the deploy key: {e}")))?;
+        self.signing_key = Some(key);
+        Ok(self)
+    }
+
+    /// Creates a commit without touching any ref, signed when a signing key is set.
+    fn create_commit(
+        &self,
+        signature: &Signature<'_>,
+        message: &str,
+        tree: &git2::Tree<'_>,
+        parents: &[&git2::Commit<'_>],
+    ) -> Result<git2::Oid> {
+        let Some(key) = &self.signing_key else {
+            return Ok(self
+                .repo
+                .commit(None, signature, signature, message, tree, parents)?);
+        };
+        let buf = self
+            .repo
+            .commit_create_buffer(signature, signature, message, tree, parents)?;
+        let armored = crate::signing::ssh_sign(key, &buf)?;
+        let content = std::str::from_utf8(&buf)
+            .map_err(|e| BackupError::Signing(format!("commit is not utf-8: {e}")))?;
+        Ok(self.repo.commit_signed(content, &armored, None)?)
     }
 
     pub fn repo_url(&self) -> &str {
@@ -142,10 +177,8 @@ impl GitBackup {
             let signature = signature(author)?;
             let parents: Vec<&git2::Commit> = tip_commit.iter().collect();
             let attempt = || -> Result<git2::Oid> {
-                let commit_oid = self.repo.commit(
-                    None, // detached - not attached to any local ref yet
-                    &signature, &signature, message, &tree, &parents,
-                )?;
+                // Detached - not attached to any local ref yet.
+                let commit_oid = self.create_commit(&signature, message, &tree, &parents)?;
                 // Temporarily attach a local branch ref so `push` has
                 // something to push - this ref is a push handle, not a
                 // "known good" baseline.
@@ -540,14 +573,7 @@ impl GitBackup {
         let tree = self.repo.find_tree(tree_oid)?;
         let signature = signature(author)?;
         let message = format!("Roll back configuration to {}", &target.to_string()[..12]);
-        let commit_oid = self.repo.commit(
-            None,
-            &signature,
-            &signature,
-            &message,
-            &tree,
-            &[&tip_commit],
-        )?;
+        let commit_oid = self.create_commit(&signature, &message, &tree, &[&tip_commit])?;
         self.repo.reference(
             &format!("refs/heads/{}", self.branch),
             commit_oid,

@@ -61,7 +61,7 @@ backup:
 clouduler config reload
 ```
 
-The key is `backup:` and its three fields sit directly under it. A leftover `interval` key from older configs is accepted and ignored. Generate an age key pair yourself with `age-keygen`.
+The key is `backup:` and its fields sit directly under it (the signing fields are described [below](#require-signed-commits)). A leftover `interval` key from older configs is accepted and ignored. Generate an age key pair yourself with `age-keygen`.
 
 </UiCli.Cli>
 </UiCli>
@@ -95,6 +95,55 @@ The webhook accepts any request with the right token (no event filtering, no sig
 
 The webhook is part of the dashboard API, so it is reachable wherever the dashboard is. With the default `web.through_proxy: true`, that is the dashboard hostname on the `web.network` you chose, plus the direct dashboard port (8443 by default) on every address of the node. A Git host on the internet can only reach it if the dashboard is on a public network or that port is forwarded to it. The daemon's own log does not record request URLs at the default log level.
 
+### Require signed commits
+
+**By default a pull trusts whatever is at the branch tip**, and a pull applies `cluster.yaml`, stacks, configs and Terraform modules. Without further protection, write access to the repository (or to the Git host account behind it) is therefore equivalent to cluster admin. Turn on signature checking to close that gap:
+
+```yaml title="cluster.yaml"
+backup:
+  repo_url: git@git.example.com:ops/clouduler-state.git
+  age_recipient: age1example0000000000000000000000000000000000000000000000000
+  require_signed_commits: true
+  allowed_signers: |
+    ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAI... you@laptop
+    -----BEGIN PGP PUBLIC KEY BLOCK-----
+    ...
+    -----END PGP PUBLIC KEY BLOCK-----
+```
+
+In the UI this is the **Require signed commits on pull** checkbox on the Git backup page, with an **Allowed signers** box that appears under it. The page also shows the commands below.
+
+With it on, a pull applies nothing unless **every** commit between the last commit the cluster exported or accepted and the branch tip carries a valid signature from one of `allowed_signers`. Checking every commit rather than only the tip matters: the tip's tree already contains the changes of the unsigned commits beneath it, so a signed tip alone proves nothing about them. With no such commit on record (first pull), only the tip is checked, because older history legitimately predates signing. A failing pull is rejected like any other invalid commit: it is preserved on `rejected/<branch>-<sha12>`, the branch is restored, and **Last pull rejected: ...** shows the reason, for example `require_signed_commits is on: commit 0123456789ab is not signed`.
+
+`allowed_signers` takes, as text:
+
+- ssh public keys, one per line, as `ssh-ed25519 AAAA... comment` or in git's allowed_signers form with a leading principal. ed25519 is recommended. Signatures are verified inside the daemon, no `ssh-keygen` needed.
+- armored OpenPGP public key blocks. These are verified with the `gpg` binary, so `gnupg` must be installed on the node that runs the pull. The keys are loaded into a throwaway keyring (`git-backup-gnupg` next to the repository in the data directory), never your own. Expired and revoked keys are refused.
+
+**Commits the cluster makes itself.** When the option is on, every commit the cluster creates on the branch (exports, reconciles, rollback commits) is signed with its own deploy key, and that key is trusted automatically. You do not add it to `allowed_signers`. Whoever can push to the repository does not have the private half of the deploy key, so they cannot forge such a commit. Turning the option on never breaks the commits that already exist: the check only covers commits newer than the last one the cluster exported or accepted.
+
+To export your own public key and make git sign with it, run these on your machine.
+
+For ssh signing:
+
+```bash
+cat ~/.ssh/id_ed25519.pub                      # paste this line into allowed_signers
+git config gpg.format ssh
+git config user.signingkey ~/.ssh/id_ed25519.pub
+git config commit.gpgsign true
+```
+
+For GPG signing:
+
+```bash
+gpg --list-secret-keys --keyid-format=long     # find <KEYID> on the "sec" line
+gpg --armor --export <KEYID>                   # paste the whole block into allowed_signers
+git config user.signingkey <KEYID>
+git config commit.gpgsign true
+```
+
+Edits made in a Git host's web editor are signed by the host, not by you; they are refused unless you add the host's signing key to `allowed_signers`. Reset targets (`git-backup reset`) are existing commits and are not re-verified.
+
 ### What a pull does
 
 - It applies a changed `cluster.yaml` (through the same generation check as other config edits, so a stale pull is rejected), redeploys **only stacks whose spec changed**, removes stacks no longer in Git, and updates or removes non-reserved configs.
@@ -103,6 +152,7 @@ The webhook is part of the dashboard API, so it is reachable wherever the dashbo
   - `the pulled tree has no stacks/ at all, which would remove all N stack(s) this cluster runs - remove stacks through the api, not by emptying the repo`
   - `stacks/NAME.yaml: config C has no content under configs/`
   - `secret S does not already exist in the cluster - git cannot supply new secret content, create it through the api first`
+  - with `require_signed_commits` on, a commit in the pulled range that is unsigned or signed by a key outside `allowed_signers` (checked before anything else): `require_signed_commits is on: commit <sha12> is not signed`, `... is not signed by an allowed key: ssh key SHA256:... is not in allowed_signers`.
   - a commit that changes anything under `secrets/` compared with the last commit the cluster exported or accepted: `... secret rotation must go through the api, not git`. If the cluster has no such commit on record, the pulled commit's parent is the comparison instead.
   - a commit that changes any `terraform/*/*.tfstate.age` file: `the pulled commit changes a terraform/*/*.tfstate.age file; the tofu state is export-only and lives in the cluster - it cannot be edited through git`.
   - a module that does not match its stack: `terraform/NAME/: no stack NAME in stacks/`, `terraform/NAME/SVC.tf: stack NAME has no service SVC`, or the module's own error, such as a `backend` block being refused.
@@ -136,6 +186,8 @@ sudo systemctl start clouduler.service
   {key: 'backup.repo_url', type: 'string', reload: 'live', required: true, description: 'SSH URL of the repository.', quirks: 'Errors: backup.repo_url must not be empty; only ssh urls are supported (e.g. git@host:org/repo.git), not http(s).'},
   {key: 'backup.age_recipient', type: 'age public key', reload: 'live', required: true, description: 'Recipient the secrets are encrypted to.', quirks: 'Error: must be an age X25519 recipient, starting with age1.'},
   {key: 'backup.branch', type: 'string', default: 'main', reload: 'live', description: 'Branch to push to and pull from.', quirks: 'Must not be empty.'},
+  {key: 'backup.require_signed_commits', type: 'bool', default: 'false', reload: 'live', description: 'Refuse a pull unless every new commit is signed by a key in allowed_signers (or by the cluster\'s own deploy key).', quirks: 'Off: write access to the repository equals cluster admin.'},
+  {key: 'backup.allowed_signers', type: 'text', default: 'empty', reload: 'live', description: 'ssh public keys (one per line) and/or armored PGP public key blocks whose signatures are accepted.', quirks: 'Error when require_signed_commits is on and no key is present: backup.allowed_signers must hold at least one ssh public key or armored PGP public key when require_signed_commits is on.'},
   {key: 'backup.interval', type: 'string', reload: 'n/a', description: 'Accepted and ignored. Exports now happen on every change.'},
   {key: 'restore --age-identity-file / --age-identity-stdin', type: 'path / flag', reload: 'n/a', required: true, description: 'Age identity that decrypts the secrets. One of the two.'},
   {key: 'restore --branch', type: 'string', default: 'main', reload: 'n/a', description: 'Branch to read when the source is a URL.'},

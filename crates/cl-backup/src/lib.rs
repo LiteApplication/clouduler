@@ -10,6 +10,7 @@ pub mod cache_state;
 pub mod deploy_key;
 pub mod error;
 pub mod git;
+pub mod signing;
 pub mod snapshot;
 pub mod status;
 pub mod tree;

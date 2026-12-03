@@ -17,4 +17,16 @@ repo_url: string,
  * An `age1...` X25519 recipient public key. The matching private key is
  * never given to clouduler.
  */
-age_recipient: string, branch: string, };
+age_recipient: string, branch: string, 
+/**
+ * When true, a pull applies nothing unless every new commit between the last applied commit
+ * and the branch tip is signed by a key in `allowed_signers`. Off by default: then anyone with
+ * write access to the repository can change what the cluster runs. The cluster signs its own
+ * exports with its deploy key and trusts that key automatically.
+ */
+require_signed_commits: boolean, 
+/**
+ * The public keys whose commit signatures are accepted, pasted as text: one ssh public key per
+ * line (git `gpg.format=ssh`) and/or armored OpenPGP public key blocks.
+ */
+allowed_signers: string, };

@@ -85,7 +85,7 @@ export default function lan3Nodes() {
     reserved('_clouduler_self_update_run', db.selfUpdate.run);
     reserved('_clouduler_self_update_check', { checked_at: db.now - 3600, tag: 'v0.9.10', error: null });
 
-    db.config.backup = { repo_url: 'git@git.example.com:homelab/clouduler-state.git', age_recipient: 'age1qyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqsxk7uzv', branch: 'main' };
+    db.config.backup = { repo_url: 'git@git.example.com:homelab/clouduler-state.git', age_recipient: 'age1qyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqszqgpqyqsxk7uzv', branch: 'main', require_signed_commits: false, allowed_signers: '' };
     db.gitBackup = {
       configured: true,
       deploy_public_key: 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExampleDeployKeyOnlyForDocsXXXXXXXXXXXX clouduler-git-backup',

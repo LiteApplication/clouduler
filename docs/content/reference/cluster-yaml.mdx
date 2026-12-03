@@ -445,6 +445,8 @@ The API token is a sealed secret set from **Settings > Network > Cloudflare DNS*
   {"key": "backup.repo_url", "type": "SSH URL", "reload": "live", "description": "Repository to push to. Clouduler generates its own deploy key for it.", "quirks": "Required when backup is set. Only ssh URLs: only ssh urls are supported (e.g. git@host:org/repo.git), not http(s)."},
   {"key": "backup.age_recipient", "type": "age1... public key", "reload": "live", "description": "Public key that secrets are re-encrypted to for the export. The private key stays outside Clouduler.", "quirks": "Required. Error: must be an age X25519 recipient, starting with age1."},
   {"key": "backup.branch", "type": "string", "default": "main", "reload": "live", "description": "Branch to push.", "quirks": "Must not be empty."},
+  {"key": "backup.require_signed_commits", "type": "bool", "default": "false", "reload": "live", "description": "A pull applies nothing unless every new commit since the last applied one is signed by a key in allowed_signers or by the cluster's own deploy key (which signs its exports).", "quirks": "Off by default: then write access to the repository equals cluster admin. See [Require signed commits](/docs/features/git-backup#require-signed-commits)."},
+  {"key": "backup.allowed_signers", "type": "text", "default": "empty", "reload": "live", "description": "Accepted signing keys: ssh public keys (one per line, e.g. from cat ~/.ssh/id_ed25519.pub) and/or armored PGP public key blocks (gpg --armor --export KEYID). PGP verification needs gpg on the node.", "quirks": "Required non-empty when require_signed_commits is on."},
 ]} />
 
 ### mcp

@@ -2,7 +2,7 @@ import { generateX25519Identity, identityToRecipient } from 'age-encryption';
 import { useEffect, useState } from 'react';
 import { api, ApiError } from '../../../api/client';
 import type { ClusterConfig, GitBackupStatus, GitBackupWebhookSecretStatus } from '../../../api/types';
-import { Tag } from '../../../ds';
+import { Tag, TextField as AreaField } from '../../../ds';
 import { Icon } from '../../../components/Icon';
 import { CheckboxField, TextField } from '../../../components/FormFields';
 import { GitBackupRollback } from './GitBackupRollback';
@@ -12,7 +12,27 @@ const DEFAULT_GIT_BACKUP: NonNullable<ClusterConfig['backup']> = {
   repo_url: '',
   age_recipient: '',
   branch: 'main',
+  require_signed_commits: false,
+  allowed_signers: '',
 };
+
+const SSH_SIGNING_COMMANDS = `# 1. Print the public key to paste into the box above
+cat ~/.ssh/id_ed25519.pub
+
+# 2. Make git sign your commits with it
+git config gpg.format ssh
+git config user.signingkey ~/.ssh/id_ed25519.pub
+git config commit.gpgsign true`;
+
+const GPG_SIGNING_COMMANDS = `# 1. Find your key id (the part after "ed25519/" or "rsa4096/" on the "sec" line)
+gpg --list-secret-keys --keyid-format=long
+
+# 2. Export the public key to paste into the box above
+gpg --armor --export <KEYID>
+
+# 3. Make git sign your commits with it
+git config user.signingkey <KEYID>
+git config commit.gpgsign true`;
 
 /** Generates a fresh age (X25519) keypair entirely client-side, downloads the
  *  private half as a file, and hands back the public recipient string to
@@ -119,6 +139,39 @@ export function GitBackupSection({ draft, setDraft, disabled }: SectionProps) {
             onChange={(branch) => set({ branch })}
             disabled={disabled}
           />
+          <CheckboxField
+            id="backup-require-signed"
+            label="Require signed commits on pull"
+            value={b.require_signed_commits}
+            onChange={(require_signed_commits) => set({ require_signed_commits })}
+            hint="Off: anyone who can push to the repository can change what the cluster runs."
+            help="When on, a pull applies nothing unless every new commit since the last applied one is signed by one of the keys below. The cluster signs its own exports with its deploy key and trusts that key automatically. Needs gpg installed on the nodes only for OpenPGP signatures; ssh signatures are checked in-process."
+            configKey="backup.require_signed_commits"
+            disabled={disabled}
+          />
+          {b.require_signed_commits && (
+            <>
+              <AreaField
+                label="Allowed signers"
+                multiline
+                mono
+                rows={6}
+                value={b.allowed_signers}
+                onChange={(e) => set({ allowed_signers: e.target.value })}
+                placeholder="ssh-ed25519 AAAA... you@laptop"
+                disabled={disabled}
+                hint="One ssh public key per line, and/or armored GPG public key blocks (backup.allowed_signers)."
+              />
+              <div className="field">
+                <span className="field-hint">
+                  Run these on your machine to get the public key and make git sign with it. For ssh signing:
+                </span>
+                <pre className="mono">{SSH_SIGNING_COMMANDS}</pre>
+                <span className="field-hint">For GPG signing:</span>
+                <pre className="mono">{GPG_SIGNING_COMMANDS}</pre>
+              </div>
+            </>
+          )}
           <GitBackupDeployKey />
         </>
       )}

@@ -380,11 +380,14 @@ async fn run_reconcile(state: &AppState, author: Option<(String, String)>) -> Re
     let author_owned = author;
     let (commit_oid, secret_cache) = tokio::task::spawn_blocking(move || {
         let _repo_guard = cl_backup::git::lock_repo();
-        let backup = cl_backup::git::GitBackup::open_or_init(
+        let mut backup = cl_backup::git::GitBackup::open_or_init(
             &dir,
             &backup_cfg.repo_url,
             &backup_cfg.branch,
         )?;
+        if backup_cfg.require_signed_commits {
+            backup = backup.with_ssh_signing(&private_key_pem)?;
+        }
         if let Err(e) = backup.seed_secret_cache(&mut secret_cache, &private_key_pem) {
             tracing::warn!(error = %e, "git backup: could not read committed secrets from the remote");
         }
@@ -597,6 +600,13 @@ fn pull_and_decide(
     }
 
     let candidate_commit = backup.repo().find_commit(candidate)?;
+    let signature_check = |backup: &cl_backup::git::GitBackup| {
+        if cfg.require_signed_commits {
+            check_signatures(backup, cfg, private_key_pem, dir, candidate, last_good_oid)
+        } else {
+            Ok(None)
+        }
+    };
 
     if let Some(good_oid) = last_good_oid {
         if let Ok(good_commit) = backup.repo().find_commit(good_oid) {
@@ -604,6 +614,16 @@ fn pull_and_decide(
                 return Ok(PullDecision::NoChange);
             }
         }
+    }
+
+    // Authenticity first: nothing below (parsing, validation) should run on an unauthenticated tree.
+    if let Some(reason) = signature_check(&backup)? {
+        let outcome =
+            backup.reject_and_restore(candidate, last_good_oid, &reason, private_key_pem, None)?;
+        return Ok(PullDecision::Rejected {
+            reason,
+            preserved_branch: outcome.preserved_branch,
+        });
     }
 
     // With no known good commit the candidate's parent is the baseline, so a lost status entry
@@ -655,6 +675,38 @@ fn pull_and_decide(
                 preserved_branch: outcome.preserved_branch,
             })
         }
+    }
+}
+
+/// With `require_signed_commits` on: the reason to reject, if any commit in `last_good..candidate`
+/// (just `candidate` without a usable baseline) lacks a valid signature from `allowed_signers` or
+/// the cluster's own deploy key (which signs its exports). A misconfigured keyring or a missing
+/// `gpg` is also a rejection, so the reason reaches the last-pull status instead of a log line.
+fn check_signatures(
+    backup: &cl_backup::git::GitBackup,
+    cfg: &cl_config::GitBackupConfig,
+    private_key_pem: &str,
+    dir: &Path,
+    candidate: git2::Oid,
+    last_good_oid: Option<git2::Oid>,
+) -> cl_backup::Result<Option<String>> {
+    let prefix = "require_signed_commits is on: ";
+    let mut signers = match cl_backup::signing::AllowedSigners::parse(&cfg.allowed_signers) {
+        Ok(s) => s,
+        Err(e) => return Ok(Some(format!("{prefix}backup.allowed_signers: {e}"))),
+    };
+    signers.add_ssh(cl_backup::signing::public_of(private_key_pem)?);
+    let gnupg_home = dir.with_file_name("git-backup-gnupg");
+    match cl_backup::signing::verify_range(
+        backup.repo(),
+        candidate,
+        last_good_oid,
+        &signers,
+        &gnupg_home,
+    ) {
+        Ok(reason) => Ok(reason.map(|r| format!("{prefix}{r}"))),
+        Err(cl_backup::BackupError::Signing(m)) => Ok(Some(format!("{prefix}{m}"))),
+        Err(e) => Err(e),
     }
 }
 
@@ -1000,7 +1052,11 @@ async fn run_rollback(
     let spec = commit.to_string();
     let new_head = tokio::task::spawn_blocking(move || {
         let _repo_guard = cl_backup::git::lock_repo();
-        let backup = cl_backup::git::GitBackup::open_or_init(&dir, &cfg.repo_url, &cfg.branch)?;
+        let mut backup =
+            cl_backup::git::GitBackup::open_or_init(&dir, &cfg.repo_url, &cfg.branch)?;
+        if cfg.require_signed_commits {
+            backup = backup.with_ssh_signing(&pem)?;
+        }
         backup.rollback(&spec, &pem, Some((author.0.as_str(), author.1.as_str())))
     })
     .await

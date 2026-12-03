@@ -113,6 +113,16 @@ pub struct GitBackupConfig {
     pub age_recipient: String,
     #[serde(default = "default_backup_branch")]
     pub branch: String,
+    /// When true, a pull applies nothing unless every new commit between the last applied commit
+    /// and the branch tip is signed by a key in `allowed_signers`. Off by default: then anyone with
+    /// write access to the repository can change what the cluster runs. The cluster signs its own
+    /// exports with its deploy key and trusts that key automatically.
+    #[serde(default)]
+    pub require_signed_commits: bool,
+    /// The public keys whose commit signatures are accepted, pasted as text: one ssh public key per
+    /// line (git `gpg.format=ssh`) and/or armored OpenPGP public key blocks.
+    #[serde(default)]
+    pub allowed_signers: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
