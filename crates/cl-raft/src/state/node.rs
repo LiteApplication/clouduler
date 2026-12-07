@@ -53,6 +53,15 @@ impl ClusterState {
             Request::UpsertNode(node) => {
                 self.removed.remove(&node.id);
                 self.nodes.insert(node.name.clone(), node.clone());
+                // A node that stopped implementing a drive (a replicated drive turned served, or
+                // dropped from its config) is no replica of that drive's volumes any more: nothing
+                // syncs there, so the entry would read as "behind" forever. The primary keeps its
+                // own, which health reports instead.
+                for volume in self.volumes.values_mut() {
+                    if volume.primary != node.name && !node.implements(&volume.id.drive) {
+                        volume.replicas.remove(&node.name);
+                    }
+                }
                 Ok(())
             }
 

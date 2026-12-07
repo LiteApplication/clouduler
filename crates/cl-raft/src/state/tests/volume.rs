@@ -217,3 +217,31 @@ fn volumes_only_live_on_implementing_nodes() {
         .unwrap()
         .contains("does not implement drive bulk"));
 }
+
+#[test]
+fn a_node_that_stops_implementing_a_drive_stops_being_a_replica() {
+    let mut state = cluster();
+    let id = VolumeId::new("fast", "data");
+    state.apply(&Request::UpsertVolume {
+        id: id.clone(),
+        primary: "n1".into(),
+    });
+    state.apply(&Request::SetVolumeReplica {
+        id: id.clone(),
+        node: "n2".into(),
+        generation: 1,
+    });
+    state.apply(&Request::TouchVolume {
+        id: id.clone(),
+        primary: "n1".into(),
+    });
+    assert!(state.volumes[&id].replicas.contains_key("n2"));
+
+    state.apply(&Request::UpsertNode(node("n2", &[])));
+    assert_eq!(state.volumes[&id].replicas.keys().collect::<Vec<_>>(), ["n1"]);
+    assert!(state.replicas_behind(&id).is_empty());
+
+    // The primary keeps its entry even without the drive: health reports that case.
+    state.apply(&Request::UpsertNode(node("n1", &[])));
+    assert!(state.volumes[&id].replicas.contains_key("n1"));
+}
