@@ -440,6 +440,21 @@ export function Updates() {
     }
   }
 
+  /** Move a pin the container is not on to the digest it runs: no pull, no restart. */
+  async function repin(id: string) {
+    setBusy(id);
+    setError(null);
+    setResults(null);
+    try {
+      setResults(await api.repinUpdates([id]));
+      await load();
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : String(e));
+    } finally {
+      setBusy(null);
+    }
+  }
+
   /** Start updates. The server answers once every instance is queued in the
    *  replicated update record and rolls through them from there (one download
    *  and one restart at a time per node). The ids are always sent explicitly:
@@ -580,7 +595,7 @@ export function Updates() {
             <AutoUpdateNote row={row} now={now} />
             {status === 'drift' && (
               <Link className="lnk sub" to={`/instances/${encodeURIComponent(row.id)}`}>
-                Redeploy to apply the pin
+                Redeploy to apply the pin, or repin to what runs
               </Link>
             )}
           </span>
@@ -606,6 +621,11 @@ export function Updates() {
               <span className="wl-danger" title={update.error}>
                 <Icon name="x" size={14} /> Failed
               </span>
+            )}
+            {status === 'drift' && (
+              <Button variant="ghost" icon="lock" label={`Move the pin of ${row.id} to the running digest`} title="The registry serves what runs: record it as the pin, without redeploying" disabled={busy !== null} onClick={() => void repin(row.id)}>
+                Repin
+              </Button>
             )}
             {status === 'update' && (
               <Button variant="ghost" icon={failedVisible ? 'refresh' : 'download'} label={`${failedVisible ? 'Retry' : 'Update'} ${row.id}`} disabled={busy === row.id || busy === 'bulk'} onClick={() => void startUpdate([row.id])}>

@@ -37,6 +37,7 @@ pub fn router() -> Router<AppState> {
         .route("/api/updates", get(list))
         .route("/api/updates/refresh", post(refresh))
         .route("/api/updates/pin", post(pin))
+        .route("/api/updates/repin", post(repin))
         .route("/api/updates/apply", post(apply))
         // Node-to-node only: one node's answer about its own containers.
         .route("/api/updates/internal/scan", get(internal_scan))
@@ -472,24 +473,58 @@ struct BulkResult {
 /// Only pins instances with no pin yet: repointing a deliberate pin at whatever is running
 /// would undo a rollback. Unknown running digests are skipped.
 async fn pin(
+    admin: RequireAdmin,
+    state: State<AppState>,
+    body: Option<Json<InstanceSelection>>,
+) -> Result<Json<Vec<BulkResult>>, ApiError> {
+    pin_rows(admin, state, body, false).await
+}
+
+/// Moves an existing pin that the container is not on to the digest it runs, without a
+/// redeploy. Only when the registry agrees with what runs; otherwise it is an update. Only instances the caller names: an empty list would silently undo every
+/// deliberate pin, so it selects nothing.
+async fn repin(
+    admin: RequireAdmin,
+    state: State<AppState>,
+    body: Option<Json<InstanceSelection>>,
+) -> Result<Json<Vec<BulkResult>>, ApiError> {
+    pin_rows(admin, state, body, true).await
+}
+
+async fn pin_rows(
     _admin: RequireAdmin,
     State(state): State<AppState>,
     body: Option<Json<InstanceSelection>>,
+    repin: bool,
 ) -> Result<Json<Vec<BulkResult>>, ApiError> {
     let selection = body.map(|Json(b)| b).unwrap_or_default();
     let wanted: BTreeSet<String> = selection.instances.into_iter().collect();
+    if repin && wanted.is_empty() {
+        return Ok(Json(Vec::new()));
+    }
 
     let mut results = Vec::new();
     for row in rows(&state).await {
-        if row.pinned_digest.is_some() {
+        // Pin: only the unpinned. Repin: only pins the container is not on.
+        if repin != row.pin_drift || (!repin && row.pinned_digest.is_some()) {
             continue;
         }
         if !wanted.is_empty() && !wanted.contains(&row.id) {
             continue;
         }
-        let Some(digest) = row.running_digest else {
+        let Some(digest) = row.running_digest.clone() else {
             continue;
         };
+        // A registry serving another digest is an update, not a repin: that goes through
+        // `apply` (pull, restart, pin) like any other.
+        if repin && row.latest_digest.as_ref().is_some_and(|latest| *latest != digest) {
+            results.push(BulkResult {
+                id: row.id,
+                ok: false,
+                error: Some("the registry serves a newer digest: update it instead".to_string()),
+            });
+            continue;
+        }
         let Ok(instance) = row.id.parse::<InstanceId>() else {
             continue;
         };

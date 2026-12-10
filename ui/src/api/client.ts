@@ -326,6 +326,8 @@ export const api = {
   listUpdates: () => get<UpdateRow[]>('/api/updates'),
   refreshUpdates: () => post<{ started: boolean }>('/api/updates/refresh', {}),
   pinUpdates: (instances?: string[]) => post<BulkResult[]>('/api/updates/pin', { instances: instances ?? [] }),
+  // Moves a pin the container is not on to the digest it runs, no redeploy (only when the registry serves that same digest).
+  repinUpdates: (instances: string[]) => post<BulkResult[]>('/api/updates/repin', { instances }),
   // Answers 202 as soon as the work is scheduled: a pull takes far longer
   // than any http timeout allows, so the response says what was accepted and
   // progress is watched through the instance list (`pulling` -> `running`).

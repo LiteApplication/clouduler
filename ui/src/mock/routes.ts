@@ -922,6 +922,16 @@ export function buildHttpRoutes(): HttpRoute[] {
         return { id, ok: true };
       });
     }),
+    route('POST', '/api/updates/repin', ({ db, body }): BulkResult[] => {
+      const ids: string[] = Array.isArray(body?.instances) ? body.instances : [];
+      return ids.map((id) => {
+        const row = db.updates.find((u) => u.id === id);
+        if (!row) return { id, ok: false, error: 'unknown instance' };
+        row.pinned_digest = row.running_digest;
+        row.pin_drift = false;
+        return { id, ok: true };
+      });
+    }),
     route('POST', '/api/updates/apply', ({ db, body }) => {
       const ids: string[] = Array.isArray(body?.instances) && body.instances.length
         ? body.instances

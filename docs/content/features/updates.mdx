@@ -209,7 +209,7 @@ Three different digests (the fingerprint of an exact image build) are involved:
 - **Running.** The digest behind the image the container actually runs. When the image carries several digests and one of them is what the registry serves, that one is shown, so a current image never reads as behind.
 - **Latest.** What the registry serves now for the declared tag.
 
-A container is **behind** only when both Running and Latest are known and differ. A locally built image, or a registry that did not answer, is shown as **Unknown**, never as behind. A container whose running digest differs from its pin is **Not on its pin**; fix that by redeploying, not by pulling.
+A container is **behind** only when both Running and Latest are known and differ. A locally built image, or a registry that did not answer, is shown as **Unknown**, never as behind. A container whose running digest differs from its pin is **Not on its pin**; fix that by redeploying, not by pulling, or press **Repin** to record the running digest as the pin without restarting anything (when the registry serves a different digest the row is **Update available** instead, and updating pulls, restarts and re-pins like any other update).
 
 Applying an update:
 
@@ -248,7 +248,7 @@ Open **Updates** (`/updates`, page title **Image updates**).
 - **Update all behind (N)** updates every container marked behind. A row's **Update** button updates one; it reads **Retry** after a failure.
 - **Pin digests (N)** records what each unpinned container runs as its pin, so it cannot drift on a later restart. Containers that are already pinned are never re-pinned.
 - Filter chips: **All**, **Behind**, **Off pin**, **Unknown**, **Up to date**, plus a text filter.
-- Table columns: **Container**, **Node**, **Status**, **Running to latest** and **Action**. Status shows **Update available**, **Not on its pin** ("Redeploy to apply the pin"), **Unknown** (with the registry error and an **Add registry login** link when it looks like authentication) or **Up to date**. During an update it shows `Queued`, `Downloading`, `Stopping the old one`, `Starting the new one`, `Started` or `Waiting for the health check`, with `step N of 4`.
+- Table columns: **Container**, **Node**, **Status**, **Running to latest** and **Action**. Status shows **Update available**, **Not on its pin** ("Redeploy to apply the pin", with a **Repin** action), **Unknown** (with the registry error and an **Add registry login** link when it looks like authentication) or **Up to date**. During an update it shows `Queued`, `Downloading`, `Stopping the old one`, `Starting the new one`, `Started` or `Waiting for the health check`, with `step N of 4`.
 - A service with `auto_update` shows an extra line under its status: `Auto-update (delay 24h): auto-applies in 5 hours`, `auto-applying`, `auto-applied`, `failed, not retried for this image (<error>)`, or for notify mode `Auto-update: notify: notified`.
 - While updating, a panel reads `Updating N of M`. It is safe to leave the page. A failure banner `N update(s) failed` offers **Retry failed**.
 - **Manage registry accounts** stores logins for private registries. See [Private registries](/docs/guides/private-registries).
