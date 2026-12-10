@@ -835,10 +835,7 @@ mod tests {
         // Host rules are tried in priority order and the first suppress/lookup
         // pair whose table has a route wins, so the /32 (rank 0) must come
         // before the /24 that contains it, and both before the main table.
-        let ranks = routing_ranks([
-            ("lan24", 24),
-            ("host", 32),
-        ]);
+        let ranks = routing_ranks([("lan24", 24), ("host", 32)]);
         assert_eq!(ranks["host"], 0);
         assert_eq!(ranks["lan24"], 1);
         assert!(SUPPRESS_PRIORITY + 2 * ranks["host"] < SUPPRESS_PRIORITY + 2 * ranks["lan24"]);
@@ -846,12 +843,7 @@ mod tests {
 
     #[test]
     fn ranks_put_longer_prefixes_first_and_default_last() {
-        let ranks = routing_ranks([
-            ("wide", 10),
-            ("all", 0),
-            ("narrow", 24),
-            ("also-wide", 10),
-        ]);
+        let ranks = routing_ranks([("wide", 10), ("all", 0), ("narrow", 24), ("also-wide", 10)]);
         assert_eq!(ranks["narrow"], 0);
         assert_eq!(ranks["also-wide"], 1);
         assert_eq!(ranks["wide"], 2);

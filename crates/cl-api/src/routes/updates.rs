@@ -517,7 +517,12 @@ async fn pin_rows(
         };
         // A registry serving another digest is an update, not a repin: that goes through
         // `apply` (pull, restart, pin) like any other.
-        if repin && row.latest_digest.as_ref().is_some_and(|latest| *latest != digest) {
+        if repin
+            && row
+                .latest_digest
+                .as_ref()
+                .is_some_and(|latest| *latest != digest)
+        {
             results.push(BulkResult {
                 id: row.id,
                 ok: false,

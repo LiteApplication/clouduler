@@ -811,11 +811,15 @@ impl Scheduler {
                 Ok(response) if response.error.is_none() => {
                     unpinned.insert(id.clone());
                 }
-                Ok(response) => warn!(instance = %id, error = ?response.error, "could not drop a pin"),
+                Ok(response) => {
+                    warn!(instance = %id, error = ?response.error, "could not drop a pin")
+                }
                 Err(e) => warn!(instance = %id, error = %e, "could not drop a pin"),
             }
         }
-        actions.retain(|a| !matches!(a, Action::Create(id) | Action::Start(id) if unpinned.contains(id)));
+        actions.retain(
+            |a| !matches!(a, Action::Create(id) | Action::Start(id) if unpinned.contains(id)),
+        );
     }
 
     /// An instance pinned to an image digest that this node does not hold, while another node

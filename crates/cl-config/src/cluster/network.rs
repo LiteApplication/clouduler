@@ -185,7 +185,11 @@ impl ContainerView<'_> {
 
     /// The longest routed prefix, which ranks the network among the others.
     pub fn longest_prefix(&self) -> u8 {
-        self.subnets.iter().map(|s| s.prefix_len()).max().unwrap_or(0)
+        self.subnets
+            .iter()
+            .map(|s| s.prefix_len())
+            .max()
+            .unwrap_or(0)
     }
 }
 

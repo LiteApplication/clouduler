@@ -90,7 +90,9 @@ impl ClusterConfig {
                 {
                     return Err(ConfigError::invalid(
                         format!("{at}.subnets"),
-                        format!("{bad} is not an IPv4 subnet; a container network routes IPv4 only"),
+                        format!(
+                            "{bad} is not an IPv4 subnet; a container network routes IPv4 only"
+                        ),
                     ));
                 }
                 let routed = net.routed_subnets();
@@ -346,7 +348,10 @@ fn check_subnet_presence(name: &str, net: &Network) -> Result<()> {
     if net.kind != NetworkKind::Container && !net.subnets.is_empty() {
         return Err(ConfigError::invalid(
             format!("{at}.subnets"),
-            format!("a {} network must not declare subnets; only a container network does", net.kind),
+            format!(
+                "a {} network must not declare subnets; only a container network does",
+                net.kind
+            ),
         ));
     }
     match (net.kind.is_subnetted(), net.subnet) {
