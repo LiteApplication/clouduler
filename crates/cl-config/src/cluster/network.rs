@@ -223,11 +223,25 @@ impl ClusterConfig {
     /// The network `ip` is a client of: the subnetted network whose subnet
     /// holds it, else the first public network for a globally routable
     /// address. `None` for anything else (loopback, an unknown private range).
+    ///
+    /// The longest prefix wins: a container network that lets its router side
+    /// reach the proxy and whose range lies inside a subnetted network's
+    /// subnet claims its own addresses (a `/32` inside a private `/24`),
+    /// the rest of the `/24` stays with the private network.
     pub fn client_network(&self, ip: std::net::IpAddr) -> Option<&str> {
         let subnetted = self
             .networks
             .iter()
-            .find(|(name, net)| net.kind.is_subnetted() && self.ip_in_network(name, ip));
+            .filter(|(name, net)| net.kind.is_subnetted() && self.ip_in_network(name, ip))
+            .max_by_key(|(_, net)| net.subnet.map_or(0, |s| s.prefix_len()));
+        let subnetted = match (subnetted, self.container_client_network(ip)) {
+            (Some((_, net)), Some((ctn, len)))
+                if len > net.subnet.map_or(0, |s| s.prefix_len()) =>
+            {
+                return Some(ctn)
+            }
+            (subnetted, _) => subnetted,
+        };
         subnetted
             .or_else(|| {
                 self.networks.iter().find(|(name, net)| {
@@ -235,20 +249,21 @@ impl ClusterConfig {
                 })
             })
             .map(|(name, _)| name.as_str())
-            .or_else(|| self.container_client_network(ip))
+            .or_else(|| self.container_client_network(ip).map(|(name, _)| name))
     }
 
     /// The container network whose routed range holds `ip`, for one that
     /// lets its router side reach the reverse proxy: those peers are served
     /// like a private network's clients. A default-route network
     /// (`0.0.0.0/0`) claims no client, since it would claim everyone.
-    fn container_client_network(&self, ip: std::net::IpAddr) -> Option<&str> {
+    fn container_client_network(&self, ip: std::net::IpAddr) -> Option<(&str, u8)> {
         let std::net::IpAddr::V4(ip) = ip.to_canonical() else {
             return None;
         };
         self.container_networks()
-            .find(|(_, c)| c.proxy && c.subnet.prefix_len() > 0 && c.subnet.contains(&ip))
-            .map(|(name, _)| name.as_str())
+            .filter(|(_, c)| c.proxy && c.subnet.prefix_len() > 0 && c.subnet.contains(&ip))
+            .max_by_key(|(_, c)| c.subnet.prefix_len())
+            .map(|(name, c)| (name.as_str(), c.subnet.prefix_len()))
     }
 
     /// The container networks the client DNS server answers for, and so

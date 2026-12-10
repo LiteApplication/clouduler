@@ -819,6 +819,20 @@ mod tests {
     }
 
     #[test]
+    fn a_host_route_inside_a_larger_container_range_evaluates_first() {
+        // Host rules are tried in priority order and the first suppress/lookup
+        // pair whose table has a route wins, so the /32 (rank 0) must come
+        // before the /24 that contains it, and both before the main table.
+        let ranks = routing_ranks([
+            ("lan24", net("192.168.1.0/24")),
+            ("host", net("192.168.1.100/32")),
+        ]);
+        assert_eq!(ranks["host"], 0);
+        assert_eq!(ranks["lan24"], 1);
+        assert!(SUPPRESS_PRIORITY + 2 * ranks["host"] < SUPPRESS_PRIORITY + 2 * ranks["lan24"]);
+    }
+
+    #[test]
     fn ranks_put_longer_prefixes_first_and_default_last() {
         let ranks = routing_ranks([
             ("wide", net("100.64.0.0/10")),

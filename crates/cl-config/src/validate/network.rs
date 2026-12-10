@@ -203,9 +203,32 @@ impl ClusterConfig {
             Ok(())
         };
         for (other_name, other) in &self.networks {
-            if let (true, Some(ipnet::IpNet::V4(v4))) = (other.kind.is_subnetted(), other.subnet) {
-                inside(v4, &format!("the subnet of network {other_name}"))?;
+            let Some(ipnet::IpNet::V4(v4)) = other.subnet else {
+                continue;
+            };
+            if !other.kind.is_subnetted() {
+                continue;
             }
+            // A strictly smaller range inside an unmanaged private network is
+            // allowed (longest prefix wins) as long as it holds no node
+            // address, which would otherwise be routed through the router.
+            if other.kind == NetworkKind::Private && !other.managed && v4.contains(&routed) {
+                if v4 == routed {
+                    return Err(bad_subnet(format!(
+                        "{routed} is the same as the subnet of network {other_name}"
+                    )));
+                }
+                let taken = self.nodes.iter().find(|(_, node)| {
+                    matches!(node.ip_on(other_name), Some(std::net::IpAddr::V4(ip)) if routed.contains(&ip))
+                });
+                if let Some((node, _)) = taken {
+                    return Err(bad_subnet(format!(
+                        "{routed} contains the address of node {node} on network {other_name}"
+                    )));
+                }
+                continue;
+            }
+            inside(v4, &format!("the subnet of network {other_name}"))?;
         }
         for (octet, what) in [
             (244u8, "the overlay pool"),

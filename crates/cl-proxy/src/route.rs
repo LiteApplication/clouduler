@@ -37,6 +37,11 @@ pub struct RouteOptions {
     /// networks that reach it. Empty for a public network, which is
     /// reachable from anywhere.
     pub allowed_subnets: Vec<IpNet>,
+    /// Ranges that sit inside an allowed subnet but belong to a network that
+    /// may not reach this route's (a container network's `/32` inside a
+    /// private `/24`). The longest prefix decides: a peer in one of these is
+    /// refused unless an allowed subnet at least as specific holds it too.
+    pub denied_subnets: Vec<IpNet>,
     /// Additional subnets a client may connect from even when outside
     /// `allowed_subnets`: the overlay subnets of every stack published on
     /// this route's network. A same-node client and backend on that network

@@ -494,12 +494,17 @@ fn gate_by_network(
     if route.options.allowed_subnets.is_empty() {
         return None;
     }
-    if via_router
-        || route
-            .options
-            .allowed_subnets
+    let longest = |subnets: &[ipnet::IpNet]| {
+        subnets
             .iter()
-            .any(|s| s.contains(&peer.ip()))
+            .filter(|s| s.contains(&peer.ip()))
+            .map(|s| s.prefix_len())
+            .max()
+    };
+    let allowed = longest(&route.options.allowed_subnets);
+    let denied = longest(&route.options.denied_subnets);
+    if via_router
+        || allowed.is_some_and(|a| denied.is_none_or(|d| a >= d))
         || route
             .options
             .trusted_overlay_subnets
@@ -1184,6 +1189,27 @@ mod tests {
         assert!(gate_by_network(&route, router_peer, None).is_some());
         // An in-subnet peer still passes on its own.
         assert!(gate_by_network(&route, "192.168.1.7:1".parse().unwrap(), None).is_none());
+    }
+
+    #[test]
+    fn a_carved_out_range_is_refused_by_longest_prefix() {
+        let lan: ipnet::IpNet = "192.168.1.0/24".parse().unwrap();
+        let host: ipnet::IpNet = "192.168.1.100/32".parse().unwrap();
+        let denied = gated_route(RouteOptions {
+            allowed_subnets: vec![lan],
+            denied_subnets: vec![host],
+            ..RouteOptions::permissive()
+        });
+        assert!(gate_by_network(&denied, "192.168.1.99:1".parse().unwrap(), None).is_none());
+        assert!(gate_by_network(&denied, "192.168.1.100:1".parse().unwrap(), None).is_some());
+        // A network that reaches the route lists its /32 as allowed, which is
+        // as specific as the carve-out, so it passes.
+        let admitted = gated_route(RouteOptions {
+            allowed_subnets: vec![lan, host],
+            denied_subnets: vec![host],
+            ..RouteOptions::permissive()
+        });
+        assert!(gate_by_network(&admitted, "192.168.1.100:1".parse().unwrap(), None).is_none());
     }
 
     #[test]
