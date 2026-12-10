@@ -57,7 +57,37 @@ fn allowed_subnets(cfg: &ClusterConfig, network: &str) -> Vec<IpNet> {
             out.extend(other.subnet);
         }
     }
+    out.extend(carved_container_subnets(cfg, network, true));
     out
+}
+
+/// Container networks whose routed range lies strictly inside a subnetted
+/// network's subnet (a `/32` inside a private `/24`) and that let their
+/// router side reach the proxy, so `ClusterConfig::client_network` classifies
+/// their addresses as the container network's, the longest prefix. With
+/// `reaching` they are the ones that reach `network`, otherwise the ones
+/// that do not: those ranges must be carved out of an allowed subnet.
+fn carved_container_subnets(cfg: &ClusterConfig, network: &str, reaching: bool) -> Vec<IpNet> {
+    cfg.container_networks()
+        .filter(|(name, c)| c.proxy && cfg.reaches(name, network) == reaching)
+        .flat_map(|(_, c)| c.subnets)
+        .filter(|sub| {
+            sub.prefix_len() > 0
+                && cfg.networks.values().any(|n| {
+                    n.kind.is_subnetted()
+                        && matches!(n.subnet, Some(IpNet::V4(s)) if s.contains(sub) && s != *sub)
+                })
+        })
+        .map(IpNet::V4)
+        .collect()
+}
+
+/// The ranges `allowed_subnets` must not admit for a route on `network`.
+fn denied_subnets(cfg: &ClusterConfig, network: &str) -> Vec<IpNet> {
+    match cfg.networks.get(network) {
+        Some(net) if net.kind.is_subnetted() => carved_container_subnets(cfg, network, false),
+        _ => Vec::new(),
+    }
 }
 
 /// `network` plus every other network that reaches it, the networks whose
@@ -744,6 +774,7 @@ fn routes_for(cfg: &ClusterConfig, state: &ClusterState) -> Vec<Route> {
                     response_timeout: entry.response_timeout,
                     http2: entry.http2,
                     allowed_subnets: allowed_subnets(cfg, &entry.network),
+                    denied_subnets: denied_subnets(cfg, &entry.network),
                     trusted_overlay_subnets: trusted_overlay_subnets(cfg, state, &entry.network),
                     local_clients: local_clients(cfg, state, &entry.network),
                     network: Some(entry.network.clone()),
@@ -786,6 +817,7 @@ fn redirect_routes_for(cfg: &ClusterConfig, state: &ClusterState) -> Vec<Route> 
             )
             .with_options(RouteOptions {
                 allowed_subnets: allowed_subnets(cfg, &rule.network),
+                denied_subnets: denied_subnets(cfg, &rule.network),
                 trusted_overlay_subnets: trusted_overlay_subnets(cfg, state, &rule.network),
                 local_clients: local_clients(cfg, state, &rule.network),
                 network: Some(rule.network.clone()),
@@ -833,6 +865,7 @@ fn dashboard_route(cfg: &ClusterConfig, state: &ClusterState) -> Option<Route> {
             // large, and the event stream never returns headers late but does
             // stay open indefinitely.
             allowed_subnets: allowed_subnets(cfg, &cfg.web.network),
+            denied_subnets: denied_subnets(cfg, &cfg.web.network),
             // A client (e.g. an MCP client container) on the node serving the
             // dashboard reaches the proxy with its raw overlay address, which
             // is outside `allowed_subnets`; see `trusted_overlay_subnets`.
@@ -898,6 +931,7 @@ async fn static_backend_routes(cfg: &ClusterConfig, state: &ClusterState) -> Vec
                 response_timeout: entry.response_timeout,
                 http2: false,
                 allowed_subnets: allowed_subnets(cfg, &entry.network),
+                denied_subnets: denied_subnets(cfg, &entry.network),
                 trusted_overlay_subnets: trusted_overlay_subnets(cfg, state, &entry.network),
                 local_clients: local_clients(cfg, state, &entry.network),
                 network: Some(entry.network.clone()),

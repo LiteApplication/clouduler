@@ -174,7 +174,6 @@ fn container_subnet_may_not_sit_inside_the_underlay() {
     for bad in [
         "10.10.0.0/24",
         "10.10.0.128/25",
-        "192.168.1.0/28",
         "10.244.3.0/24",
         "10.244.0.0/16",
         "10.245.1.0/24",
@@ -187,6 +186,57 @@ fn container_subnet_may_not_sit_inside_the_underlay() {
     for ok in ["0.0.0.0/0", "10.0.0.0/8", "192.168.0.0/16", "172.16.0.0/12"] {
         with_container_at(ok, CTN_OK).unwrap_or_else(|e| panic!("{ok}: {e}"));
     }
+}
+
+#[test]
+fn container_subnet_may_sit_inside_a_private_subnet() {
+    // n1 is 192.168.1.1 on lan.
+    let cfg = with_container_at(
+        "192.168.1.100/32",
+        "      stack: ts\n      service: ts\n      proxy: true\n",
+    )
+    .expect("a /32 inside a private /24 is fine");
+    assert_eq!(
+        cfg.networks["ctn"].subnet,
+        Some("192.168.1.100/32".parse().unwrap())
+    );
+    with_container_at("192.168.1.128/25", CTN_OK).expect("a smaller range is fine");
+
+    let err = |subnet: &str| with_container_at(subnet, CTN_OK).unwrap_err().to_string();
+    assert!(err("192.168.1.0/24").contains("same as the subnet of network lan"));
+    assert!(err("192.168.1.1/32").contains("contains the address of node n1"));
+    assert!(err("192.168.1.0/28").contains("contains the address of node n1"));
+    // The internal network stays off limits.
+    assert!(err("10.10.0.1/32").contains("lies inside"));
+}
+
+#[test]
+fn the_longest_prefix_decides_which_network_a_client_is_on() {
+    let ctn_block = "      stack: ts\n      service: ts\n      proxy: true\n";
+    let cfg = with_container_at("192.168.1.100/32", ctn_block).unwrap();
+    let who = |ip: &str| cfg.client_network(ip.parse().unwrap());
+    assert_eq!(who("192.168.1.100"), Some("ctn"));
+    assert_eq!(who("192.168.1.99"), Some("lan"));
+    assert_eq!(who("::ffff:192.168.1.100"), Some("ctn"));
+    assert_eq!(who("10.10.0.7"), Some("tailscale"));
+
+    // A wider container range does not take over the private network's.
+    let cfg = with_container_at("192.168.0.0/16", ctn_block).unwrap();
+    assert_eq!(
+        cfg.client_network("192.168.1.99".parse().unwrap()),
+        Some("lan")
+    );
+    assert_eq!(
+        cfg.client_network("192.168.7.1".parse().unwrap()),
+        Some("ctn")
+    );
+
+    // Without `proxy` a container network claims no client.
+    let cfg = with_container_at("192.168.1.100/32", CTN_OK).unwrap();
+    assert_eq!(
+        cfg.client_network("192.168.1.100".parse().unwrap()),
+        Some("lan")
+    );
 }
 
 #[test]
@@ -309,10 +359,7 @@ fn a_container_network_may_route_several_disjoint_ranges() {
 fn every_routed_range_is_checked_and_subnets_are_container_only() {
     let err = parse(&[(
         WAN_ANCHOR,
-        &format!("{WAN_ANCHOR}\n  ctn: {{ type: container, subnets: [100.64.0.0/10, 192.168.1.128/25], container: {{ stack: a, service: b }} }}"),
-    ), (
-        LAN_LINE,
-        LAN_LINE,
+        &format!("{WAN_ANCHOR}\n  ctn: {{ type: container, subnets: [100.64.0.0/10, 10.10.0.128/25], container: {{ stack: a, service: b }} }}"),
     )])
     .unwrap_err()
     .to_string();
