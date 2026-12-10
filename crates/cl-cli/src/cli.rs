@@ -823,6 +823,17 @@ pub enum SecretCommand {
         #[arg(long, add = ArgValueCompleter::new(completion::node_names))]
         via: Option<String>,
     },
+    /// Delete a secret from the cluster. Refused while a stack still uses it
+    /// or something else in the cluster owns it; remove it from the stack's
+    /// `secrets:` list first.
+    #[command(visible_alias = "remove")]
+    Delete {
+        /// Name of the secret. It must already exist.
+        name: String,
+        /// Node to submit through. Defaults to any manager in the config.
+        #[arg(long, add = ArgValueCompleter::new(completion::node_names))]
+        via: Option<String>,
+    },
     /// List the secrets stored in the cluster. Values are never shown.
     List {
         #[arg(long, add = ArgValueCompleter::new(completion::node_names))]

@@ -209,6 +209,9 @@ async fn main() -> Result<()> {
                 )
                 .await
             }
+            SecretCommand::Delete { name, via } => {
+                cl_cli::secret::delete(&cfg, &name, via.as_deref()).await
+            }
             SecretCommand::List { via } => cl_cli::secret::list(&cfg, via.as_deref()).await,
         },
         Command::Registry { command } => match command {

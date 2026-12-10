@@ -207,6 +207,27 @@ async fn restart_users(cfg: &ClusterConfig, name: &str, via: Option<&str>) -> Re
     Ok(())
 }
 
+/// Delete a secret. The cluster refuses while a stack or other object still
+/// uses it, and the message names the user.
+pub async fn delete(cfg: &ClusterConfig, name: &str, via: Option<&str>) -> Result<()> {
+    let client = client_for(cfg, via)?;
+    let state = client.state().await.map_err(|e| anyhow!("{e}"))?;
+    if !state.secrets.contains_key(name) {
+        bail!("no secret named {name}");
+    }
+    let response = client
+        .submit(Request::RemoveSecret {
+            name: name.to_string(),
+        })
+        .await
+        .map_err(|e| anyhow!("{e}"))?;
+    if let Some(error) = response.error {
+        bail!("cluster refused to delete {name}: {error}");
+    }
+    println!("deleted {name}");
+    Ok(())
+}
+
 pub async fn list(cfg: &ClusterConfig, via: Option<&str>) -> Result<()> {
     let state = client_for(cfg, via)?
         .state()
