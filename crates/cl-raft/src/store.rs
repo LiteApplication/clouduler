@@ -570,7 +570,7 @@ impl RaftLogStorage<TypeConfig> for LogStore {
 
     async fn save_committed(&mut self, committed: Option<LogId>) -> Result<(), StorageError> {
         let db = self.db.clone();
-        blocking(move || write_meta(&db, KEY_COMMITTED, &committed)).await
+        blocking(move || write_meta_eventual(&db, KEY_COMMITTED, &committed)).await
     }
 
     async fn read_committed(&mut self) -> Result<Option<LogId>, StorageError> {
@@ -660,7 +660,7 @@ impl StateMachineStore {
         // Cheap: `data` is an Arc, so this copies a pointer. The caller holds the write
         // lock across this await, so nothing mutates (and un-shares) it meanwhile.
         let sm = sm.clone();
-        blocking(move || write_meta(&db, KEY_STATE_MACHINE, &sm)).await
+        blocking(move || write_meta_eventual(&db, KEY_STATE_MACHINE, &sm)).await
     }
 }
 
@@ -897,6 +897,29 @@ fn read_meta(db: &Database, key: &str) -> Result<Option<Vec<u8>>, StorageError> 
 fn write_meta<T: Serialize>(db: &Database, key: &str, value: &T) -> Result<(), StorageError> {
     let encoded = encode(value)?;
     let txn = db.begin_write().map_err(write_err)?;
+    {
+        let mut table = txn.open_table(META).map_err(write_err)?;
+        table.insert(key, encoded.as_slice()).map_err(write_err)?;
+    }
+    txn.commit().map_err(write_err)
+}
+
+/// Like `write_meta` but without the fsync. For values the log can rebuild: after a
+/// crash redb rolls back to the last durable commit, which at worst leaves the state
+/// machine (or the committed hint) a few entries behind, and raft replays those from the
+/// log. The log is only purged by an immediate commit, and a commit makes every earlier
+/// one durable, so the entries needed for that replay are never gone. This matters
+/// because `apply` rewrites the whole state machine, and on a slow disk that fsync was
+/// stalling the very log appends and heartbeat acks it competes with for the single
+/// redb writer.
+fn write_meta_eventual<T: Serialize>(
+    db: &Database,
+    key: &str,
+    value: &T,
+) -> Result<(), StorageError> {
+    let encoded = encode(value)?;
+    let mut txn = db.begin_write().map_err(write_err)?;
+    txn.set_durability(redb::Durability::Eventual);
     {
         let mut table = txn.open_table(META).map_err(write_err)?;
         table.insert(key, encoded.as_slice()).map_err(write_err)?;

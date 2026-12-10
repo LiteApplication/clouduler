@@ -27,9 +27,12 @@ use crate::state::{
 use crate::store::{StateMachine, Store};
 use crate::types::Raft;
 
-/// Max staleness of a quorum ack before the leader stops counting itself as
-/// holding quorum (three heartbeats).
-const QUORUM_ACK_TIMEOUT: Duration = Duration::from_millis(1500);
+/// Max staleness of a quorum ack before a node stops counting itself as holding
+/// quorum (ten heartbeats). Every consumer of the gate (client dns, container
+/// starts) reacts to a flip, and a leader on a slow disk or a tailscale path
+/// switching between direct and relayed easily stalls for a couple of seconds, so
+/// the window is wide: real losses are still caught long before `fence_timeout`.
+const QUORUM_ACK_TIMEOUT: Duration = Duration::from_millis(5000);
 
 /// How long `add_manager` waits for a ping before deciding the prospective
 /// voter is not up yet (`seed_roster` retries).
@@ -145,8 +148,10 @@ impl ClusterNode {
         let config = Config {
             cluster_name: options.cluster_name,
             heartbeat_interval: 500,
-            election_timeout_min: 1500,
-            election_timeout_max: 3000,
+            // Well above a slow-fsync stall (a VM disk can block for a second or more)
+            // so a busy leader does not trigger needless elections.
+            election_timeout_min: 4000,
+            election_timeout_max: 8000,
             snapshot_policy: openraft::SnapshotPolicy::LogsSinceLast(1000),
             max_in_snapshot_log_to_keep: 100,
             // openraft's default (200ms) deadline for shipping a whole snapshot in one RPC
