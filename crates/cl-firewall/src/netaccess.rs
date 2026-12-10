@@ -44,6 +44,11 @@ pub struct Denied {
 pub struct SourceRules {
     pub network: String,
     pub subnet: Ipv4Net,
+    /// Narrower ranges inside `subnet` that belong to another network (a
+    /// container network's `/32`). Their traffic is not this network's, so
+    /// each gets a `RETURN` ahead of this source's drops: the longest prefix
+    /// wins by rule order.
+    pub exempt: Vec<Ipv4Net>,
     pub denied: Vec<Denied>,
 }
 
@@ -68,6 +73,7 @@ pub fn net_access_plan(input: &NetAccessInput) -> NetAccessPlan {
     let mut seen_forward = BTreeSet::new();
 
     for source in &input.sources {
+        let mut exempted = false;
         for denied in &source.denied {
             if overlaps(source.subnet, denied.subnet) {
                 warnings.push(format!(
@@ -75,6 +81,18 @@ pub fn net_access_plan(input: &NetAccessInput) -> NetAccessPlan {
                     source.network, denied.network, source.subnet, denied.subnet
                 ));
                 continue;
+            }
+            if !exempted {
+                exempted = true;
+                for ex in &source.exempt {
+                    let rule = format!("-s {ex} -j RETURN");
+                    if seen_input.insert(rule.clone()) {
+                        input_rules.push(rule.clone());
+                    }
+                    if seen_forward.insert(rule.clone()) {
+                        forward_rules.push(rule);
+                    }
+                }
             }
             if let Some(addr) = denied.node_addr {
                 let rule = format!("-s {} -d {addr}/32 -j DROP", source.subnet);
@@ -177,6 +195,7 @@ mod tests {
         input(vec![SourceRules {
             network: "lan".into(),
             subnet: net("192.168.1.0/24"),
+            exempt: vec![],
             denied: vec![denied("tailnet", "100.64.0.0/10", Some("100.64.0.1"))],
         }])
     }
@@ -264,6 +283,7 @@ mod tests {
         let plan = net_access_plan(&input(vec![SourceRules {
             network: "lan".into(),
             subnet: net("192.168.1.0/24"),
+            exempt: vec![],
             denied: vec![denied("other", "10.9.0.0/16", Some("10.9.0.1"))],
         }]))
         .plan;
@@ -282,6 +302,7 @@ mod tests {
         let p = net_access_plan(&input(vec![SourceRules {
             network: "a".into(),
             subnet: net("10.0.0.0/16"),
+            exempt: vec![],
             denied: vec![denied("b", "10.0.5.0/24", Some("10.0.5.1"))],
         }]));
         assert!(p.plan.chains.is_empty() && p.plan.jumps.is_empty());
@@ -296,6 +317,7 @@ mod tests {
         let p = net_access_plan(&input(vec![SourceRules {
             network: "lan".into(),
             subnet: net("192.168.1.0/24"),
+            exempt: vec![],
             denied: vec![],
         }]));
         assert_eq!(p, NetAccessPlan::default());
@@ -321,5 +343,28 @@ mod tests {
         assert!(plan.jumps[1].first);
         // Network access is judged before a managed network's accepts.
         assert_eq!(plan.jumps[1].before.as_deref(), Some("CLDR-MNG"));
+    }
+
+    #[test]
+    fn a_narrower_range_inside_the_source_is_returned_ahead_of_its_drops() {
+        let p = net_access_plan(&input(vec![SourceRules {
+            network: "lan".into(),
+            subnet: net("192.168.1.0/24"),
+            exempt: vec![net("192.168.1.100/32")],
+            denied: vec![denied("tailnet", "100.64.0.0/10", Some("100.64.0.1"))],
+        }]));
+        for chain in &p.plan.chains {
+            let ret = chain
+                .rules
+                .iter()
+                .position(|r| r == "-s 192.168.1.100/32 -j RETURN")
+                .unwrap_or_else(|| panic!("{}: no exemption", chain.name));
+            let drop = chain
+                .rules
+                .iter()
+                .position(|r| r.starts_with("-s 192.168.1.0/24") && r.ends_with("-j DROP"))
+                .unwrap();
+            assert!(ret < drop, "{}: {:?}", chain.name, chain.rules);
+        }
     }
 }

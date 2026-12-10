@@ -70,6 +70,11 @@ pub fn input_for(cfg: &ClusterConfig, node: &str) -> NetAccessInput {
             sources.push(SourceRules {
                 network: name.clone(),
                 subnet,
+                exempt: cfg
+                    .container_networks()
+                    .flat_map(|(_, c)| c.subnets)
+                    .filter(|r| subnet.contains(r) && *r != subnet)
+                    .collect(),
                 denied,
             });
         }
