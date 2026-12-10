@@ -54,6 +54,10 @@ Mark the stacks you always want back first with `x-clouduler.priority: -1` (see 
 
 If the daemon is not managed by systemd the command cannot stop it, and fails with the database error `Database already open. Cannot acquire lock.`
 
+## When the internal address is not up
+
+The internal network is often tailscale, and a headscale stack can be the thing you are rescuing. After a cold boot with headscale down, tailscale cannot log in, so the node's internal address does not exist, and the rpc listener and the overlay networks that headscale needs would otherwise wait for it. While emergency mode is on, the daemon therefore holds this node's internal IPv4 address on the loopback interface (a /32, checked every 2 seconds; log: `the internal address is not up and this node is in emergency mode`). It removes it again as soon as a real interface carries the address, or when emergency mode ends. Outside emergency mode a missing internal address is left as the fault it is. IPv6 internal networks are not covered.
+
 ## How it ends
 
 Emergency mode clears **by itself** when the leader sees another **voting manager** reachable again (log: `another manager is reachable again, ending emergency mode`). Every stack then resumes from its own desired state; nothing needs restoring by hand. A worker coming back does not end it. A demoted manager does, once its daemon answers and it is re-added as a voter automatically. You cannot turn it off by hand.

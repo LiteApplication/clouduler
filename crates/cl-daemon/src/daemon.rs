@@ -396,6 +396,11 @@ pub async fn run(
         }),
     );
 
+    background.spawn(
+        "internal-address-placeholder",
+        crate::internal_address::run(node_name.clone(), cluster.clone(), cfg.clone()),
+    );
+
     // Built before the scheduler needs it, but idempotent and on a loop, so
     // ordering against a stack deploy does not matter.
     let overlay = crate::overlay::start(&cfg, &node_name, &cluster, docker.clone());

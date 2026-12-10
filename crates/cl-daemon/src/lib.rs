@@ -18,6 +18,7 @@ pub mod expose;
 pub mod fs_check;
 pub mod gpu;
 pub mod host_v6;
+pub mod internal_address;
 pub mod internal_dns;
 pub mod log_alerts;
 pub mod managed;
