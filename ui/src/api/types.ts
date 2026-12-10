@@ -883,6 +883,9 @@ export type NodeAddress = string | null | PrivateAddress | PublicAddress | Inter
 export interface NetworkConfig {
   type: NetworkKind;
   subnet: string | null;
+  /** Further ranges routed through a container network's router, next to
+   *  `subnet`. Only allowed on a container network. */
+  subnets?: string[];
   domain: string | null;
   /** Publish this network's hostnames to the DNS provider (Cloudflare).
    *  Default true; omitted when true. Only meaningful for internal/private. */
