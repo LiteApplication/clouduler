@@ -782,7 +782,7 @@ dependencies = [
 
 [[package]]
 name = "cl-api"
-version = "0.26.4"
+version = "0.27.0"
 dependencies = [
  "aho-corasick",
  "async-stream",
@@ -860,7 +860,7 @@ dependencies = [
 
 [[package]]
 name = "cl-cli"
-version = "0.26.1"
+version = "0.27.0"
 dependencies = [
  "age",
  "anyhow",
@@ -897,7 +897,7 @@ dependencies = [
 
 [[package]]
 name = "cl-config"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "hcl-rs",
  "humantime-serde",
@@ -915,7 +915,7 @@ dependencies = [
 
 [[package]]
 name = "cl-daemon"
-version = "0.26.4"
+version = "0.27.0"
 dependencies = [
  "anyhow",
  "async-trait",
@@ -1035,7 +1035,7 @@ dependencies = [
 
 [[package]]
 name = "cl-firewall"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "cl-config",
  "ipnet",
@@ -1044,7 +1044,7 @@ dependencies = [
 
 [[package]]
 name = "cl-init"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "anyhow",
  "blake3",
@@ -1079,7 +1079,7 @@ dependencies = [
 
 [[package]]
 name = "cl-net"
-version = "0.26.4"
+version = "0.27.0"
 dependencies = [
  "async-trait",
  "cl-config",
@@ -1102,7 +1102,7 @@ dependencies = [
 
 [[package]]
 name = "cl-proxy"
-version = "0.26.0"
+version = "0.27.0"
 dependencies = [
  "arc-swap",
  "base64 0.23.1",
@@ -1177,7 +1177,7 @@ dependencies = [
 
 [[package]]
 name = "cl-sched"
-version = "0.26.4"
+version = "0.27.0"
 dependencies = [
  "cl-config",
  "cl-docker",
@@ -1291,7 +1291,7 @@ checksum = "1c133bc6a41be0d194c306b5506d15e6feeea7b1d6604bd3f8310dfb2ca96486"
 
 [[package]]
 name = "clouduler"
-version = "0.26.4"
+version = "0.27.0"
 dependencies = [
  "anyhow",
  "cl-api",
