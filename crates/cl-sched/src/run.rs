@@ -303,6 +303,8 @@ impl Scheduler {
             actions.retain(|a| !holds.contains(&a.instance().to_string()));
         }
         reconcile::restrict_to_emergency_stacks(&mut actions, &state.emergency_stacks);
+        self.unpin_unpullable_emergency_images(state, &reconciler, &targets, &mut actions)
+            .await;
 
         // An instance with a volume on a paused drive keeps running but is not created, started or
         // recreated until the drive recovers (or an operator lifts the pause).
@@ -769,6 +771,51 @@ impl Scheduler {
         let mut restarts = self.restarts.write().await;
         let deque = restarts.entry(id.clone()).or_default();
         record_restart(deque, now)
+    }
+
+    /// Emergency mode: before creating or starting an instance of the emergency stack from its
+    /// pinned digest, try to pull that digest. Only when it cannot be had (a registry that is down,
+    /// a digest that was deleted) is the pin cleared, for that instance alone, so it starts from its
+    /// declared reference instead; its action waits for the next pass, which builds the unpinned spec.
+    async fn unpin_unpullable_emergency_images(
+        &self,
+        state: &ClusterState,
+        reconciler: &Reconciler,
+        targets: &[Target],
+        actions: &mut Vec<Action>,
+    ) {
+        if !state.in_emergency() {
+            return;
+        }
+        let mut unpinned = BTreeSet::new();
+        for action in actions.iter() {
+            let (Action::Create(id) | Action::Start(id)) = action else {
+                continue;
+            };
+            let Some(target) = targets.iter().find(|t| &t.assignment.instance == id) else {
+                continue;
+            };
+            if target.assignment.image_digest.is_none()
+                || reconciler.can_obtain_image(id, &target.spec.image).await
+            {
+                continue;
+            }
+            warn!(instance = %id, "emergency mode: the pinned image cannot be pulled, dropping the pin so it starts from its declared image");
+            match self
+                .cluster
+                .submit(Request::ClearImageDigest {
+                    instance: id.clone(),
+                })
+                .await
+            {
+                Ok(response) if response.error.is_none() => {
+                    unpinned.insert(id.clone());
+                }
+                Ok(response) => warn!(instance = %id, error = ?response.error, "could not drop a pin"),
+                Err(e) => warn!(instance = %id, error = %e, "could not drop a pin"),
+            }
+        }
+        actions.retain(|a| !matches!(a, Action::Create(id) | Action::Start(id) if unpinned.contains(id)));
     }
 
     /// An instance pinned to an image digest that this node does not hold, while another node

@@ -29,7 +29,9 @@ If the lost managers will come back with their data intact, do not use it: a ret
 6. Marks each volume the stacks use as current on this node: this node becomes the primary. Nothing is pulled from elsewhere.
 7. Writes the state back. Assignments and every stack's desired state are not changed.
 
-Then it starts the daemon again. Only the emergency stacks are scheduled.
+Then it starts the daemon again. Only the emergency stacks are scheduled. Other stacks keep their assignments and image pins, and resume as before when emergency mode ends.
+
+Before an emergency stack's container is created or started from its pinned image digest, the node tries to pull that digest. If it cannot be pulled (a registry that is down, a digest that was deleted), the pin of that instance, and only that instance, is dropped and the container starts from the image its stack file declares on the next pass.
 
 ## Run it
 

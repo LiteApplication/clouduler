@@ -80,6 +80,7 @@ impl ClusterState {
             | Request::Unassign { .. }
             | Request::SetDesiredState { .. }
             | Request::SetImageDigest { .. }
+            | Request::ClearImageDigest { .. }
             | Request::ReportContainerStatus { .. }
             | Request::RecordCrashMove { .. } => self.apply_stack(req),
 

@@ -37,6 +37,24 @@ fn repinning_remembers_the_previous_digest_unless_it_is_unchanged() {
 }
 
 #[test]
+fn clearing_an_image_pin_leaves_the_assignment_in_place() {
+    let mut state = cluster();
+    assert!(assign(&mut state, "n1", &[]).is_ok());
+    let instance = InstanceId::new("gitlab", "web", 0);
+    state.apply(&Request::SetImageDigest {
+        instance: instance.clone(),
+        digest: "sha256:a".to_string(),
+    });
+    assert!(state
+        .apply(&Request::ClearImageDigest {
+            instance: instance.clone()
+        })
+        .is_ok());
+    assert_eq!(state.assignments[&instance].image_digest, None);
+    assert_eq!(state.assignments[&instance].node, "n1");
+}
+
+#[test]
 fn reassigning_an_instance_to_a_new_node_keeps_its_image_pin() {
     let mut state = cluster();
     assert!(assign(&mut state, "n1", &[]).is_ok());

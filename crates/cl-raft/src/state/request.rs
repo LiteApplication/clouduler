@@ -104,6 +104,11 @@ pub enum Request {
         instance: InstanceId,
         digest: String,
     },
+    /// Drop an instance's image pin so it deploys from its declared reference again. Emergency
+    /// mode uses it when the pinned digest can no longer be pulled.
+    ClearImageDigest {
+        instance: InstanceId,
+    },
     BeginMigration {
         instance: InstanceId,
         to: String,
@@ -443,6 +448,7 @@ pub(super) const KNOWN_REQUEST_VARIANTS: &[&str] = &[
     "Unassign",
     "SetDesiredState",
     "SetImageDigest",
+    "ClearImageDigest",
     "BeginMigration",
     "AdvanceMigration",
     "ClearMigration",
@@ -606,6 +612,9 @@ mod request_mirror {
         SetImageDigest {
             instance: InstanceId,
             digest: String,
+        },
+        ClearImageDigest {
+            instance: InstanceId,
         },
         BeginMigration {
             instance: InstanceId,

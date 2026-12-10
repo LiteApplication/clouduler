@@ -169,6 +169,11 @@ impl ClusterState {
                 Ok(())
             }
 
+            Request::ClearImageDigest { instance } => {
+                self.assignment_mut(instance)?.image_digest = None;
+                Ok(())
+            }
+
             Request::ReportContainerStatus {
                 node,
                 running,

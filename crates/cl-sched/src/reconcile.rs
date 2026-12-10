@@ -504,6 +504,18 @@ impl Reconciler {
         Ok(())
     }
 
+    /// Whether `image` is here or can be pulled now. Pulls it when missing, so a following
+    /// create or start finds it.
+    pub async fn can_obtain_image(&self, id: &InstanceId, image: &str) -> bool {
+        match self.ensure_image(id, image).await {
+            Ok(()) => true,
+            Err(e) => {
+                warn!(instance = %id, %image, error = %e, "cannot obtain image");
+                false
+            }
+        }
+    }
+
     async fn apply_one(&self, action: &Action, target: Option<&Target>) -> Result<()> {
         let name = action.instance().container_name();
 

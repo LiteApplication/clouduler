@@ -120,6 +120,9 @@ fn every_current_request_variant_round_trips_and_is_not_unknown() {
             instance: InstanceId::new("s", "web", 0),
             digest: "sha256:abc".into(),
         },
+        Request::ClearImageDigest {
+            instance: InstanceId::new("s", "web", 0),
+        },
         Request::BeginMigration {
             instance: InstanceId::new("s", "web", 0),
             to: "n2".into(),
