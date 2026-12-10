@@ -678,9 +678,11 @@ pub fn place(
         });
     }
 
-    // Anything assigned but no longer wanted is removed.
+    // Anything assigned but no longer wanted is removed. Emergency mode leaves other stacks out of
+    // `desired` without wanting them gone: an Unassign would drop each one's image pin (and its
+    // update record), so they would come back unpinned once emergency mode ends.
     for instance in state.assignments.keys() {
-        if !wanted.contains(instance) {
+        if !wanted.contains(instance) && state.emergency_allows(&instance.stack) {
             decisions.push(Decision::Remove {
                 instance: instance.clone(),
             });

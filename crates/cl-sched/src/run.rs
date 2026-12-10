@@ -374,6 +374,18 @@ impl Scheduler {
                 .await
                 .retain(|id, _| keep.contains(id));
         }
+        // A pinned instance this node would have to download is better started where the image
+        // already is (the migration syncs its volumes first). Its Start is dropped once the move
+        // is accepted, so this node does not pull an image it is about to give up.
+        let mut moved_to_image_holder = BTreeSet::new();
+        for action in &actions {
+            let Action::Start(id) = action else { continue };
+            if self.try_move_to_image_holder(state, id).await {
+                moved_to_image_holder.insert(id.clone());
+            }
+        }
+        actions.retain(|a| !matches!(a, Action::Start(id) if moved_to_image_holder.contains(id)));
+
         for action in &actions {
             let Action::Start(id) = action else { continue };
             if self.note_restart_and_check_crash_loop(id).await
@@ -757,6 +769,87 @@ impl Scheduler {
         let mut restarts = self.restarts.write().await;
         let deque = restarts.entry(id.clone()).or_default();
         record_restart(deque, now)
+    }
+
+    /// An instance pinned to an image digest that this node does not hold, while another node
+    /// that could run it already does: move it there via `BeginMigration` rather than download
+    /// the image here (which can wait on a registry that is down after a recovery). Skipped for
+    /// pinned-node, global or anchored instances, during a migration, and when links are flapping.
+    /// Returns whether a move was accepted.
+    async fn try_move_to_image_holder(&self, state: &ClusterState, id: &InstanceId) -> bool {
+        let Some(assignment) = state.assignments.get(id) else {
+            return false;
+        };
+        let Some(digest) = assignment.image_digest.as_deref() else {
+            return false;
+        };
+        if assignment.node != self.node
+            || assignment
+                .migration
+                .as_ref()
+                .is_some_and(|m| !m.phase.is_terminal())
+        {
+            return false;
+        }
+        let Some(local) = state.nodes.get(&self.node) else {
+            return false;
+        };
+        let live = self.live_config(state);
+        let desired =
+            desired_instances(state, &live.egress_networks(), &live.port_gated_networks());
+        let desired = with_container_routers(desired, state, &live);
+        let Some(item) = desired.iter().find(|d| &d.id == id) else {
+            return false;
+        };
+        if local.holds_image(&item.image, Some(digest))
+            || item.global
+            || item.pinned_node.is_some()
+            || item.anchor_keys().next().is_some()
+            || self.links.any_flapping()
+        {
+            return false;
+        }
+        let Ok((eligible, _)) = place::candidates(
+            state,
+            item,
+            &live.served_drives(),
+            &live.everywhere_networks(),
+        ) else {
+            return false;
+        };
+        let Some(target) = eligible
+            .iter()
+            .filter(|n| {
+                n.name != self.node
+                    && n.holds_image(&item.image, Some(digest))
+                    && !state.unreachable.contains(&n.name)
+                    && !self.links.is_unstable(&n.name)
+            })
+            .min_by_key(|n| (state.assignments_on(&n.name).count(), &n.name))
+        else {
+            return false;
+        };
+
+        info!(instance = %id, from = %self.node, to = %target.name, "this node lacks the pinned image and another already has it, moving the instance there");
+        match self
+            .cluster
+            .submit(Request::BeginMigration {
+                instance: id.clone(),
+                to: target.name.clone(),
+                drives: item.drives.clone(),
+            })
+            .await
+        {
+            Ok(response) if response.error.is_none() => true,
+            Ok(response) => {
+                warn!(instance = %id, error = ?response.error, "could not move an instance to a node holding its image");
+                false
+            }
+            Err(e) => {
+                warn!(instance = %id, error = %e, "could not submit a move to a node holding its image");
+                false
+            }
+        }
     }
 
     /// Ask the leader to move a crash-looping instance via `BeginMigration` (as a manual move
@@ -2171,6 +2264,39 @@ web: { address: cloud, network: tailscale }
             Request::Assign { instance, .. } => instance.stack == "site",
             _ => false,
         }));
+    }
+
+    /// Emergency mode leaves other stacks out of `desired`; that must not unassign them, or their
+    /// image pins are lost and they restart on whatever the tag resolves to afterwards.
+    #[test]
+    fn emergency_mode_keeps_other_stacks_assigned_and_pinned() {
+        let mut state = state();
+        state.apply(&Request::DeployStack {
+            name: "other".into(),
+            spec: STACK.into(),
+            at: 0,
+        });
+        for request in plan_requests(&state).expect("plan") {
+            assert!(state.apply(&request).is_ok());
+        }
+        let pinned = state
+            .assignments
+            .keys()
+            .find(|i| i.stack == "other")
+            .cloned()
+            .expect("other is placed");
+        state.apply(&Request::SetImageDigest {
+            instance: pinned.clone(),
+            digest: "sha256:aaa".into(),
+        });
+        state.emergency_stacks = ["site".to_string()].into();
+
+        for request in plan_requests(&state).expect("plan") {
+            assert!(
+                !matches!(request, Request::Unassign { .. }),
+                "emergency mode unassigned {request:?}"
+            );
+        }
     }
 
     #[test]
