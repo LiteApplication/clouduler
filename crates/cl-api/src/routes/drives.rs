@@ -86,9 +86,6 @@ struct DriveNodeStatus {
     reachable: bool,
     /// Why the drive counts as dead on this node (the watcher's verdict or an operator's); null unless it is failed.
     failed: Option<String>,
-    /// Layout problems the node found at its last start (nested mounts, a drive on another
-    /// filesystem than the data dir, overlapping drives), one line each; empty when none.
-    fs_warnings: Vec<String>,
     /// What the cluster acts on: the operator override if one is set, else the node's watcher's verdict.
     state: DriveHealthState,
     /// Why the drive is paused or failed (or forced healthy over a watcher verdict); null while it is plainly healthy.
@@ -112,18 +109,6 @@ struct DriveNodeStatus {
 struct HeldInstance {
     instance: String,
     reason: String,
-}
-
-/// Read back from the open `node.cross_fs_volume` alert the node raised, so every node reports
-/// the same answer.
-fn fs_warnings(state: &cl_raft::state::ClusterState, node: &str, drive: &str) -> Vec<String> {
-    let dedupe = format!("node.cross_fs_volume:{node}:{drive}");
-    state
-        .alerts
-        .values()
-        .find(|a| a.dedupe == dedupe && a.state.is_open())
-        .map(|a| a.detail.lines().map(str::to_string).collect())
-        .unwrap_or_default()
 }
 
 async fn list_drives(
@@ -192,7 +177,6 @@ async fn list_drives(
                                 .and_then(|record| {
                                     record.escalation_deadline(drive.pause_escalate_after)
                                 }),
-                            fs_warnings: fs_warnings(&cluster_state, &n.name, name),
                         }
                     })
                     .collect(),

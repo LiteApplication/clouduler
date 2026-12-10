@@ -326,7 +326,6 @@ pub async fn run(
         key_rx.clone(),
         docker.clone(),
     );
-    crate::fs_check::spawn(&cfg, &node_name, data_dir.clone(), api_state.clone());
 
     // Containers resolve each other through this, so it comes up alongside the
     // overlay rather than waiting for anything to be scheduled.

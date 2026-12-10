@@ -187,16 +187,6 @@ Clouduler refuses a sync that would wipe a populated copy: a source that is empt
 
 **Delete everywhere** (in the Inspect sheet) removes the volume, files included, from every node and cannot be undone; you must type the volume id to confirm. It is refused while the volume is frozen or any deployed stack mounts it (remove it from the stack first), even if that stack has no running instance.
 
-## Filesystem layout warning
-
-A drive is a plain folder, and replication assumes the folder is one filesystem laid out the same way on every node. When the daemon starts it checks each drive folder this node holds and logs one warning per problem. It also raises the `node.cross_fs_volume` alert for the node and drive, with every finding in its detail. A later start that finds nothing resolves the alert. The problems it looks for:
-
-- A filesystem is mounted inside the drive folder. The mounts come from `/proc/self/mountinfo`, and a different device is also looked for on the directories one and two levels down (stack and volume folders). Nothing deeper is scanned. Such files sync like ordinary ones, and they vanish from the drive whenever the mount is missing.
-- The drive folder is on a different filesystem than the node's data dir. Sync writes a temporary file and renames it into place, which does not work across filesystems.
-- Two drives on the same node have the same folder, or one folder is inside the other, so each drive would sync the other's files.
-
-The check runs once per start, so fix the layout and restart the daemon to clear the warning. On **Storage** the drive card shows a **Layout** row, and the drive page (`/storage/drives/NAME`) shows a warning banner per node and a **Layout** column on its nodes table. `GET /api/drives` returns the same lines as `fs_warnings` on each node entry.
-
 ## Disk space
 
 Each node reports disk use every 60 seconds. The alert `node.disk_low` fires at 90% (warning) and 95% (critical) of the disk holding any drive the node holds data for, replicated drives included (not the mountpoint of a served drive that lives on another node). There are no quotas: nothing limits how much a drive or volume can grow. See [Alerts](/docs/features/alerts).

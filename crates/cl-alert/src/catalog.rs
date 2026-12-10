@@ -90,8 +90,6 @@ pub const EVENTS: &[EventDef] = events! {
         "Drive failed", "Raised when the node's health probe finds a drive dead (folder gone, I/O errors, read-only, volumes vanished); its instances move to the freshest healthy replica";
     "drive.paused", Nodes, Warning, stateful, global,
         "Drive paused", "Raised when the node's health probe finds a drive slow or flaky but not dead, or an operator pauses it; running instances keep running, nothing new is placed on it and instances with a volume on it are not started or restarted until it recovers";
-    "node.cross_fs_volume", Storage, Warning, stateful, global,
-        "Drive spans several filesystems", "Checked once when the node starts; resolved by a later start that finds nothing";
     "node.memory_pressure", Nodes, Warning, stateful, global,
         "Sustained memory pressure", "";
     "instance.crash_loop", Workloads, Critical, stateful, stack,

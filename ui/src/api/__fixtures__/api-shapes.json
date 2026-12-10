@@ -131,20 +131,6 @@
       "title": "Drive paused"
     },
     {
-      "category": "storage",
-      "effective_severity": "warning",
-      "key": "node.cross_fs_volume",
-      "note": "Checked once when the node starts; resolved by a later start that finds nothing",
-      "override": null,
-      "routes": [
-        "in-app"
-      ],
-      "severity": "warning",
-      "stack_scoped": false,
-      "stateful": true,
-      "title": "Drive spans several filesystems"
-    },
-    {
       "category": "nodes",
       "effective_severity": "warning",
       "key": "node.memory_pressure",
@@ -931,7 +917,6 @@
         {
           "escalates_at": null,
           "failed": null,
-          "fs_warnings": [],
           "held": [],
           "node": "n0",
           "override_mode": null,
@@ -945,7 +930,6 @@
         {
           "escalates_at": null,
           "failed": null,
-          "fs_warnings": [],
           "held": [],
           "node": "n1",
           "override_mode": null,

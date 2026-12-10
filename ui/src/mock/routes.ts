@@ -253,7 +253,6 @@ function driveRows(db: MockDb): DriveStatus[] {
           override_mode: record?.override_mode ?? null,
           held: [],
           escalates_at: escalatesAt(record, d.pause_escalate_after ?? '10m'),
-          fs_warnings: [],
         };
       });
     const servedBy = d.served_by ?? [];

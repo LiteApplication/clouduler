@@ -46,7 +46,7 @@ function renderPage() {
 function healthy(node: string): DriveNodeStatus {
   return {
     node, reachable: true, failed: null, state: 'healthy', reason: null, since: null, source: 'watcher',
-    watcher_state: 'healthy', override_mode: null, held: [], escalates_at: null, fs_warnings: [],
+    watcher_state: 'healthy', override_mode: null, held: [], escalates_at: null,
   };
 }
 
@@ -60,28 +60,6 @@ const base: DriveStatus = {
   served: { holder: 'n1', epoch: 2, handover_to: null, conflict: null, failback_blocked: null },
   nodes: [healthy('n0'), healthy('n1')],
 };
-
-describe('DriveDetail filesystem warnings', () => {
-  it('shows a warning banner and a badge with the reasons', () => {
-    drive = {
-      ...base,
-      nodes: [
-        { ...healthy('n0'), fs_warnings: ['/srv/fast/media is a separate filesystem mounted inside the drive root /srv/fast'] },
-        healthy('n1'),
-      ],
-    };
-    renderPage();
-    expect(screen.getByText(/fast spans more than one filesystem on n0/)).toBeInTheDocument();
-    expect(screen.getAllByText(/separate filesystem mounted inside/).length).toBeGreaterThan(0);
-    expect(screen.getByText('layout')).toBeInTheDocument();
-  });
-
-  it('shows nothing when no node reports a warning', () => {
-    drive = base;
-    renderPage();
-    expect(screen.queryByText(/spans more than one filesystem/)).not.toBeInTheDocument();
-  });
-});
 
 describe('DriveDetail served drive', () => {
   beforeEach(() => {

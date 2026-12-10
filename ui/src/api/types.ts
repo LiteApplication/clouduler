@@ -741,10 +741,6 @@ export interface DriveNodeStatus {
   reachable: boolean;
   /** Why this drive counts as dead on the node; null unless it is failed. */
   failed: string | null;
-  /** Layout problems the node found when it last started: a mount inside the
-   *  drive's folder, the folder on another filesystem than the data dir, or
-   *  overlapping drives. One line each; empty when there are none. */
-  fs_warnings: string[];
   /** What the cluster acts on: the operator override if set, else the node's watcher. */
   state: DriveHealthState;
   /** Why it is paused or failed (or forced healthy over a watcher verdict). */

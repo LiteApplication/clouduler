@@ -15,7 +15,6 @@ pub mod drive_health;
 pub mod drives;
 pub mod egress;
 pub mod expose;
-pub mod fs_check;
 pub mod gpu;
 pub mod host_v6;
 pub mod internal_address;

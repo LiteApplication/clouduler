@@ -140,15 +140,6 @@ export function DriveDetail() {
             )}
           </Banner>
         )}
-        {drive.nodes.filter((n) => n.fs_warnings.length > 0).map((n) => (
-          <Banner key={n.node} tone="warn" title={`${name} spans more than one filesystem on ${n.node}`}>
-            <ul>
-              {n.fs_warnings.map((w) => (
-                <li key={w}>{w}</li>
-              ))}
-            </ul>
-          </Banner>
-        ))}
         {drive.served?.failback_blocked && (
           <Banner tone="warn" title={`${name} could not fail back`}>{drive.served.failback_blocked}</Banner>
         )}
@@ -197,18 +188,6 @@ export function DriveDetail() {
               columns={[
                 { key: 'node', header: 'Node', render: (n) => <strong>{n.node}</strong> },
                 { key: 'reach', header: 'Reachable', render: (n) => <Tag tone={n.reachable ? 'ok' : 'danger'}>{n.reachable ? 'yes' : 'no'}</Tag> },
-                {
-                  key: 'fs',
-                  header: 'Layout',
-                  render: (n) =>
-                    n.fs_warnings.length > 0 ? (
-                      <span title={n.fs_warnings.join('\n')}>
-                        <Tag tone="warn">layout</Tag>
-                      </span>
-                    ) : (
-                      '-'
-                    ),
-                },
                 { key: 'health', header: 'Health', render: (n) => healthTag(n) },
                 { key: 'why', header: 'Reason', render: (n) => (n.reason ? <span title={n.reason}>{n.reason}</span> : '-') },
                 { key: 'since', header: 'Since', render: (n) => (n.since ? relativeTime(n.since) : '-') },
