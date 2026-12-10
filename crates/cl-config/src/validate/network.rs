@@ -82,13 +82,25 @@ impl ClusterConfig {
                 "a container network needs a container block (stack, service) and a subnet",
             )),
             (NetworkKind::Container, Some(c)) => {
-                let Some(routed) = net.routed_subnet() else {
+                if let Some(bad) = net
+                    .subnet
+                    .iter()
+                    .chain(&net.subnets)
+                    .find(|s| !matches!(s, ipnet::IpNet::V4(_)))
+                {
+                    return Err(ConfigError::invalid(
+                        format!("{at}.subnets"),
+                        format!("{bad} is not an IPv4 subnet; a container network routes IPv4 only"),
+                    ));
+                }
+                let routed = net.routed_subnets();
+                if routed.is_empty() {
                     return Err(ConfigError::invalid(
                         format!("{at}.subnet"),
-                        "a container network needs an IPv4 subnet, the address space routed through its router",
+                        "a container network needs an IPv4 subnet (or subnets), the address space routed through its router",
                     ));
-                };
-                self.validate_container_network(name, c, routed)
+                }
+                self.validate_container_network(name, c, &routed)
             }
             (_, Some(_)) => Err(ConfigError::invalid(
                 format!("{at}.container"),
@@ -157,7 +169,7 @@ impl ClusterConfig {
         &self,
         name: &str,
         c: &ContainerNetwork,
-        routed: ipnet::Ipv4Net,
+        routed: &[ipnet::Ipv4Net],
     ) -> Result<()> {
         let at = format!("networks.{name}.container");
         let bad = |field: &str, msg: String| ConfigError::invalid(format!("{at}.{field}"), msg);
@@ -197,8 +209,10 @@ impl ClusterConfig {
         // hijack it. A subnet that contains those ranges (0.0.0.0/0) is fine:
         // the more specific routes win.
         let inside = |other: ipnet::Ipv4Net, what: &str| -> Result<()> {
-            if other.contains(&routed) {
-                return Err(bad_subnet(format!("{routed} lies inside {what} {other}")));
+            for routed in routed {
+                if other.contains(routed) {
+                    return Err(bad_subnet(format!("{routed} lies inside {what} {other}")));
+                }
             }
             Ok(())
         };
@@ -301,6 +315,12 @@ impl ClusterConfig {
 
 fn check_subnet_presence(name: &str, net: &Network) -> Result<()> {
     let at = format!("networks.{name}");
+    if net.kind != NetworkKind::Container && !net.subnets.is_empty() {
+        return Err(ConfigError::invalid(
+            format!("{at}.subnets"),
+            format!("a {} network must not declare subnets; only a container network does", net.kind),
+        ));
+    }
     match (net.kind.is_subnetted(), net.subnet) {
         (true, None) => Err(ConfigError::invalid(
             at,

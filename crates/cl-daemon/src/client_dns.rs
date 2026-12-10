@@ -330,7 +330,7 @@ fn views_for(
                 .iter()
                 .filter(|e| cfg.reaches(client_net, &e.network))
                 .collect();
-            let answers = answers_for(cfg, allocations, fqdn, client_net, container, &reachable);
+            let answers = answers_for(cfg, allocations, fqdn, client_net, container.as_ref(), &reachable);
             if answers.is_empty() {
                 // Either no access, or nobody to send the client to. Both are
                 // refusals: forwarding would hand out whatever the public DNS
@@ -400,7 +400,7 @@ fn answers_for(
     allocations: &Allocations,
     fqdn: &str,
     client_net: &str,
-    container: Option<ContainerView<'_>>,
+    container: Option<&ContainerView<'_>>,
     entries: &[&Entry],
 ) -> Vec<ViewAnswer> {
     let mut records: Vec<DesiredRecord> = Vec::new();

@@ -153,7 +153,7 @@ pub fn desired(
         node_ctn,
         routing: RoutingInput {
             network: network.to_string(),
-            subnet: c.subnet,
+            subnets: c.subnets.clone(),
             router_ip: router.ip,
             router_bridge,
             node_ctn,
@@ -332,7 +332,7 @@ async fn reconcile(
     let allocations = allocations_of(state);
     let ranks = routing_ranks(
         cfg.container_networks()
-            .map(|(n, c)| (n.as_str(), c.subnet)),
+            .map(|(n, c)| (n.as_str(), c.longest_prefix())),
     );
 
     let mut merged = RoutingPlan::default();

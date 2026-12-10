@@ -58,10 +58,10 @@ fn allowed_sources(cfg: &ClusterConfig, target: &str) -> Vec<Ipv4Net> {
                 )
                 && (net.access.is_none() || cfg.reaches(name, target))
         })
-        .filter_map(|(_, net)| match (net.kind, net.subnet) {
-            (NetworkKind::Container, _) => net.routed_subnet(),
-            (_, Some(IpNet::V4(subnet))) => Some(subnet),
-            _ => None,
+        .flat_map(|(_, net)| match (net.kind, net.subnet) {
+            (NetworkKind::Container, _) => net.routed_subnets(),
+            (_, Some(IpNet::V4(subnet))) => vec![subnet],
+            _ => Vec::new(),
         })
         .collect()
 }

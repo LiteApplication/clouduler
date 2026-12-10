@@ -117,6 +117,7 @@ async fn api_shapes_match_the_fixture_the_ui_typechecks_against() {
             cl_config::Network {
                 kind: cl_config::NetworkKind::Container,
                 subnet: Some("100.64.0.0/10".parse().unwrap()),
+                subnets: Vec::new(),
                 domain: None,
                 publish_dns: true,
                 access: Some(vec!["internal".to_string()]),

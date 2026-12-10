@@ -52,6 +52,12 @@ pub struct Network {
     #[cfg_attr(feature = "ts", ts(optional, as = "Option<String>"))]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subnet: Option<IpNet>,
+    /// Further ranges routed through the router of a container network, next
+    /// to `subnet` (IPv4 only). Not allowed on any other kind. A container
+    /// network needs at least one of `subnet` and `subnets`.
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<Vec<String>>"))]
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub subnets: Vec<IpNet>,
     /// Records under this domain resolve to node addresses on this network.
     /// On a container network it only qualifies the names the client DNS
     /// answers for the router side; nothing is published to a DNS provider.
@@ -156,13 +162,31 @@ pub struct ContainerOpenPort {
     pub target_port: Option<u16>,
 }
 
-/// A container network's block together with its routed range, which lives
+/// A container network's block together with its routed ranges, which live
 /// on the owning [`Network`]. Derefs to the block.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct ContainerView<'a> {
     container: &'a ContainerNetwork,
-    /// Address space behind the router, `0.0.0.0/0` allowed.
-    pub subnet: Ipv4Net,
+    /// Address space behind the router (`subnet` then `subnets`, without
+    /// duplicates, never empty), `0.0.0.0/0` allowed.
+    pub subnets: Vec<Ipv4Net>,
+}
+
+impl ContainerView<'_> {
+    /// Does any routed range hold `ip`?
+    pub fn contains(&self, ip: &std::net::Ipv4Addr) -> bool {
+        self.subnets.iter().any(|s| s.contains(ip))
+    }
+
+    /// Is one of the routed ranges the default route (`0.0.0.0/0`)?
+    pub fn has_default_route(&self) -> bool {
+        self.subnets.iter().any(|s| s.prefix_len() == 0)
+    }
+
+    /// The longest routed prefix, which ranks the network among the others.
+    pub fn longest_prefix(&self) -> u8 {
+        self.subnets.iter().map(|s| s.prefix_len()).max().unwrap_or(0)
+    }
 }
 
 impl std::ops::Deref for ContainerView<'_> {
@@ -197,13 +221,21 @@ impl Network {
         }
     }
 
-    /// The address space a container network routes through its router, when
-    /// this is a container network with an IPv4 subnet.
-    pub fn routed_subnet(&self) -> Option<Ipv4Net> {
-        match (self.kind, self.subnet) {
-            (NetworkKind::Container, Some(IpNet::V4(v4))) => Some(v4),
-            _ => None,
+    /// The address space a container network routes through its router: its
+    /// IPv4 `subnet` then `subnets`, without duplicates. Empty for any other
+    /// kind or when none is declared.
+    pub fn routed_subnets(&self) -> Vec<Ipv4Net> {
+        let mut out: Vec<Ipv4Net> = Vec::new();
+        if self.kind == NetworkKind::Container {
+            for net in self.subnet.iter().chain(&self.subnets) {
+                if let IpNet::V4(v4) = net {
+                    if !out.contains(v4) {
+                        out.push(*v4);
+                    }
+                }
+            }
         }
+        out
     }
 }
 
@@ -247,7 +279,12 @@ impl ClusterConfig {
             return None;
         };
         self.container_networks()
-            .find(|(_, c)| c.proxy && c.subnet.prefix_len() > 0 && c.subnet.contains(&ip))
+            .find(|(_, c)| {
+                c.proxy
+                    && c.subnets
+                        .iter()
+                        .any(|s| s.prefix_len() > 0 && s.contains(&ip))
+            })
             .map(|(name, _)| name.as_str())
     }
 
@@ -364,8 +401,11 @@ impl ClusterConfig {
     pub fn container_networks(&self) -> impl Iterator<Item = (&String, ContainerView<'_>)> {
         self.networks.iter().filter_map(|(name, net)| {
             let container = net.container.as_ref()?;
-            let subnet = net.routed_subnet()?;
-            Some((name, ContainerView { container, subnet }))
+            let subnets = net.routed_subnets();
+            if subnets.is_empty() {
+                return None;
+            }
+            Some((name, ContainerView { container, subnets }))
         })
     }
 

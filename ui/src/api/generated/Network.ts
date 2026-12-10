@@ -11,6 +11,12 @@ export type Network = { type: NetworkKind,
  */
 subnet?: string, 
 /**
+ * Further ranges routed through the router of a container network, next
+ * to `subnet` (IPv4 only). Not allowed on any other kind. A container
+ * network needs at least one of `subnet` and `subnets`.
+ */
+subnets?: Array<string>, 
+/**
  * Records under this domain resolve to node addresses on this network.
  * On a container network it only qualifies the names the client DNS
  * answers for the router side; nothing is published to a DNS provider.

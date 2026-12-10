@@ -112,6 +112,7 @@ pub(crate) async fn harness() -> Harness {
             Network {
                 kind: NetworkKind::Internal,
                 subnet: None,
+                subnets: Vec::new(),
                 domain: None,
                 publish_dns: true,
                 access: None,

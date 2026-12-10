@@ -59,9 +59,9 @@ pub fn plan(
         out.attachments.push(ContainerAttachment {
             docker_network: key,
             ip,
-            routes: client_netns_routes(c.subnet, router_ip),
+            routes: client_netns_routes(&c.subnets, router_ip),
             ifname: None,
-            default_route: c.subnet.prefix_len() == 0,
+            default_route: c.has_default_route(),
         });
     }
 

@@ -113,7 +113,7 @@ export function NetworkDetail() {
             <KV items={[
               ['Stack', container.stack || 'none'],
               ['Service', container.service || 'none'],
-              ['Routed subnet', net.subnet || 'none'],
+              ['Routed subnets', [net.subnet, ...(net.subnets ?? [])].filter(Boolean).join(', ') || 'none'],
               ['Open ports', (container.open_ports ?? []).map(describeContainerPort).join(', ') || 'none'],
               ['Reverse proxy (80/443)', container.proxy ? 'reachable' : 'blocked'],
             ]} />

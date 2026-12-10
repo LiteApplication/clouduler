@@ -98,6 +98,7 @@ pub fn new_cluster(plan: &ClusterPlan) -> Result<ClusterConfig> {
     let network = Network {
         kind: NetworkKind::Internal,
         subnet: Some(plan.subnet),
+        subnets: Vec::new(),
         publish_dns: true,
         access: None,
         managed: false,

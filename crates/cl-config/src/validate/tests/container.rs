@@ -279,3 +279,56 @@ fn a_default_route_container_network_classifies_no_client() {
         Some("tailscale")
     );
 }
+
+#[test]
+fn a_container_network_may_route_several_disjoint_ranges() {
+    let cfg = parse(&[(
+        WAN_ANCHOR,
+        &format!("{WAN_ANCHOR}\n  ctn: {{ type: container, subnets: [192.168.16.0/23, 192.168.76.0/24, 192.168.76.0/24], container: {{ stack: a, service: b }} }}"),
+    )])
+    .expect("subnets alone is enough");
+    let (_, c) = cfg.container_networks().next().unwrap();
+    let nets: Vec<String> = c.subnets.iter().map(|s| s.to_string()).collect();
+    assert_eq!(nets, ["192.168.16.0/23", "192.168.76.0/24"]);
+    assert!(c.contains(&"192.168.17.9".parse().unwrap()));
+    assert!(!c.contains(&"192.168.50.1".parse().unwrap()));
+    assert_eq!(c.longest_prefix(), 24);
+    let again = ClusterConfig::parse(&serde_yaml::to_string(&cfg).unwrap()).unwrap();
+    assert_eq!(again, cfg);
+
+    // `subnet` and `subnets` add up.
+    let cfg = parse(&[(
+        WAN_ANCHOR,
+        &format!("{WAN_ANCHOR}\n  ctn: {{ type: container, subnet: 100.64.0.0/10, subnets: [192.168.76.0/24], container: {{ stack: a, service: b }} }}"),
+    )])
+    .unwrap();
+    assert_eq!(cfg.container_networks().next().unwrap().1.subnets.len(), 2);
+}
+
+#[test]
+fn every_routed_range_is_checked_and_subnets_are_container_only() {
+    let err = parse(&[(
+        WAN_ANCHOR,
+        &format!("{WAN_ANCHOR}\n  ctn: {{ type: container, subnets: [100.64.0.0/10, 192.168.1.128/25], container: {{ stack: a, service: b }} }}"),
+    ), (
+        LAN_LINE,
+        LAN_LINE,
+    )])
+    .unwrap_err()
+    .to_string();
+    assert!(err.contains("lies inside"), "{err}");
+    let err = parse(&[(
+        WAN_ANCHOR,
+        &format!("{WAN_ANCHOR}\n  ctn: {{ type: container, subnets: [\"fd00::/8\"], container: {{ stack: a, service: b }} }}"),
+    )])
+    .unwrap_err()
+    .to_string();
+    assert!(err.contains("not an IPv4 subnet"), "{err}");
+    let err = parse(&[(
+        "  lan:       { type: private,  subnet: 192.168.1.0/24, domain: lan.example.com }",
+        "  lan:       { type: private,  subnet: 192.168.1.0/24, subnets: [10.9.0.0/16], domain: lan.example.com }",
+    )])
+    .unwrap_err()
+    .to_string();
+    assert!(err.contains("must not declare subnets"), "{err}");
+}

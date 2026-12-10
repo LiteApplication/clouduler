@@ -1276,6 +1276,7 @@ mod tests {
             Network {
                 kind: NetworkKind::Egress,
                 subnet: None,
+                subnets: Vec::new(),
                 domain: None,
                 publish_dns: true,
                 access: None,
@@ -1291,6 +1292,7 @@ mod tests {
             Network {
                 kind: NetworkKind::Wireguard,
                 subnet: None,
+                subnets: Vec::new(),
                 domain: None,
                 publish_dns: true,
                 access: None,

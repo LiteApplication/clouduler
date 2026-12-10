@@ -60,7 +60,7 @@ impl StackFile {
                     Some(n) if n.kind == NetworkKind::Container => {
                         // Only a default-route (0.0.0.0/0) container network
                         // competes with an egress network for the default route.
-                        n.routed_subnet().is_some_and(|s| s.prefix_len() == 0)
+                        n.routed_subnets().iter().any(|s| s.prefix_len() == 0)
                     }
                     Some(n) => matches!(
                         n.kind,

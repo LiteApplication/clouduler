@@ -95,6 +95,7 @@ async fn renaming_a_network_into_an_overlay_collision_is_rejected() {
                 Network {
                     kind: NetworkKind::Public,
                     subnet: None,
+                    subnets: Vec::new(),
                     domain: None,
                     publish_dns: true,
                     access: None,

@@ -2448,6 +2448,7 @@ services:
             cl_config::Network {
                 kind: NetworkKind::Nat,
                 subnet: None,
+                subnets: Vec::new(),
                 domain: None,
                 publish_dns: true,
                 access: None,

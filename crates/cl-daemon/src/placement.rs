@@ -505,6 +505,7 @@ services:
             cl_config::Network {
                 kind: cl_config::NetworkKind::Egress,
                 subnet: None,
+                subnets: Vec::new(),
                 domain: None,
                 publish_dns: true,
                 access: None,

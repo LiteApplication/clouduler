@@ -59,20 +59,16 @@ pub const LOOKUP_PRIORITY: u32 = 5211;
 /// share the last pair.
 pub const MAX_RANKS: u32 = 64;
 
-/// The rank of every container network, given `(name, routed subnet)`.
+/// The rank of every container network, given `(name, longest routed prefix)`.
 ///
 /// Longer prefixes rank first (so a `/24` behind one router wins over a
 /// `/10` behind another, and `0.0.0.0/0` is always last), ties break on the
 /// name. Every node computes it from the same config, so they agree.
 pub fn routing_ranks<'a>(
-    networks: impl IntoIterator<Item = (&'a str, Ipv4Net)>,
+    networks: impl IntoIterator<Item = (&'a str, u8)>,
 ) -> BTreeMap<String, u32> {
-    let mut all: Vec<(&str, Ipv4Net)> = networks.into_iter().collect();
-    all.sort_by(|a, b| {
-        b.1.prefix_len()
-            .cmp(&a.1.prefix_len())
-            .then_with(|| a.0.cmp(b.0))
-    });
+    let mut all: Vec<(&str, u8)> = networks.into_iter().collect();
+    all.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
     all.into_iter()
         .enumerate()
         .map(|(i, (name, _))| (name.to_string(), (i as u32).min(MAX_RANKS - 1)))
@@ -304,7 +300,8 @@ impl RoutingPlan {
 #[derive(Debug, Clone)]
 pub struct RoutingInput {
     pub network: String,
-    pub subnet: Ipv4Net,
+    /// Every routed range, never empty.
+    pub subnets: Vec<Ipv4Net>,
     /// The router's address on the segment; `None` while it has none, which
     /// yields an empty plan (so every rule and route is removed).
     pub router_ip: Option<Ipv4Addr>,
@@ -339,14 +336,16 @@ pub fn node_routing_plan(input: &RoutingInput) -> RoutingPlan {
         src: None,
         onlink: true,
     });
-    plan.routes.push(TableRoute {
-        table: dst,
-        dest: input.subnet,
-        via: router,
-        dev: veth,
-        src: Some(input.node_ctn),
-        onlink: true,
-    });
+    for subnet in &input.subnets {
+        plan.routes.push(TableRoute {
+            table: dst,
+            dest: *subnet,
+            via: router,
+            dev: veth.clone(),
+            src: Some(input.node_ctn),
+            onlink: true,
+        });
+    }
     plan.rules.push(IpRule {
         priority: FWMARK_PRIORITY,
         selector: RuleSelector::Fwmark {
@@ -383,12 +382,20 @@ pub fn node_routing_plan(input: &RoutingInput) -> RoutingPlan {
             action: RuleAction::LookupMain,
         });
     }
+    // Main routes at least as specific as the shortest routed prefix stay
+    // visible; with several ranges the loosest one decides.
+    let suppress = input
+        .subnets
+        .iter()
+        .map(|s| s.prefix_len())
+        .min()
+        .unwrap_or(0);
     let offset = 2 * input.rank.min(MAX_RANKS - 1);
     for selector in sources {
         plan.rules.push(IpRule {
             priority: SUPPRESS_PRIORITY + offset,
             selector: selector.clone(),
-            action: RuleAction::LookupMainSuppress(input.subnet.prefix_len()),
+            action: RuleAction::LookupMainSuppress(suppress),
         });
         plan.rules.push(IpRule {
             priority: LOOKUP_PRIORITY + offset,
@@ -616,21 +623,26 @@ fn run_ip_output(args: &[&str]) -> Result<String> {
 }
 
 /// `ip route` args (without the leading `ip`) for a client container's
-/// namespace: `replace <subnet>|default via <router>`, or `replace prohibit
-/// <subnet>` while the router has no address (fail closed).
-pub fn client_netns_routes(subnet: Ipv4Net, router_ip: Option<Ipv4Addr>) -> Vec<Vec<String>> {
-    let dest = dest_arg(subnet);
-    let cmd = match router_ip {
-        Some(ip) => vec![
-            "route".into(),
-            "replace".into(),
-            dest,
-            "via".into(),
-            ip.to_string(),
-        ],
-        None => vec!["route".into(), "replace".into(), "prohibit".into(), dest],
-    };
-    vec![cmd]
+/// namespace, one per routed range: `replace <subnet>|default via <router>`,
+/// or `replace prohibit <subnet>` while the router has no address (fail
+/// closed).
+pub fn client_netns_routes(subnets: &[Ipv4Net], router_ip: Option<Ipv4Addr>) -> Vec<Vec<String>> {
+    subnets
+        .iter()
+        .map(|subnet| {
+            let dest = dest_arg(*subnet);
+            match router_ip {
+                Some(ip) => vec![
+                    "route".into(),
+                    "replace".into(),
+                    dest,
+                    "via".into(),
+                    ip.to_string(),
+                ],
+                None => vec!["route".into(), "replace".into(), "prohibit".into(), dest],
+            }
+        })
+        .collect()
 }
 
 /// Routes for the router container's namespace: each node's addresses on the
@@ -749,7 +761,7 @@ mod tests {
     fn input() -> RoutingInput {
         RoutingInput {
             network: "tn".into(),
-            subnet: net("100.64.0.0/10"),
+            subnets: vec![net("100.64.0.0/10")],
             router_ip: Some(ip("10.244.9.5")),
             router_bridge: Some("clbr-ts_default".into()),
             node_ctn: ip("10.244.9.2"),
@@ -821,10 +833,10 @@ mod tests {
     #[test]
     fn ranks_put_longer_prefixes_first_and_default_last() {
         let ranks = routing_ranks([
-            ("wide", net("100.64.0.0/10")),
-            ("all", net("0.0.0.0/0")),
-            ("narrow", net("100.64.5.0/24")),
-            ("also-wide", net("172.16.0.0/10")),
+            ("wide", 10),
+            ("all", 0),
+            ("narrow", 24),
+            ("also-wide", 10),
         ]);
         assert_eq!(ranks["narrow"], 0);
         assert_eq!(ranks["also-wide"], 1);
@@ -838,7 +850,7 @@ mod tests {
         a.rank = 0;
         let mut b = input();
         b.network = "other".into();
-        b.subnet = net("0.0.0.0/0");
+        b.subnets = vec![net("0.0.0.0/0")];
         b.router_ip = Some(ip("10.244.10.5"));
         b.rank = 1;
         let mut plan = node_routing_plan(&a);
@@ -911,7 +923,7 @@ mod tests {
     #[test]
     fn a_default_route_subnet_suppresses_only_default_routes() {
         let mut i = input();
-        i.subnet = net("0.0.0.0/0");
+        i.subnets = vec![net("0.0.0.0/0")];
         let plan = node_routing_plan(&i);
         assert!(plan
             .rules
@@ -1086,25 +1098,35 @@ mod tests {
         let v = |c: Vec<Vec<String>>| c.iter().map(|a| a.join(" ")).collect::<Vec<_>>();
         assert_eq!(
             v(client_netns_routes(
-                net("100.64.0.0/10"),
+                &[net("100.64.0.0/10")],
                 Some(ip("10.244.9.5"))
             )),
             vec!["route replace 100.64.0.0/10 via 10.244.9.5"]
         );
         assert_eq!(
             v(client_netns_routes(
-                net("0.0.0.0/0"),
+                &[net("0.0.0.0/0")],
                 Some(ip("10.244.9.5"))
             )),
             vec!["route replace default via 10.244.9.5"]
         );
         assert_eq!(
-            v(client_netns_routes(net("100.64.0.0/10"), None)),
+            v(client_netns_routes(&[net("100.64.0.0/10")], None)),
             vec!["route replace prohibit 100.64.0.0/10"]
         );
         assert_eq!(
-            v(client_netns_routes(net("0.0.0.0/0"), None)),
+            v(client_netns_routes(&[net("0.0.0.0/0")], None)),
             vec!["route replace prohibit default"]
+        );
+        assert_eq!(
+            v(client_netns_routes(
+                &[net("192.168.16.0/23"), net("192.168.76.0/24")],
+                Some(ip("10.244.9.5"))
+            )),
+            vec![
+                "route replace 192.168.16.0/23 via 10.244.9.5",
+                "route replace 192.168.76.0/24 via 10.244.9.5"
+            ]
         );
     }
 
