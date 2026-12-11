@@ -3,7 +3,7 @@
 // and reports up through onChange so the parent doesn't need to know the
 // validation rule for every field kind.
 
-import { useId, type ReactNode } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import { HelpTip, Icon } from '../ds';
 import { isValidCidr, isValidDuration, isValidIp, isValidPort } from '../lib/validate';
 
@@ -176,6 +176,29 @@ export function IpField(p: FieldProps<string>) {
 export function CidrField(p: FieldProps<string>) {
   return (
     <Checked {...p} placeholder="10.10.0.0/24" valid={p.value.length === 0 || isValidCidr(p.value)} error="Not a valid CIDR subnet." />
+  );
+}
+
+/** Comma separated CIDRs; each one is checked on its own. */
+export function CidrListField(p: FieldProps<string>) {
+  const split = (s: string) => s.split(/[,\s]+/).filter(Boolean);
+  // Keep what is being typed (a trailing comma would otherwise vanish on the
+  // round trip through the parsed value) until the value changes elsewhere.
+  const [draft, setDraft] = useState(p.value);
+  const text = split(draft).join(',') === split(p.value).join(',') ? draft : p.value;
+  const parts = split(text);
+  return (
+    <Checked
+      {...p}
+      value={text}
+      onChange={(v) => {
+        setDraft(v);
+        p.onChange(v);
+      }}
+      placeholder="100.64.0.0/10, 192.168.1.100/32"
+      valid={parts.every(isValidCidr)}
+      error="Every entry must be a valid CIDR subnet, separated by commas."
+    />
   );
 }
 

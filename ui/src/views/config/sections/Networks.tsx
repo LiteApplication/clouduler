@@ -6,7 +6,7 @@ import { BottomSheet } from '../../../ds';
 import { NetworkGraph } from '../NetworkGraph';
 import { canHaveAccess, canHaveShortcut, shortcutOn, validTargets, withShortcut } from '../networkAccess';
 import { Icon } from '../../../components/Icon';
-import { CheckboxField, CidrField, SelectField, TextField } from '../../../components/FormFields';
+import { CheckboxField, CidrField, CidrListField, SelectField, TextField } from '../../../components/FormFields';
 import { managedNetworkError } from '../../../lib/managedNetwork';
 import type { SectionProps } from './types';
 import { emptyContainer, MultiPick, ContainerNetworkForm, ManagedOpenPortsEditor } from './NetworkFields';
@@ -328,14 +328,29 @@ function NetworkForm({
             configKey={`networks.${name}.type`}
             disabled={disabled}
           />
-          {net.type !== 'public' && net.type !== 'wireguard' && net.type !== 'egress' && net.type !== 'nat' && (
+          {net.type === 'container' && (
+            <CidrListField
+              id={`net-${name}-subnet`}
+              label="Routed address ranges"
+              value={[net.subnet, ...(net.subnets ?? [])].filter(Boolean).join(', ')}
+              onChange={(text) => {
+                const [first, ...rest] = text.split(/[,\s]+/).filter(Boolean);
+                updateNetwork(name, { subnet: first ?? null, subnets: rest.length > 0 ? rest : undefined });
+              }}
+              hint="Comma separated CIDRs reached through the router, e.g. 100.64.0.0/10, 192.168.1.100/32. 0.0.0.0/0 routes everything."
+              help="The address space behind the router. Stacks listing this network, and the hosts below, send traffic for every range through the router container. A more specific range wins over a wider one, including one inside a private network's subnet."
+              configKey={`networks.${name}.subnet`}
+              disabled={disabled}
+            />
+          )}
+          {net.type !== 'public' && net.type !== 'wireguard' && net.type !== 'egress' && net.type !== 'nat' && net.type !== 'container' && (
             <CidrField
               id={`net-${name}-subnet`}
-              label={net.type === 'container' ? 'Routed address range' : 'Address range'}
+              label="Address range"
               value={net.subnet ?? ''}
               onChange={(subnet) => updateNetwork(name, { subnet: subnet || null })}
-              hint={net.type === 'container' ? 'CIDR reached through the router, e.g. 100.64.0.0/10. 0.0.0.0/0 routes everything.' : 'CIDR, e.g. 10.10.0.0/24.'}
-              help={net.type === 'container' ? 'The address space behind the router. Stacks listing this network, and the hosts below, send traffic for it through the router container.' : 'The address range nodes on this network get their addresses from.'}
+              hint="CIDR, e.g. 10.10.0.0/24."
+              help="The address range nodes on this network get their addresses from."
               configKey={`networks.${name}.subnet`}
               disabled={disabled}
             />
