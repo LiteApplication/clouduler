@@ -59,10 +59,17 @@ pub fn input_for(cfg: &ClusterConfig, node: &str) -> NetAccessInput {
                         _ => None,
                     })
                 });
+                let reachable = cfg
+                    .container_networks()
+                    .filter(|(c, _)| cfg.reaches(name, c))
+                    .flat_map(|(_, c)| c.subnets)
+                    .filter(|r| target.contains(r) && *r != target)
+                    .collect();
                 Some(Denied {
                     network: b.clone(),
                     subnet: target,
                     node_addr,
+                    reachable,
                 })
             })
             .collect::<Vec<_>>();

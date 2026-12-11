@@ -38,6 +38,10 @@ pub struct Denied {
     pub network: String,
     pub subnet: Ipv4Net,
     pub node_addr: Option<Ipv4Addr>,
+    /// Narrower ranges inside `subnet` that belong to a container network
+    /// the source may reach. Forwarded traffic to them is not this network's,
+    /// so each gets a `RETURN` ahead of the drop for `subnet`.
+    pub reachable: Vec<Ipv4Net>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -98,6 +102,12 @@ pub fn net_access_plan(input: &NetAccessInput) -> NetAccessPlan {
                 let rule = format!("-s {} -d {addr}/32 -j DROP", source.subnet);
                 if seen_input.insert(rule.clone()) {
                     input_rules.push(rule);
+                }
+            }
+            for r in &denied.reachable {
+                let rule = format!("-s {} -d {r} -j RETURN", source.subnet);
+                if seen_forward.insert(rule.clone()) {
+                    forward_rules.push(rule);
                 }
             }
             let rule = format!("-s {} -d {} -j DROP", source.subnet, denied.subnet);
@@ -181,6 +191,7 @@ mod tests {
             network: name.into(),
             subnet: net(subnet),
             node_addr: addr.map(|a| a.parse().unwrap()),
+            reachable: vec![],
         }
     }
 
@@ -343,6 +354,30 @@ mod tests {
         assert!(plan.jumps[1].first);
         // Network access is judged before a managed network's accepts.
         assert_eq!(plan.jumps[1].before.as_deref(), Some("CLDR-MNG"));
+    }
+
+    #[test]
+    fn a_reachable_container_range_inside_a_denied_network_is_returned_before_its_drop() {
+        let mut d = denied("lan", "192.168.1.0/24", None);
+        d.reachable = vec![net("192.168.1.100/32")];
+        let p = net_access_plan(&input(vec![SourceRules {
+            network: "tailnet".into(),
+            subnet: net("100.64.0.0/16"),
+            exempt: vec![],
+            denied: vec![d],
+        }]));
+        let fwd = p.plan.chains.iter().find(|c| c.name == FORWARD_CHAIN).unwrap();
+        let ret = fwd
+            .rules
+            .iter()
+            .position(|r| r == "-s 100.64.0.0/16 -d 192.168.1.100/32 -j RETURN")
+            .unwrap();
+        let drop = fwd
+            .rules
+            .iter()
+            .position(|r| r == "-s 100.64.0.0/16 -d 192.168.1.0/24 -j DROP")
+            .unwrap();
+        assert!(ret < drop, "{:?}", fwd.rules);
     }
 
     #[test]
