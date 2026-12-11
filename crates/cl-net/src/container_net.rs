@@ -14,8 +14,8 @@
 //!   kube-proxy uses 0x4000/0x8000 and tailscale uses 0x40000/0x80000 (mask
 //!   0xff0000), so none of those fall under the mask.
 //! * `ip rule` priorities: [`FWMARK_PRIORITY`] (5050) for the reply path,
-//!   then [`EXEMPT_PRIORITY`] (5200, 5201), [`SUPPRESS_PRIORITY`] (5210) and
-//!   [`LOOKUP_PRIORITY`] (5211). All come after egress's 5100, so an egress
+//!   then [`EXEMPT_PRIORITY`] (5200, 5201), [`SUPPRESS_PRIORITY`] (5300) and
+//!   [`LOOKUP_PRIORITY`] (5301). All come after egress's 5100, so an egress
 //!   bridge keeps winning.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -52,9 +52,14 @@ pub const EXEMPT_IIF_PRIORITY: u32 = 5201;
 /// `r` uses `SUPPRESS_PRIORITY + 2 * r`, immediately followed by its lookup at
 /// `LOOKUP_PRIORITY + 2 * r`, so several networks on one host evaluate as
 /// ordered (suppress, lookup) pairs; see [`routing_ranks`].
-pub const SUPPRESS_PRIORITY: u32 = 5210;
+pub const SUPPRESS_PRIORITY: u32 = 5300;
 /// `lookup <dst table>` of the network with rank 0.
-pub const LOOKUP_PRIORITY: u32 = 5211;
+pub const LOOKUP_PRIORITY: u32 = 5301;
+/// Where the pairs used to start. Tailscale owns 5210, 5230, 5250 and 5270,
+/// and the kernel refuses a second rule at a priority whose existing rule it
+/// considers equal, so the pairs moved. Rules left here by older versions are
+/// still recognised so they get removed.
+const LEGACY_SUPPRESS_PRIORITY: u32 = 5210;
 /// How many container networks get their own priority pair; further ones
 /// share the last pair.
 pub const MAX_RANKS: u32 = 64;
@@ -75,8 +80,11 @@ pub fn routing_ranks<'a>(
         .collect()
 }
 
-fn is_pair_priority(priority: u32) -> bool {
-    (SUPPRESS_PRIORITY..SUPPRESS_PRIORITY + 2 * MAX_RANKS).contains(&priority)
+/// The suppress priority of the rank-0 pair `priority` belongs to, if any.
+fn pair_base(priority: u32) -> Option<u32> {
+    [SUPPRESS_PRIORITY, LEGACY_SUPPRESS_PRIORITY]
+        .into_iter()
+        .find(|base| (*base..*base + 2 * MAX_RANKS).contains(&priority))
 }
 
 /// Docker/overlay key of a container network's cluster-wide segment.
@@ -203,8 +211,8 @@ impl IpRule {
                 matches!(self.action, RuleAction::LookupMain)
                     && matches!(self.selector, RuleSelector::From(_) | RuleSelector::Iif(_))
             }
-            p if is_pair_priority(p) => {
-                if (p - SUPPRESS_PRIORITY).is_multiple_of(2) {
+            p if pair_base(p).is_some() => {
+                if (p - pair_base(p).unwrap_or(SUPPRESS_PRIORITY)).is_multiple_of(2) {
                     matches!(self.action, RuleAction::LookupMainSuppress(_))
                 } else {
                     matches!(self.action, RuleAction::Lookup(t) if ours_table(t))
@@ -560,7 +568,12 @@ pub fn apply_routing(plan: &RoutingPlan) -> Result<()> {
     let mut failures = Vec::new();
     for command in diff_routing(plan, &host) {
         let args: Vec<&str> = command.iter().map(String::as_str).collect();
-        if let Err(e) = run_ip(&args) {
+        // A rule that already exists is only fine when the scan saw it; a
+        // `File exists` for a rule we believe missing means the kernel took
+        // another rule for its twin, so it has to surface.
+        let strict = command.first().map(String::as_str) == Some("rule")
+            && command.get(1).map(String::as_str) == Some("add");
+        if let Err(e) = run_ip_with(&args, !strict) {
             failures.push(e.to_string());
         }
     }
@@ -574,7 +587,7 @@ pub fn apply_routing(plan: &RoutingPlan) -> Result<()> {
     }
 }
 
-pub(crate) fn run_ip(args: &[&str]) -> Result<()> {
+fn run_ip_with(args: &[&str], tolerate_exists: bool) -> Result<()> {
     let out = Command::new("ip")
         .args(args)
         .output()
@@ -590,7 +603,7 @@ pub(crate) fn run_ip(args: &[&str]) -> Result<()> {
     if stderr.contains("Cannot find device")
         || stderr.contains("No such file")
         || stderr.contains("No such process")
-        || stderr.contains("File exists")
+        || (tolerate_exists && stderr.contains("File exists"))
     {
         return Ok(());
     }
@@ -868,7 +881,7 @@ mod tests {
             .collect();
         pairs.sort_by_key(|r| r.priority);
         let prios: Vec<u32> = pairs.iter().map(|r| r.priority).collect();
-        assert_eq!(prios, vec![5210, 5211, 5212, 5213]);
+        assert_eq!(prios, vec![5300, 5301, 5302, 5303]);
         assert!(matches!(
             pairs[0].action,
             RuleAction::LookupMainSuppress(10)
@@ -884,7 +897,7 @@ mod tests {
         );
         assert!(pairs.iter().all(|r| r.is_container_rule()));
         assert!(!IpRule {
-            priority: 5210 + 2 * MAX_RANKS,
+            priority: SUPPRESS_PRIORITY + 2 * MAX_RANKS,
             selector: RuleSelector::All,
             action: RuleAction::LookupMain
         }
@@ -956,14 +969,32 @@ mod tests {
     }
 
     #[test]
+    fn rules_from_the_old_priority_base_are_still_swept() {
+        let old = IpRule {
+            priority: 5210,
+            selector: RuleSelector::All,
+            action: RuleAction::LookupMainSuppress(24),
+        };
+        assert!(old.is_container_rule());
+        let plan = node_routing_plan(&input());
+        let host = HostRouting {
+            rules: vec![old],
+            routes: BTreeMap::new(),
+        };
+        assert!(diff_routing(&plan, &host)
+            .iter()
+            .any(|c| c.join(" ") == "rule del priority 5210 lookup main suppress_prefixlength 24"));
+    }
+
+    #[test]
     fn rules_and_routes_round_trip_through_the_ip_output() {
         let text = "0:\tfrom all lookup local\n\
             5050:\tfrom all fwmark 0xc00abcd/0xf00ffff lookup 5123\n\
             5100:\tfrom all iif clex-vpn lookup 5001\n\
             5200:\tfrom 10.244.9.5 lookup main\n\
             5201:\tfrom all iif clbr-ts lookup main\n\
-            5210:\tfrom 10.244.3.0/24 lookup main suppress_prefixlength 10\n\
-            5211:\tfrom all lookup 5124\n\
+            5300:\tfrom 10.244.3.0/24 lookup main suppress_prefixlength 10\n\
+            5301:\tfrom all lookup 5124\n\
             32766:\tfrom all lookup main\n";
         let parsed = parse_ip_rules(text);
         assert!(parsed.contains(&IpRule {
@@ -980,7 +1011,7 @@ mod tests {
             action: RuleAction::LookupMain
         }));
         assert!(parsed.contains(&IpRule {
-            priority: 5210,
+            priority: 5300,
             selector: RuleSelector::From(net("10.244.3.0/24")),
             action: RuleAction::LookupMainSuppress(10)
         }));
@@ -1024,7 +1055,7 @@ mod tests {
         assert_eq!(cmds[0][..2], ["route", "replace"]);
         assert!(cmds
             .iter()
-            .any(|c| c.join(" ") == "rule add priority 5210 lookup main suppress_prefixlength 10"));
+            .any(|c| c.join(" ") == "rule add priority 5300 lookup main suppress_prefixlength 10"));
     }
 
     #[test]
@@ -1074,7 +1105,7 @@ mod tests {
         assert_eq!(
             cmds,
             vec![
-                "rule del priority 5211 from 10.244.7.0/24 lookup ".to_string() + &dst.to_string(),
+                "rule del priority 5301 from 10.244.7.0/24 lookup ".to_string() + &dst.to_string(),
                 format!("route del 1.0.0.0/8 table {dst}"),
             ]
         );

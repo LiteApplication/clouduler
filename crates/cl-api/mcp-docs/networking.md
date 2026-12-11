@@ -245,7 +245,7 @@ address for it (use `hosts` to route a node's own traffic).
   routes win. Installed only while the router runs: hosts fail open. Stacks on
   an allowed network get the same pair with `from <overlay subnet>`. Priorities:
   5200 (`from <router>`) and 5201 (`iif <router bridge>`) go to main; network
-  of rank `r` uses 5210+2r (suppress) and 5211+2r (lookup). Rank is prefix
+  of rank `r` uses 5300+2r (suppress) and 5301+2r (lookup). Rank is prefix
   length descending, `0.0.0.0/0` last, ties by name. Two networks deriving the
   same mark or routing table are a validation error.
 * Return path: new connections from the router get a connmark; `ip rule
