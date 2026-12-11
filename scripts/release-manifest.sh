@@ -3,8 +3,8 @@
 #
 #   release-manifest.sh source-hash backend|ui [REV]
 #       Hash of a component's inputs (the working tree's tracked files, or the
-#       tree of git REV). Version lines are ignored, so a version bump alone
-#       never changes it.
+#       tree of git REV). Version lines are ignored, except the clouduler
+#       crate's own, so a release always changes the backend hash.
 #   release-manifest.sh plan [PREV_MANIFEST [PREV_ASSETS]]
 #       Prints key=value lines (for $GITHUB_OUTPUT): build_backend, build_ui,
 #       backend_hash, ui_hash, backend_version, ui_version. A component is
@@ -48,9 +48,12 @@ print(h.hexdigest())' "$1" || die "need b3sum or python3 with the blake3 module 
 }
 
 # Drops the version line(s) that change in a release, so the hash only sees
-# real changes. $1 is the path, the content is on stdin.
+# real changes. $1 is the path, the content is on stdin. The clouduler crate's
+# own version is kept: it is bumped in every release, so the backend is always
+# rebuilt for a new version.
 normalize() {
     case "$1" in
+        crates/clouduler/Cargo.toml) cat ;;
         Cargo.toml | crates/*/Cargo.toml)
             awk '/^\[/{p=($0=="[package]" || $0=="[workspace.package]")} !(p && /^version(\.workspace)? *=/)' ;;
         Cargo.lock)

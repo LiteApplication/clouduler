@@ -18,11 +18,11 @@ fi
 VERSION="${ARGS[0]}"
 
 # The clouduler binary's version is the reported backend version (see
-# crates/cl-config/src/version.rs). It is bumped only when the backend source
-# hash changed, so an unchanged backend keeps its version and the release
-# workflow reuses the previous release's binaries. Likewise ui/package.json is
-# bumped only when the ui source hash changed and the ui zip is reused
-# otherwise. See scripts/release-manifest.sh.
+# crates/cl-config/src/version.rs). It is bumped in every release, and its
+# version line is part of the backend source hash, so the release workflow
+# always rebuilds the binaries. Likewise ui/package.json is bumped only when
+# the ui source hash changed and the ui zip is reused otherwise. See
+# scripts/release-manifest.sh.
 VERSIONED_BY_HASH_CRATES=(clouduler)
 
 if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
@@ -98,7 +98,7 @@ KEEP=()
 for dir in crates/*/; do
     c="$(basename "$dir")"
     if in_array "$c" "${VERSIONED_BY_HASH_CRATES[@]}"; then
-        if [ "$BACKEND_CHANGED" = 1 ]; then BUMP+=("$c"); else KEEP+=("$c"); fi
+        BUMP+=("$c")
     elif crate_changed "$c"; then
         BUMP+=("$c")
     else
@@ -116,7 +116,7 @@ if [ "$UI_CHANGED" = 1 ]; then echo "  ui: ${UI_OLD} -> ${VERSION}"; fi
 echo "Kept:"
 for c in "${KEEP[@]}"; do echo "  $c: $(crate_version "$c")"; done
 if [ "$UI_CHANGED" = 0 ]; then echo "  ui: ${UI_OLD}"; fi
-echo "Backend changed: $([ "$BACKEND_CHANGED" = 1 ] && echo "yes, new binaries" || echo "no, the release reuses the previous binaries")"
+echo "Backend changed: $([ "$BACKEND_CHANGED" = 1 ] && echo "yes" || echo "no (version bump only)"), new binaries are always built"
 echo "Ui changed:      $([ "$UI_CHANGED" = 1 ] && echo "yes, new ui zip" || echo "no, the release reuses the previous ui zip")"
 
 if [ "$DRY_RUN" = 1 ]; then

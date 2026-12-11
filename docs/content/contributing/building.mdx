@@ -107,8 +107,8 @@ release.sh    version bump, tag and push
 
 It refuses to run unless the version looks like `x.y.z` (an optional `-suffix` is allowed), the working tree is clean and the tag `vX.Y.Z` does not exist. Then it:
 
-1. Compares the source hash of the backend (`crates/`, `Cargo.lock`, `Cargo.toml`) and of the UI (`ui/`) between the last release tag and HEAD, with `scripts/release-manifest.sh source-hash backend|ui [REV]`. Version lines are ignored, so a bump alone is not a change. `--dry-run` prints the verdict for both.
-2. Sets the version in the root `Cargo.toml`. The `clouduler` crate is bumped only when the backend changed (its version is the backend version the cluster reports), and `ui/package.json` only when the UI changed. It also refreshes `Cargo.lock` and `ui/package-lock.json`.
+1. Compares the source hash of the backend (`crates/`, `Cargo.lock`, `Cargo.toml`) and of the UI (`ui/`) between the last release tag and HEAD, with `scripts/release-manifest.sh source-hash backend|ui [REV]`. Version lines are ignored, except the `clouduler` crate's own, so every release changes the backend hash and the binaries are always rebuilt. `--dry-run` prints the verdict for both.
+2. Sets the version in the root `Cargo.toml`. The `clouduler` crate is always bumped (its version is the backend version the cluster reports), other crates only when they changed, and `ui/package.json` only when the UI changed. It also refreshes `Cargo.lock` and `ui/package-lock.json`.
 3. Regenerates the API fixture with `UPDATE_API_FIXTURES=1 cargo test -p cl-api api_shapes` (see [Testing](/docs/contributing/testing#the-apiui-contract)) and the TypeScript bindings.
 4. Commits as `release: vX.Y.Z`, tags `vX.Y.Z`, and pushes the branch and the tag.
 
