@@ -49,9 +49,12 @@ pub const FWMARK_PRIORITY: u32 = 5050;
 pub const EXEMPT_PRIORITY: u32 = 5200;
 pub const EXEMPT_IIF_PRIORITY: u32 = 5201;
 /// `lookup main suppress_prefixlength N` of the network with rank 0. Network
-/// `r` uses `SUPPRESS_PRIORITY + 2 * r`, immediately followed by its lookup at
-/// `LOOKUP_PRIORITY + 2 * r`, so several networks on one host evaluate as
-/// ordered (suppress, lookup) pairs; see [`routing_ranks`].
+/// `r` uses `SUPPRESS_PRIORITY + RANK_STRIDE * r` for its per-source
+/// (suppress, lookup) pairs and the two slots after them for the host
+/// (`from all`) pair, so several networks evaluate as ordered pairs; see
+/// [`routing_ranks`]. The kernel treats an unspecified selector as a
+/// wildcard, so a `from all` rule can never share a priority and table with a
+/// per-source rule (add fails with EEXIST, del removes the wrong rule).
 pub const SUPPRESS_PRIORITY: u32 = 5300;
 /// `lookup <dst table>` of the network with rank 0.
 pub const LOOKUP_PRIORITY: u32 = 5301;
@@ -63,6 +66,10 @@ const LEGACY_SUPPRESS_PRIORITY: u32 = 5210;
 /// How many container networks get their own priority pair; further ones
 /// share the last pair.
 pub const MAX_RANKS: u32 = 64;
+/// Priorities per rank: per-source suppress/lookup, then host suppress/lookup.
+pub const RANK_STRIDE: u32 = 4;
+/// Offset of the host (`from all`) pair inside a rank's slots.
+const HOST_SLOT: u32 = 2;
 
 /// The rank of every container network, given `(name, longest routed prefix)`.
 ///
@@ -84,7 +91,7 @@ pub fn routing_ranks<'a>(
 fn pair_base(priority: u32) -> Option<u32> {
     [SUPPRESS_PRIORITY, LEGACY_SUPPRESS_PRIORITY]
         .into_iter()
-        .find(|base| (*base..*base + 2 * MAX_RANKS).contains(&priority))
+        .find(|base| (*base..*base + RANK_STRIDE * MAX_RANKS).contains(&priority))
 }
 
 /// Docker/overlay key of a container network's cluster-wide segment.
@@ -398,8 +405,13 @@ pub fn node_routing_plan(input: &RoutingInput) -> RoutingPlan {
         .map(|s| s.prefix_len())
         .min()
         .unwrap_or(0);
-    let offset = 2 * input.rank.min(MAX_RANKS - 1);
+    let rank_offset = RANK_STRIDE * input.rank.min(MAX_RANKS - 1);
     for selector in sources {
+        let offset = if selector == RuleSelector::All {
+            rank_offset + HOST_SLOT
+        } else {
+            rank_offset
+        };
         plan.rules.push(IpRule {
             priority: SUPPRESS_PRIORITY + offset,
             selector: selector.clone(),
@@ -562,11 +574,25 @@ pub fn scan_routing(tables: &BTreeSet<u32>) -> Result<HostRouting> {
     Ok(host)
 }
 
-/// Every command is tried; failures come back as one error.
+/// Every command is tried; failures come back as one error. Deleting a stale
+/// `from all` rule can take a same-priority per-source rule with it (kernel
+/// wildcard match), so a second pass re-scans and restores anything that
+/// went missing.
 pub fn apply_routing(plan: &RoutingPlan) -> Result<()> {
-    let host = scan_routing(&plan.tables)?;
+    let mut last = Ok(());
+    for _ in 0..2 {
+        let host = scan_routing(&plan.tables)?;
+        if diff_routing(plan, &host).is_empty() {
+            return Ok(());
+        }
+        last = apply_routing_once(plan, &host);
+    }
+    last
+}
+
+fn apply_routing_once(plan: &RoutingPlan, host: &HostRouting) -> Result<()> {
     let mut failures = Vec::new();
-    for command in diff_routing(plan, &host) {
+    for command in diff_routing(plan, host) {
         let args: Vec<&str> = command.iter().map(String::as_str).collect();
         // A rule that already exists is only fine when the scan saw it; a
         // `File exists` for a rule we believe missing means the kernel took
@@ -820,14 +846,17 @@ mod tests {
     fn suppress_then_lookup_for_each_source_and_for_the_host() {
         let plan = node_routing_plan(&input());
         let (_, dst) = container_tables("tn");
-        for sel in [RuleSelector::From(net("10.244.3.0/24")), RuleSelector::All] {
+        for (sel, off) in [
+            (RuleSelector::From(net("10.244.3.0/24")), 0),
+            (RuleSelector::All, HOST_SLOT),
+        ] {
             assert!(plan.rules.contains(&IpRule {
-                priority: SUPPRESS_PRIORITY,
+                priority: SUPPRESS_PRIORITY + off,
                 selector: sel.clone(),
                 action: RuleAction::LookupMainSuppress(10),
             }));
             assert!(plan.rules.contains(&IpRule {
-                priority: LOOKUP_PRIORITY,
+                priority: LOOKUP_PRIORITY + off,
                 selector: sel,
                 action: RuleAction::Lookup(dst),
             }));
@@ -851,7 +880,10 @@ mod tests {
         let ranks = routing_ranks([("lan24", 24), ("host", 32)]);
         assert_eq!(ranks["host"], 0);
         assert_eq!(ranks["lan24"], 1);
-        assert!(SUPPRESS_PRIORITY + 2 * ranks["host"] < SUPPRESS_PRIORITY + 2 * ranks["lan24"]);
+        assert!(
+            SUPPRESS_PRIORITY + RANK_STRIDE * ranks["host"]
+                < SUPPRESS_PRIORITY + RANK_STRIDE * ranks["lan24"]
+        );
     }
 
     #[test]
@@ -881,7 +913,7 @@ mod tests {
             .collect();
         pairs.sort_by_key(|r| r.priority);
         let prios: Vec<u32> = pairs.iter().map(|r| r.priority).collect();
-        assert_eq!(prios, vec![5300, 5301, 5302, 5303]);
+        assert_eq!(prios, vec![5302, 5303, 5306, 5307]);
         assert!(matches!(
             pairs[0].action,
             RuleAction::LookupMainSuppress(10)
@@ -897,7 +929,7 @@ mod tests {
         );
         assert!(pairs.iter().all(|r| r.is_container_rule()));
         assert!(!IpRule {
-            priority: SUPPRESS_PRIORITY + 2 * MAX_RANKS,
+            priority: SUPPRESS_PRIORITY + RANK_STRIDE * MAX_RANKS,
             selector: RuleSelector::All,
             action: RuleAction::LookupMain
         }
@@ -1055,7 +1087,7 @@ mod tests {
         assert_eq!(cmds[0][..2], ["route", "replace"]);
         assert!(cmds
             .iter()
-            .any(|c| c.join(" ") == "rule add priority 5300 lookup main suppress_prefixlength 10"));
+            .any(|c| c.join(" ") == "rule add priority 5302 lookup main suppress_prefixlength 10"));
     }
 
     #[test]

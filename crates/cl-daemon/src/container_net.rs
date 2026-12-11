@@ -302,7 +302,10 @@ pub fn start(
             let cfg = crate::daemon::live_config(&state, &boot_cfg);
             if let Err(e) = reconcile(&state, &cfg, &node_name, netlink.as_ref(), &mut watch).await
             {
-                warn!(error = %e, "container network reconcile failed");
+                warn!(
+                    error = format!("{e:#}"),
+                    "container network reconcile failed"
+                );
             }
         }
     })
