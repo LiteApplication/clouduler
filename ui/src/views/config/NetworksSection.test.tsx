@@ -49,7 +49,7 @@ describe('NetworksSection container kind', () => {
     fireEvent.change(document.querySelector('#net-tun-type')!, { target: { value: 'container' } });
     fireEvent.change(document.querySelector('#net-tun-container-stack')!, { target: { value: 'netbird' } });
     fireEvent.change(screen.getByLabelText('Router service'), { target: { value: 'router' } });
-    fireEvent.change(screen.getByLabelText('Routed address range'), { target: { value: '100.64.0.0/10' } });
+    fireEvent.change(screen.getByLabelText('Routed address ranges'), { target: { value: '100.64.0.0/10' } });
     fireEvent.click(screen.getByLabelText('n1'));
     fireEvent.click(screen.getByLabelText('lan'));
     fireEvent.click(screen.getByLabelText('Let the router reach the reverse proxy (80/443)'));
