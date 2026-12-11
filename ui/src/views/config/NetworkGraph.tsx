@@ -1,10 +1,9 @@
 // Floating graph of the cluster's networks. An edge A -> B means B is listed in
-// networks[A].access. Public networks are implicitly reachable and drawn dim.
-
+// networks[A].access.
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent as RPointerEvent } from 'react';
 import type { NetworkConfig } from '../../api/types';
 import { useConfirm } from '../../ds';
-import { canHaveAccess, explicitEdges, implicitPublicEdges, isAccessTarget, canHaveShortcut, shortcutOn } from './networkAccess';
+import { canHaveAccess, explicitEdges, isAccessTarget, canHaveShortcut, shortcutOn } from './networkAccess';
 import { createLayout, settle, step, syncNodes, reheat, clampToBounds, type LayoutState, type Size } from './networkGraphLayout';
 import './networkGraph.css';
 
@@ -79,7 +78,6 @@ export function NetworkGraph({ networks, editable, onOpen, onAddEdge, onRemoveEd
 
   const ids = useMemo(() => Object.keys(networks).sort(), [networks]);
   const explicit = useMemo(() => explicitEdges(networks), [networks]);
-  const implicit = useMemo(() => implicitPublicEdges(networks), [networks]);
   const edgeKey = explicit.map((e) => e.join('>')).join('|');
 
   const sizeRef = useRef(size);
@@ -295,27 +293,7 @@ export function NetworkGraph({ networks, editable, onOpen, onAddEdge, onRemoveEd
           <marker id="cl-ng-arrow-noshortcut" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="9" markerHeight="9" orient="auto" markerUnits="userSpaceOnUse">
             <path className="cl-ng__head cl-ng__head--noshortcut" d="M0,1 L9,5 L0,9 z" />
           </marker>
-          <marker id="cl-ng-arrow-dim" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto" markerUnits="userSpaceOnUse">
-            <path className="cl-ng__head cl-ng__head--dim" d="M0,1 L9,5 L0,9 z" />
-          </marker>
         </defs>
-
-        {implicit.map(([a, b]) => {
-          const g = geometry(a, b, 12);
-          const off = !shortcutOn(networks, a, b);
-          return (
-            g && (
-              <path
-                key={`i-${a}-${b}`}
-                className={`cl-ng__edge cl-ng__edge--implicit${off ? ' cl-ng__edge--noshortcut-dim' : ''}`}
-                d={g.d}
-                markerEnd="url(#cl-ng-arrow-dim)"
-              >
-                {off && <title>{`Shortcut off: clients on ${a} get ${b}'s own addresses`}</title>}
-              </path>
-            )
-          );
-        })}
 
         {explicit.map(([a, b]) => {
           const mutual = hasEdge(b, a);
@@ -427,10 +405,6 @@ export function NetworkGraph({ networks, editable, onOpen, onAddEdge, onRemoveEd
             <path className="cl-ng__head" d="M40,5 L32,1 L32,9 z" />
           </svg>
           Mutual
-        </li>
-        <li>
-          <svg width="34" height="10" aria-hidden="true"><line className="cl-ng__edge cl-ng__edge--implicit" x1="1" y1="5" x2="33" y2="5" /></svg>
-          Implicit (public)
         </li>
         <li>
           <span className="cl-ng__legendbadge">unrestricted</span>
