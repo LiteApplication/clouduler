@@ -375,3 +375,21 @@ fn cancel_is_refused_from_the_switch_on_and_for_a_failed_move() {
     assert!(state.apply(&cancel).error.unwrap().contains("already over"));
     assert!(state.assignments[&instance].migration.is_some());
 }
+
+#[test]
+fn a_move_off_an_unreachable_node_skips_the_stop() {
+    let mut state = cluster();
+    let instance = InstanceId::new("gitlab", "web", 0);
+    assign(&mut state, "n1", &["fast"]);
+    state.unreachable.insert("n1".into());
+
+    assert!(state
+        .apply(&Request::BeginMigration {
+            instance: instance.clone(),
+            to: "n2".into(),
+            drives: drives(&["fast"]),
+        })
+        .is_ok());
+    let migration = state.assignments[&instance].migration.as_ref().unwrap();
+    assert_eq!(migration.phase, MigrationPhase::Syncing);
+}

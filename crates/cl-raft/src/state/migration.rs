@@ -20,10 +20,19 @@ impl ClusterState {
                         return Err(format!("{instance} is already migrating to {}", active.to));
                     }
                 }
+                // A source the cluster cannot reach has nothing to stop that we could
+                // wait for: start at the sync rather than sit in `Stopping`.
+                let from = assignment.node.clone();
+                let phase = if self.unreachable.contains(&from) {
+                    MigrationPhase::Syncing
+                } else {
+                    MigrationPhase::Stopping
+                };
+                let assignment = self.assignment_mut(instance)?;
                 assignment.migration = Some(Migration {
-                    from: assignment.node.clone(),
+                    from,
                     to: to.clone(),
-                    phase: MigrationPhase::Stopping,
+                    phase,
                     skip_verify: false,
                 });
                 Ok(())

@@ -317,6 +317,17 @@ async fn sync_all_inner(node: &ClusterNode, job: &MigrationJob<'_>) -> Result<To
         };
 
         let src_path = job.require_registry()?.volume_path(volume)?;
+        // Nothing on the source to copy (never created here, or wiped): skip it
+        // rather than fail the whole move. The target makes its own directory.
+        if !src_path.is_dir() {
+            warn!(
+                instance = %job.instance,
+                %volume,
+                path = %src_path.display(),
+                "the volume has no directory on the source, so there is nothing to sync",
+            );
+            continue;
+        }
         let progress = match &job.sync_progress {
             Some(tracker) => migration_progress_writer(
                 tracker.clone(),
