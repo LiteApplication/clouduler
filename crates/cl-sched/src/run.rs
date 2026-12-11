@@ -262,6 +262,51 @@ impl Scheduler {
         Ok(())
     }
 
+    /// Takes back instances the cluster failed over off this node while it was away, when
+    /// their new node has not got them running yet (still pulling or syncing): this node's copy
+    /// is the newest, so the move is abandoned and the instance restarts here. The new node
+    /// drops its half-done work once the assignment changes.
+    ///
+    /// Their removal is held back even when the request is refused (this node may still be
+    /// marked unreachable for a moment): the next pass retries while the container is there.
+    async fn reclaim_failed_over(
+        &self,
+        state: &ClusterState,
+        actual: &[cl_docker::ContainerState],
+        actions: &mut Vec<Action>,
+    ) {
+        let reclaim = reconcile::reclaimable(state, actual, &self.node);
+        if reclaim.is_empty() {
+            return;
+        }
+        actions.retain(|a| !(matches!(a, Action::Remove(_)) && reclaim.contains(a.instance())));
+
+        let live = self.live_config(state);
+        let desired =
+            desired_instances(state, &live.egress_networks(), &live.port_gated_networks());
+        for id in reclaim {
+            // Not wanted any more (stack removed, scaled down): nothing to take back.
+            let Some(wanted) = desired.iter().find(|d| d.id == id) else {
+                continue;
+            };
+            let request = Request::Assign {
+                instance: id.clone(),
+                node: self.node.clone(),
+                drives: wanted.drives.clone(),
+            };
+            match self.cluster.submit(request).await {
+                Ok(response) => match response.error {
+                    None => info!(
+                        instance = %id,
+                        "back after a failover that had not finished: took the instance back"
+                    ),
+                    Some(error) => warn!(instance = %id, %error, "could not take the instance back yet"),
+                },
+                Err(e) => warn!(instance = %id, error = %e, "could not take the instance back yet"),
+            }
+        }
+    }
+
     async fn reconcile(
         &self,
         state: &ClusterState,
@@ -303,6 +348,10 @@ impl Scheduler {
             actions.retain(|a| !holds.contains(&a.instance().to_string()));
         }
         reconcile::restrict_to_emergency_stacks(&mut actions, &state.emergency_stacks);
+        if gate == FenceState::Open {
+            self.reclaim_failed_over(state, &actual, &mut actions).await;
+        }
+        reconcile::kill_started_elsewhere(&mut actions, state, &self.node);
         self.unpin_unpullable_emergency_images(state, &reconciler, &targets, &mut actions)
             .await;
 

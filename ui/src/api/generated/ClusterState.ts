@@ -94,6 +94,13 @@ prioritized: Array<string>, restic_destinations: { [key in string]: BackupDestin
  */
 container_status: { [key in InstanceId]: ContainerStatus }, 
 /**
+ * Instances re-placed off a node while it was unreachable, by instance, naming that node.
+ * Set by `Request::Assign`, dropped once the new node reports the instance running (the old
+ * node's data is then stale). While set, the old node may take the instance back when it
+ * returns before the new node has started it (see `cl_sched::reconcile::reclaimable`).
+ */
+failed_over_from: { [key in InstanceId]: string }, 
+/**
  * Image updates and redeploys in flight or recently finished, keyed by instance,
  * written step by step by the working node so every node's api shows the same progress.
  */

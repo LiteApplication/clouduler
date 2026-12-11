@@ -25,6 +25,16 @@ impl UpdateReporter {
         }
     }
 
+    /// Whether the cluster still has `instance` assigned to this node.
+    pub async fn still_assigned(&self, instance: &InstanceId) -> bool {
+        self.cluster
+            .snapshot()
+            .await
+            .assignments
+            .get(instance)
+            .is_some_and(|a| a.node == self.node)
+    }
+
     pub async fn report(&self, instance: &InstanceId, phase: UpdatePhase, error: Option<String>) {
         submit(&self.cluster, instance, &self.node, phase, error).await;
     }

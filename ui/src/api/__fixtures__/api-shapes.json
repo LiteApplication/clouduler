@@ -1284,6 +1284,7 @@
     "docker_down": [],
     "drive_health": {},
     "emergency_stacks": [],
+    "failed_over_from": {},
     "image_checks": {},
     "image_checks_at": 0,
     "instance_updates": {},

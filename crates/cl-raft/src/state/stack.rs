@@ -132,6 +132,16 @@ impl ClusterState {
                 let migration = previous
                     .filter(|a| a.node == *node)
                     .and_then(|a| a.migration.clone());
+                // A move off a node the cluster cannot reach is a failover; remember where from.
+                // Staying put keeps the record, any other move ends it.
+                if let Some(previous) = previous.filter(|a| a.node != *node) {
+                    if self.unreachable.contains(&previous.node) {
+                        self.failed_over_from
+                            .insert(instance.clone(), previous.node.clone());
+                    } else {
+                        self.failed_over_from.remove(instance);
+                    }
+                }
                 self.assignments.insert(
                     instance.clone(),
                     Assignment {
@@ -147,6 +157,7 @@ impl ClusterState {
 
             Request::Unassign { instance } => {
                 self.assignments.remove(instance);
+                self.failed_over_from.remove(instance);
                 self.crash_moves.remove(instance);
                 self.instance_updates.remove(instance);
                 self.auto_updates.remove(instance);
@@ -183,6 +194,15 @@ impl ClusterState {
                 self.container_status
                     .retain(|_, status| &status.node != node);
                 for (instance, is_running) in running {
+                    // The new node has it going: the old node's copy is stale from here on.
+                    if *is_running
+                        && self
+                            .assignments
+                            .get(instance)
+                            .is_some_and(|a| a.node == *node)
+                    {
+                        self.failed_over_from.remove(instance);
+                    }
                     self.container_status.insert(
                         instance.clone(),
                         ContainerStatus {

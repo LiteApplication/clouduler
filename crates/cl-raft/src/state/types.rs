@@ -882,6 +882,12 @@ pub struct ClusterState {
     /// instead of sleeping out a worst-case deadline. See `Request::ReportContainerStatus`.
     #[serde(default)]
     pub container_status: BTreeMap<InstanceId, ContainerStatus>,
+    /// Instances re-placed off a node while it was unreachable, by instance, naming that node.
+    /// Set by `Request::Assign`, dropped once the new node reports the instance running (the old
+    /// node's data is then stale). While set, the old node may take the instance back when it
+    /// returns before the new node has started it (see `cl_sched::reconcile::reclaimable`).
+    #[serde(default)]
+    pub failed_over_from: BTreeMap<InstanceId, String>,
     /// Image updates and redeploys in flight or recently finished, keyed by instance,
     /// written step by step by the working node so every node's api shows the same progress.
     #[serde(default)]

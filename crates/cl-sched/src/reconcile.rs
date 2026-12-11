@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use cl_docker::{ContainerSpec, ContainerState, Docker, DockerError, LABEL_INSTANCE};
 use cl_raft::ids::InstanceId;
-use cl_raft::state::{Assignment, DesiredState, UpdatePhase};
+use cl_raft::state::{Assignment, ClusterState, DesiredState, UpdatePhase};
 use cl_raft::FenceState;
 use tokio::sync::RwLock;
 use tracing::{debug, info, warn};
@@ -60,6 +60,8 @@ pub enum Action {
     Remove(InstanceId),
     /// The spec changed, so it has to be replaced rather than restarted.
     Recreate(InstanceId),
+    /// Not ours any more and already running on its new node: SIGKILL and remove, no grace.
+    Kill(InstanceId),
 }
 
 impl Action {
@@ -70,6 +72,7 @@ impl Action {
             Action::Stop(_) => "stop",
             Action::Remove(_) => "remove",
             Action::Recreate(_) => "recreate",
+            Action::Kill(_) => "kill",
         }
     }
 
@@ -79,9 +82,57 @@ impl Action {
             | Action::Start(id)
             | Action::Stop(id)
             | Action::Remove(id)
-            | Action::Recreate(id) => id,
+            | Action::Recreate(id)
+            | Action::Kill(id) => id,
         }
     }
+}
+
+/// Turns the removal of an instance the cluster has since started on another node into a kill.
+/// That copy is a second, stale writer: waiting out a clean shutdown helps nobody.
+pub fn kill_started_elsewhere(actions: &mut [Action], state: &ClusterState, node: &str) {
+    for action in actions.iter_mut() {
+        let Action::Remove(id) = action else { continue };
+        let assigned_elsewhere = state.assignments.get(id).is_some_and(|a| a.node != node);
+        let running_elsewhere = state
+            .container_status
+            .get(id)
+            .is_some_and(|s| s.running && s.node != node);
+        if assigned_elsewhere && running_elsewhere {
+            *action = Action::Kill(id.clone());
+        }
+    }
+}
+
+/// Instances this node still holds a container for that the cluster failed over while it was
+/// unreachable, and whose new node has not got them running. The data here is the newest there
+/// is, so the instance goes back to this node instead of finishing the move.
+pub fn reclaimable(state: &ClusterState, actual: &[ContainerState], node: &str) -> Vec<InstanceId> {
+    let usable = state.nodes.get(node).is_some_and(|n| n.schedulable())
+        && !state.unreachable.contains(node);
+    if !usable {
+        return Vec::new();
+    }
+    let mut found: Vec<InstanceId> = actual
+        .iter()
+        .filter_map(|c| c.labels.get(LABEL_INSTANCE)?.parse::<InstanceId>().ok())
+        .filter(|id| {
+            let Some(assignment) = state.assignments.get(id) else {
+                return false;
+            };
+            assignment.node != node
+                && assignment.desired == DesiredState::Running
+                && assignment.migration.is_none()
+                && state.failed_over_from.get(id).map(String::as_str) == Some(node)
+                && !state
+                    .container_status
+                    .get(id)
+                    .is_some_and(|s| s.running && s.node != node)
+        })
+        .collect();
+    found.sort();
+    found.dedup();
+    found
 }
 
 /// While emergency mode is on, drop every action touching a container outside the emergency
@@ -516,6 +567,14 @@ impl Reconciler {
         }
     }
 
+    /// False once the cluster has moved `id` off this node. Without a way to look, true.
+    async fn still_assigned(&self, id: &InstanceId) -> bool {
+        match &self.progress {
+            Some(reporter) => reporter.still_assigned(id).await,
+            None => true,
+        }
+    }
+
     async fn apply_one(&self, action: &Action, target: Option<&Target>) -> Result<()> {
         let name = action.instance().container_name();
 
@@ -526,6 +585,12 @@ impl Reconciler {
                     return Ok(());
                 };
                 self.ensure_image(id, &target.spec.image).await?;
+                // The pull can take long enough for the cluster to give the instance back to
+                // the node it failed over from.
+                if !self.still_assigned(id).await {
+                    info!(instance = %id, "no longer assigned here, not creating");
+                    return Ok(());
+                }
                 info!(instance = %id, "creating");
                 let container_id = self.docker.create(&target.spec).await?;
                 if let Some(egress) = &target.spec.egress_network {
@@ -561,6 +626,11 @@ impl Reconciler {
                 self.docker
                     .stop(&name, stop_timeout(target, self.stop_grace))
                     .await?;
+            }
+            Action::Kill(id) => {
+                info!(instance = %id, "killing: it already runs on another node");
+                // Force removal is a SIGKILL, with no grace period.
+                self.docker.remove(&name, true).await?;
             }
             Action::Remove(id) => {
                 info!(instance = %id, "removing");
@@ -1057,6 +1127,107 @@ mod tests {
             actions,
             vec![Action::Stop(InstanceId::new("site", "web", 0))]
         );
+    }
+
+    /// A cluster where site/web/0 was failed over from n1 (this node) to n2.
+    fn failed_over_state() -> ClusterState {
+        use cl_raft::state::{NodeState, Request, Role};
+        let mut state = ClusterState::default();
+        for name in ["n1", "n2"] {
+            state.apply(&Request::UpsertNode(NodeState::new(
+                name,
+                uuid::Uuid::new_v4(),
+                Role::Manager,
+                "10.0.0.1:7373".parse().unwrap(),
+            )));
+        }
+        let web = InstanceId::new("site", "web", 0);
+        let assign = |state: &mut ClusterState, node: &str| {
+            let r = state.apply(&Request::Assign {
+                instance: web.clone(),
+                node: node.into(),
+                drives: BTreeSet::new(),
+            });
+            assert!(r.error.is_none(), "{:?}", r.error);
+        };
+        assign(&mut state, "n1");
+        state.apply(&Request::SetReachable {
+            node: "n1".into(),
+            reachable: false,
+        });
+        assign(&mut state, "n2");
+        state.apply(&Request::SetReachable {
+            node: "n1".into(),
+            reachable: true,
+        });
+        state
+    }
+
+    fn report(state: &mut ClusterState, node: &str, running: bool) {
+        use cl_raft::state::Request;
+        state.apply(&Request::ReportContainerStatus {
+            node: node.into(),
+            running: [(InstanceId::new("site", "web", 0), running)].into(),
+            secret_revisions: BTreeMap::new(),
+            config_revisions: BTreeMap::new(),
+        });
+    }
+
+    #[test]
+    fn an_instance_already_running_elsewhere_is_killed_not_stopped() {
+        let mut state = failed_over_state();
+        report(&mut state, "n2", true);
+        let web = InstanceId::new("site", "web", 0);
+        let mut actions = vec![
+            Action::Remove(web.clone()),
+            Action::Remove(InstanceId::new("site", "gone", 0)),
+        ];
+        kill_started_elsewhere(&mut actions, &state, "n1");
+        assert_eq!(actions[0], Action::Kill(web));
+        // No other node runs it: the ordinary removal stays.
+        assert!(matches!(actions[1], Action::Remove(_)));
+    }
+
+    #[test]
+    fn an_instance_not_yet_running_elsewhere_is_removed_normally() {
+        let mut state = failed_over_state();
+        report(&mut state, "n2", false);
+        let mut actions = vec![Action::Remove(InstanceId::new("site", "web", 0))];
+        kill_started_elsewhere(&mut actions, &state, "n1");
+        assert!(matches!(actions[0], Action::Remove(_)));
+    }
+
+    #[test]
+    fn a_failed_over_instance_is_reclaimed_until_the_new_node_runs_it() {
+        let mut state = failed_over_state();
+        let held = [container("web", 0, false, 1)];
+        let web = InstanceId::new("site", "web", 0);
+        assert_eq!(reclaimable(&state, &held, "n1"), vec![web.clone()]);
+
+        // Still pulling or syncing on n2: nothing running there yet.
+        report(&mut state, "n2", false);
+        assert_eq!(reclaimable(&state, &held, "n1"), vec![web]);
+
+        // n2 got it running: n1's copy is stale and not to be taken back.
+        report(&mut state, "n2", true);
+        assert!(reclaimable(&state, &held, "n1").is_empty());
+        assert!(state.failed_over_from.is_empty());
+    }
+
+    #[test]
+    fn only_the_node_it_failed_over_from_reclaims_and_only_with_a_container() {
+        let state = failed_over_state();
+        let held = [container("web", 0, false, 1)];
+        assert!(reclaimable(&state, &held, "n2").is_empty());
+        assert!(reclaimable(&state, &[], "n1").is_empty());
+    }
+
+    #[test]
+    fn a_node_still_marked_unreachable_does_not_reclaim() {
+        let mut state = failed_over_state();
+        state.unreachable.insert("n1".into());
+        let held = [container("web", 0, false, 1)];
+        assert!(reclaimable(&state, &held, "n1").is_empty());
     }
 
     #[test]
