@@ -52,7 +52,7 @@ use cl_restic::retention::forget_args;
 use cl_secret::ClusterKey;
 use tokio::sync::Mutex;
 use tokio::task::JoinHandle;
-use tracing::warn;
+use tracing::{info, warn};
 use uuid::Uuid;
 
 use crate::backup_secrets;
@@ -441,6 +441,19 @@ async fn stop_and_back_up(
             Duration::from_secs(DRIVE_SYNC_GRACE_SECS as u64),
         )
         .await;
+        // A drive this node implements is backed up in place. A staging copy left
+        // from when it did not (or from an older release) is dead weight, often the
+        // whole drive on the destination's disk, and nothing refreshes it any more.
+        if let BackupDestinationKind::NodeLocal { path, .. } = &destination.kind {
+            let stale = registry.staging_root_for(Path::new(path), &run.drive);
+            match tokio::fs::remove_dir_all(&stale).await {
+                Ok(()) => info!(path = %stale.display(), "removed a stale backup staging copy"),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => {
+                    warn!(path = %stale.display(), error = %e, "could not remove a stale backup staging copy")
+                }
+            }
+        }
         registry.root(&run.drive)?.to_path_buf()
     } else {
         let BackupDestinationKind::NodeLocal { path, .. } = &destination.kind else {
