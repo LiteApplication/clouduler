@@ -417,6 +417,18 @@ pub(crate) async fn exec_run_local(
             "an image override needs a standalone action".to_string(),
         ));
     }
+    // An exec needs a running container. A stopped or crash-looping instance is exactly when a
+    // repair command is wanted, so run it in a one-off copy instead (no stdin there).
+    let running =
+        matches!(docker.inspect(&instance.container_name()).await, Ok(Some(s)) if s.running);
+    if !running {
+        if req.stdin.is_some() {
+            return Err(ApiError::Conflict(format!(
+                "{instance} is not running and a command with stdin needs a running container"
+            )));
+        }
+        return exec_standalone(state, &docker, instance, req).await;
+    }
     exec_run_docker(&docker, instance, req).await
 }
 
@@ -646,6 +658,22 @@ pub(super) async fn internal_exec_run(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn docker_conflict_is_a_409_not_a_500() {
+        let e = cl_docker::DockerError::Api(bollard::errors::Error::DockerResponseServerError {
+            status_code: 409,
+            message: "container is not running".to_string(),
+        });
+        let api = docker_error(e);
+        assert!(matches!(&api, ApiError::Conflict(m) if m.contains("container is not running")));
+        let other =
+            cl_docker::DockerError::Api(bollard::errors::Error::DockerResponseServerError {
+                status_code: 500,
+                message: "boom".to_string(),
+            });
+        assert!(matches!(docker_error(other), ApiError::Internal(_)));
+    }
 
     #[test]
     fn capture_filter_rejects_option_injection() {

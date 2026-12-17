@@ -58,7 +58,9 @@ impl ApiError {
     }
 
     pub fn internal(e: impl std::fmt::Display) -> Self {
-        ApiError::Internal(e.to_string())
+        let message = e.to_string();
+        tracing::error!(error = %message, "internal api error");
+        ApiError::Internal(message)
     }
 
     /// A failed `ClusterNode::submit` means the request could not be forwarded to a leader (usually none is known): the same

@@ -36,6 +36,18 @@ pub enum DockerError {
 }
 
 impl DockerError {
+    /// The daemon's message when it refused with a 409: the request conflicts with the
+    /// container's state, such as an exec on a container that is not running.
+    pub fn conflict_message(&self) -> Option<&str> {
+        match self {
+            DockerError::Api(bollard::errors::Error::DockerResponseServerError {
+                status_code: 409,
+                message,
+            }) => Some(message),
+            _ => None,
+        }
+    }
+
     pub fn is_not_found(&self) -> bool {
         matches!(self, DockerError::NotFound(_))
     }

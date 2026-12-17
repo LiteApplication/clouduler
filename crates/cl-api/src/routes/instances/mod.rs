@@ -161,6 +161,11 @@ pub(super) const LOG_TAIL_LIMIT: u32 = 10_000;
 pub(super) fn docker_error(e: cl_docker::DockerError) -> ApiError {
     match e {
         cl_docker::DockerError::NotFound(what) => ApiError::NotFound(what),
-        other => ApiError::internal(other),
+        other => match other.conflict_message() {
+            Some(m) => ApiError::Conflict(format!(
+                "the instance is not in a state that allows this: {m} (a standalone action works on a stopped instance)"
+            )),
+            None => ApiError::internal(other),
+        },
     }
 }
