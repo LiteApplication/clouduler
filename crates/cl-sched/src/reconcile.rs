@@ -108,8 +108,8 @@ pub fn kill_started_elsewhere(actions: &mut [Action], state: &ClusterState, node
 /// unreachable, and whose new node has not got them running. The data here is the newest there
 /// is, so the instance goes back to this node instead of finishing the move.
 pub fn reclaimable(state: &ClusterState, actual: &[ContainerState], node: &str) -> Vec<InstanceId> {
-    let usable = state.nodes.get(node).is_some_and(|n| n.schedulable())
-        && !state.unreachable.contains(node);
+    let usable =
+        state.nodes.get(node).is_some_and(|n| n.schedulable()) && !state.unreachable.contains(node);
     if !usable {
         return Vec::new();
     }

@@ -290,6 +290,7 @@ fn every_current_request_variant_round_trips_and_is_not_unknown() {
             },
             destination_id: None,
             snapshot: None,
+            paths: Vec::new(),
             requested_at: 0,
             finished_at: None,
             status: RestoreStatus::Pending,

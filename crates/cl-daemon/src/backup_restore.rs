@@ -54,7 +54,10 @@ use cl_raft::state::{
     RestoreScope, RestoreStatus,
 };
 use cl_restic::restic::{ResticRepo, SnapshotInfo};
-use cl_restic::restore::{include_path_for_volume, validate_snapshot_id};
+use cl_restic::restore::{
+    include_path_for_volume, include_path_within, normalize_rel_path, pick_snapshot,
+    validate_snapshot_id,
+};
 use cl_secret::ClusterKey;
 use tokio::task::JoinHandle;
 use tracing::{debug, warn};
@@ -172,7 +175,10 @@ async fn execute_restore(
         node_name,
         &request.scope,
         request.destination_id.as_deref(),
-        request.snapshot.as_deref(),
+        &Selection {
+            snapshot: request.snapshot.as_deref(),
+            paths: &request.paths,
+        },
         None,
         false,
     )
@@ -306,6 +312,7 @@ pub async fn restore_drive(
     drive: &str,
     destination_id: &str,
     snapshot: Option<&str>,
+    paths: &[String],
     via: Option<&str>,
 ) -> Result<()> {
     let scope = RestoreScope::Drive {
@@ -316,7 +323,7 @@ pub async fn restore_drive(
         node_name,
         &scope,
         Some(destination_id),
-        snapshot,
+        &Selection { snapshot, paths },
         via,
         true,
     )
@@ -329,6 +336,7 @@ pub async fn restore_volume(
     volume: &VolumeId,
     destination_id: &str,
     snapshot: Option<&str>,
+    paths: &[String],
     via: Option<&str>,
 ) -> Result<()> {
     let scope = RestoreScope::Volume {
@@ -339,7 +347,7 @@ pub async fn restore_volume(
         node_name,
         &scope,
         Some(destination_id),
-        snapshot,
+        &Selection { snapshot, paths },
         via,
         true,
     )
@@ -365,7 +373,60 @@ pub async fn restore_service(
         stack: stack.to_string(),
         service: service.to_string(),
     };
-    restore_scope(cfg, node_name, &scope, destination_id, snapshot, via, true).await
+    let selection = Selection {
+        snapshot,
+        paths: &[],
+    };
+    restore_scope(
+        cfg,
+        node_name,
+        &scope,
+        destination_id,
+        &selection,
+        via,
+        true,
+    )
+    .await
+}
+
+/// Which snapshot to restore from, and which parts of the scope. No paths restores the whole scope.
+#[derive(Debug, Clone, Copy)]
+struct Selection<'a> {
+    snapshot: Option<&'a str>,
+    /// Files or folders, relative to the volume root for a volume restore and to the drive root for a drive
+    /// restore. Unnormalized: `restore_scope` cleans and checks them.
+    paths: &'a [String],
+}
+
+/// Cleans `paths` and checks they make sense for `scope`: only a drive or a volume can be narrowed, and a path
+/// that names the whole volume (or drive) is a mistake rather than a filter.
+fn normalized_paths(scope: &RestoreScope, paths: &[String]) -> Result<Vec<String>> {
+    if paths.is_empty() {
+        return Ok(Vec::new());
+    }
+    if matches!(scope, RestoreScope::Service { .. }) {
+        bail!(
+            "restoring only some files is not supported for a service; restore its volume instead"
+        );
+    }
+    let mut cleaned = Vec::new();
+    for raw in paths {
+        let path = normalize_rel_path(raw).map_err(|e| anyhow!(e))?;
+        if path.is_empty() {
+            bail!(
+                "{raw:?} names the whole {}; leave the paths out to restore all of it",
+                if matches!(scope, RestoreScope::Drive { .. }) {
+                    "drive"
+                } else {
+                    "volume"
+                }
+            );
+        }
+        if !cleaned.contains(&path) {
+            cleaned.push(path);
+        }
+    }
+    Ok(cleaned)
 }
 
 struct Plan {
@@ -404,6 +465,7 @@ fn plan(state: &ClusterState, scope: &RestoreScope, destination_id: Option<&str>
             drive,
             destination_id: destination,
             volumes,
+            paths: Vec::new(),
         });
     }
     Ok(Plan { instances, jobs })
@@ -428,17 +490,25 @@ async fn restore_scope(
     node_name: &str,
     scope: &RestoreScope,
     destination_id: Option<&str>,
-    snapshot: Option<&str>,
+    selection: &Selection<'_>,
     via: Option<&str>,
     may_submit: bool,
 ) -> Result<()> {
+    let paths = normalized_paths(scope, selection.paths)?;
+    let snapshot = selection.snapshot;
     let ctx = Ctx::new(cfg, node_name, via)?;
     let state = ctx
         .client
         .state_with_secrets()
         .await
         .map_err(|e| anyhow!("{e}"))?;
-    let Plan { instances, jobs } = plan(&state, scope, destination_id)?;
+    let Plan {
+        instances,
+        mut jobs,
+    } = plan(&state, scope, destination_id)?;
+    for job in &mut jobs {
+        job.paths.clone_from(&paths);
+    }
     let subject = scope_subject(scope);
     if jobs.is_empty() {
         println!("{subject} mounts no volumes; nothing to restore");
@@ -452,12 +522,19 @@ async fn restore_scope(
         if !may_submit {
             bail!("{}", ctx.job_problems(&state, &jobs));
         }
-        return ctx.submit_and_wait(scope, destination_id, snapshot).await;
+        return ctx
+            .submit_and_wait(scope, destination_id, snapshot, &paths)
+            .await;
     }
 
     for job in &jobs {
+        let only = if paths.is_empty() {
+            String::new()
+        } else {
+            format!(", only {}", paths.join(", "))
+        };
         println!(
-            "restoring {subject} ({}) from {}",
+            "restoring {subject} ({}{only}) from {}",
             job.drive, job.destination_id
         );
     }
@@ -606,6 +683,9 @@ struct Job {
     drive: String,
     destination_id: String,
     volumes: Option<Vec<VolumeId>>,
+    /// Normalized files or folders to restore instead of everything in `volumes`: relative to the volume
+    /// when `volumes` is exactly one, otherwise to the drive root. Empty restores it all.
+    paths: Vec<String>,
 }
 
 /// A `Job` after every pre-flight check: the repo is open, the snapshot is
@@ -808,12 +888,30 @@ impl Ctx {
             ),
         };
 
-        let includes: Vec<Option<String>> = match &job.volumes {
-            None => vec![None],
-            Some(volumes) => volumes
+        if !job.paths.is_empty() && mode == Mode::Push {
+            bail!(
+                "restoring only some files needs the node that holds the drive to read destination {} itself, \
+                 but that destination is a local directory on another node; restore the whole volume instead",
+                job.destination_id
+            );
+        }
+        let includes: Vec<Option<String>> = if job.paths.is_empty() {
+            match &job.volumes {
+                None => vec![None],
+                Some(volumes) => volumes
+                    .iter()
+                    .map(|v| include_path_for_volume(&v.volume))
+                    .collect(),
+            }
+        } else {
+            let within = match job.volumes.as_deref() {
+                Some([only]) => Some(only.volume.as_str()),
+                _ => None,
+            };
+            job.paths
                 .iter()
-                .map(|v| include_path_for_volume(&v.volume))
-                .collect(),
+                .map(|p| Some(include_path_within(within, p)))
+                .collect()
         };
         let (target_dir, touch, push) = match mode {
             Mode::Local => {
@@ -911,6 +1009,7 @@ impl Ctx {
         scope: &RestoreScope,
         destination_id: Option<&str>,
         snapshot: Option<&str>,
+        paths: &[String],
     ) -> Result<()> {
         let id = uuid::Uuid::new_v4().to_string();
         let response = self
@@ -920,6 +1019,7 @@ impl Ctx {
                 scope: scope.clone(),
                 destination_id: destination_id.map(str::to_string),
                 snapshot: snapshot.map(str::to_string),
+                paths: paths.to_vec(),
                 requested_at: unix_now(),
                 finished_at: None,
                 status: RestoreStatus::Pending,
@@ -1115,35 +1215,9 @@ fn resolve_snapshot(
     let snapshots = repo
         .snapshots()
         .map_err(|e| anyhow!("listing snapshots: {e}"))?;
-    pick_snapshot(&snapshots, requested, drive).cloned()
-}
-
-fn pick_snapshot<'a>(
-    snapshots: &'a [SnapshotInfo],
-    requested: Option<&str>,
-    drive: &str,
-) -> Result<&'a SnapshotInfo> {
-    let of_drive: Vec<&SnapshotInfo> = snapshots
-        .iter()
-        .filter(|s| s.tags.iter().any(|t| t == drive))
-        .collect();
-    match requested {
-        None | Some("latest") => latest_of(&of_drive)
-            .ok_or_else(|| anyhow!("this repository has no snapshots of drive {drive} yet")),
-        Some(id) => {
-            let matches: Vec<&&SnapshotInfo> =
-                of_drive.iter().filter(|s| s.id.starts_with(id)).collect();
-            match matches.as_slice() {
-                [one] => Ok(**one),
-                [] => bail!("snapshot {id} is not a snapshot of drive {drive} in this repository"),
-                _ => bail!("snapshot id {id} is ambiguous; give more characters"),
-            }
-        }
-    }
-}
-
-fn latest_of<'a>(snapshots: &[&'a SnapshotInfo]) -> Option<&'a SnapshotInfo> {
-    snapshots.iter().copied().max_by(|a, b| a.time.cmp(&b.time))
+    pick_snapshot(&snapshots, requested, drive)
+        .cloned()
+        .map_err(|e| anyhow!(e))
 }
 
 pub(crate) async fn set_desired(
@@ -1273,73 +1347,6 @@ pub(crate) async fn wait_for_stopped(
 mod tests {
     use super::*;
 
-    fn snap(id: &str, time: &str) -> SnapshotInfo {
-        snap_of(id, time, "fast")
-    }
-
-    fn snap_of(id: &str, time: &str, drive: &str) -> SnapshotInfo {
-        SnapshotInfo {
-            id: id.into(),
-            time: time.into(),
-            tags: vec![drive.into()],
-            paths: vec!["/var/lib/clouduler/drives/fast".into()],
-        }
-    }
-
-    #[test]
-    fn latest_of_picks_the_most_recent_by_time() {
-        let snapshots = [
-            snap("a", "2024-01-01T00:00:00Z"),
-            snap("b", "2024-06-01T00:00:00Z"),
-            snap("c", "2024-03-01T00:00:00Z"),
-        ];
-        let refs: Vec<&SnapshotInfo> = snapshots.iter().collect();
-        assert_eq!(latest_of(&refs).unwrap().id, "b");
-    }
-
-    #[test]
-    fn latest_of_an_empty_list_is_none() {
-        assert!(latest_of(&[]).is_none());
-    }
-
-    #[test]
-    fn latest_only_considers_the_drives_own_snapshots() {
-        // One repository, two drives: the newest snapshot overall belongs to
-        // the other drive and must not be restored onto this one.
-        let snapshots = vec![
-            snap_of("aaaa1111", "2024-01-01T00:00:00Z", "fast"),
-            snap_of("bbbb2222", "2024-09-01T00:00:00Z", "slow"),
-        ];
-        assert_eq!(
-            pick_snapshot(&snapshots, None, "fast").unwrap().id,
-            "aaaa1111"
-        );
-        assert_eq!(
-            pick_snapshot(&snapshots, Some("latest"), "slow")
-                .unwrap()
-                .id,
-            "bbbb2222"
-        );
-        assert!(pick_snapshot(&snapshots, None, "nothing").is_err());
-    }
-
-    #[test]
-    fn an_explicit_snapshot_must_belong_to_the_drive_and_be_unambiguous() {
-        let snapshots = vec![
-            snap_of("aaaa1111", "2024-01-01T00:00:00Z", "fast"),
-            snap_of("aaaa2222", "2024-02-01T00:00:00Z", "fast"),
-            snap_of("bbbb2222", "2024-09-01T00:00:00Z", "slow"),
-        ];
-        assert_eq!(
-            pick_snapshot(&snapshots, Some("aaaa1111"), "fast")
-                .unwrap()
-                .id,
-            "aaaa1111"
-        );
-        assert!(pick_snapshot(&snapshots, Some("aaaa"), "fast").is_err());
-        assert!(pick_snapshot(&snapshots, Some("bbbb2222"), "fast").is_err());
-    }
-
     fn vol(drive: &str, volume: &str) -> VolumeId {
         VolumeId::new(drive.to_string(), volume.to_string())
     }
@@ -1383,7 +1390,28 @@ mod tests {
             drive: drive.into(),
             destination_id: destination_id.into(),
             volumes: Some(vec![vol(drive, "db")]),
+            paths: Vec::new(),
         }
+    }
+
+    #[test]
+    fn restore_paths_are_cleaned_and_only_apply_to_drives_and_volumes() {
+        let volume = RestoreScope::Volume {
+            volume: vol("fast", "db"),
+        };
+        let paths = vec!["/conf//app.toml".to_string(), "conf/app.toml".to_string()];
+        assert_eq!(
+            normalized_paths(&volume, &paths).unwrap(),
+            vec!["conf/app.toml"]
+        );
+        assert!(normalized_paths(&volume, &[]).unwrap().is_empty());
+        assert!(normalized_paths(&volume, &["../x".to_string()]).is_err());
+        assert!(normalized_paths(&volume, &["/".to_string()]).is_err());
+        let service = RestoreScope::Service {
+            stack: "s".into(),
+            service: "web".into(),
+        };
+        assert!(normalized_paths(&service, &paths).is_err());
     }
 
     fn restore_state(primary: &str, dest_node: &str) -> ClusterState {

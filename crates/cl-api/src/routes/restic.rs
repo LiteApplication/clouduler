@@ -372,10 +372,34 @@ async fn list_snapshots(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<Vec<SnapshotInfo>>, ApiError> {
+    let (repo, guards) = open_repo(&state, &id).await?;
+    let list = tokio::task::spawn_blocking(move || {
+        let result = repo.snapshots();
+        drop(guards);
+        result
+    })
+    .await
+    .map_err(ApiError::internal)?
+    .map_err(|e| ApiError::Internal(format!("listing snapshots: {e}")))?;
+
+    Ok(Json(list))
+}
+
+/// Opens destination `id`'s repository from this node. Keep the guards alive while the repo is used.
+pub(crate) async fn open_repo(
+    state: &AppState,
+    id: &str,
+) -> Result<
+    (
+        cl_restic::restic::ResticRepo,
+        Vec<cl_restic::credentials::TempFileGuard>,
+    ),
+    ApiError,
+> {
     let cluster_state = state.cluster.snapshot().await;
     let destination = cluster_state
         .restic_destinations
-        .get(&id)
+        .get(id)
         .ok_or_else(|| ApiError::NotFound(format!("no backup destination {id}")))?
         .clone();
 
@@ -389,20 +413,9 @@ async fn list_snapshots(
 
     // The runner/restore repository builder, so S3 keys and ssh identities are wired up; credentials are
     // staged under the data directory (0700, unique per call), never a predictable /tmp path.
-    let cred_dir = state.data_dir.join("restic").join("creds").join(&id);
-    let (repo, guards) =
-        cl_restic::credentials::build_repo(&cluster_state, &key, &cred_dir, &destination)
-            .map_err(|e| ApiError::Conflict(e.to_string()))?;
-    let list = tokio::task::spawn_blocking(move || {
-        let result = repo.snapshots();
-        drop(guards);
-        result
-    })
-    .await
-    .map_err(ApiError::internal)?
-    .map_err(|e| ApiError::Internal(format!("listing snapshots: {e}")))?;
-
-    Ok(Json(list))
+    let cred_dir = state.data_dir.join("restic").join("creds").join(id);
+    cl_restic::credentials::build_repo(&cluster_state, &key, &cred_dir, &destination)
+        .map_err(|e| ApiError::Conflict(e.to_string()))
 }
 
 #[derive(Deserialize)]
@@ -411,6 +424,9 @@ struct RestoreDriveRequest {
     destination_id: String,
     #[serde(default)]
     snapshot: Option<String>,
+    /// Only these files or folders, relative to the drive root.
+    #[serde(default)]
+    paths: Vec<String>,
 }
 
 async fn restore_drive(
@@ -423,6 +439,7 @@ async fn restore_drive(
         RestoreScope::Drive { drive: body.drive },
         Some(body.destination_id),
         body.snapshot,
+        body.paths,
         admin.0.username,
     )
     .await
@@ -435,6 +452,9 @@ struct RestoreVolumeRequest {
     destination_id: String,
     #[serde(default)]
     snapshot: Option<String>,
+    /// Only these files or folders, relative to the volume root.
+    #[serde(default)]
+    paths: Vec<String>,
 }
 
 async fn restore_volume(
@@ -449,6 +469,7 @@ async fn restore_volume(
         },
         Some(body.destination_id),
         body.snapshot,
+        body.paths,
         admin.0.username,
     )
     .await
@@ -477,21 +498,26 @@ async fn restore_service(
         },
         body.destination_id,
         body.snapshot,
+        Vec::new(),
         admin.0.username,
     )
     .await
 }
 
-async fn submit_restore(
+/// Submits a restore through raft and returns its request id. `paths` narrow a drive or volume restore; they
+/// are cleaned here so the node that carries it out only ever sees plain relative paths.
+pub(crate) async fn submit_restore(
     state: &AppState,
     scope: RestoreScope,
     destination_id: Option<String>,
     snapshot: Option<String>,
+    paths: Vec<String>,
     requested_by: String,
 ) -> Result<Json<String>, ApiError> {
     if let Some(snapshot) = &snapshot {
         cl_restic::restore::validate_snapshot_id(snapshot).map_err(ApiError::BadRequest)?;
     }
+    let paths = clean_restore_paths(&scope, paths).map_err(ApiError::BadRequest)?;
     let id = Uuid::new_v4().to_string();
     let response = state
         .cluster
@@ -500,6 +526,7 @@ async fn submit_restore(
             scope,
             destination_id,
             snapshot,
+            paths,
             requested_at: unix_now(),
             finished_at: None,
             status: RestoreStatus::Pending,
@@ -511,6 +538,31 @@ async fn submit_restore(
         return Err(ApiError::BadRequest(msg));
     }
     Ok(Json(id))
+}
+
+fn clean_restore_paths(scope: &RestoreScope, paths: Vec<String>) -> Result<Vec<String>, String> {
+    if paths.is_empty() {
+        return Ok(paths);
+    }
+    if matches!(scope, RestoreScope::Service { .. }) {
+        return Err(
+            "restoring only some files is not supported for a service; restore its volume instead"
+                .into(),
+        );
+    }
+    let mut cleaned: Vec<String> = Vec::new();
+    for raw in &paths {
+        let path = cl_restic::restore::normalize_rel_path(raw)?;
+        if path.is_empty() {
+            return Err(format!(
+                "{raw:?} names the whole drive or volume; leave the paths out to restore all of it"
+            ));
+        }
+        if !cleaned.contains(&path) {
+            cleaned.push(path);
+        }
+    }
+    Ok(cleaned)
 }
 
 async fn list_restore_requests(

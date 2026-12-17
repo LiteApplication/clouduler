@@ -160,6 +160,7 @@ export default function lan3Nodes() {
       scope: { Volume: { volume: 'fast/vaultwarden' } },
       destination_id: 'nas',
       snapshot: '81c0d7b3',
+      paths: [] as string[],
       requested_at: db.now - 86400,
       finished_at: db.now - 86400 + 140,
       status: 'Succeeded' as const,

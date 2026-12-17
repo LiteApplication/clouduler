@@ -366,7 +366,12 @@ mod tests {
             exempt: vec![],
             denied: vec![d],
         }]));
-        let fwd = p.plan.chains.iter().find(|c| c.name == FORWARD_CHAIN).unwrap();
+        let fwd = p
+            .plan
+            .chains
+            .iter()
+            .find(|c| c.name == FORWARD_CHAIN)
+            .unwrap();
         let ret = fwd
             .rules
             .iter()

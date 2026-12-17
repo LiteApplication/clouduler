@@ -213,12 +213,16 @@ async fn an_admin_sees_the_full_tool_list_and_a_reader_only_the_read_tools() {
         "generate_secret",
         "freeze_volume",
         "unfreeze_volume",
+        "list_backups",
+        "browse_backup",
+        "read_backup_file",
+        "restore_backup",
         "exec",
         "read_file",
     ] {
         assert!(admin_tools.contains(&t.to_string()), "missing {t}");
     }
-    assert_eq!(admin_tools.len(), 30, "{admin_tools:?}");
+    assert_eq!(admin_tools.len(), 34, "{admin_tools:?}");
 
     let token = read_token(&h).await;
     let mut reader = Mcp::connect(&h, &token).await;
@@ -233,6 +237,8 @@ async fn an_admin_sees_the_full_tool_list_and_a_reader_only_the_read_tools() {
         "put_config",
         "freeze_volume",
         "unfreeze_volume",
+        "read_backup_file",
+        "restore_backup",
     ] {
         assert!(!tools.contains(&t.to_string()), "{t} listed for a reader");
     }

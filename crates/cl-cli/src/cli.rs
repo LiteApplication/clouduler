@@ -969,6 +969,45 @@ pub enum BackupCommand {
         #[arg(long, add = ArgValueCompleter::new(completion::node_names))]
         via: Option<String>,
     },
+    /// List the files and folders directly inside a folder of a drive's
+    /// backup, to find what to pass to `--path` of a restore. Paths start with
+    /// the volume name.
+    Ls {
+        /// Backup destination id (see `backup destination list`).
+        #[arg(add = ArgValueCompleter::new(completion::backup_destination_ids))]
+        destination: String,
+        /// Drive whose backup to browse.
+        #[arg(add = ArgValueCompleter::new(completion::drive_names))]
+        drive: String,
+        /// Folder to list, relative to the drive root. Defaults to the root.
+        #[arg(default_value = "")]
+        path: String,
+        /// Snapshot id, or "latest" (the default) for the most recent one.
+        #[arg(long)]
+        snapshot: Option<String>,
+        #[arg(long, add = ArgValueCompleter::new(completion::node_names))]
+        via: Option<String>,
+    },
+    /// Print one small file of a drive's backup to stdout, without restoring
+    /// anything. Refuses files over `--max-bytes`.
+    Cat {
+        /// Backup destination id (see `backup destination list`).
+        #[arg(add = ArgValueCompleter::new(completion::backup_destination_ids))]
+        destination: String,
+        /// Drive whose backup to read.
+        #[arg(add = ArgValueCompleter::new(completion::drive_names))]
+        drive: String,
+        /// File to print, relative to the drive root (starts with the volume name).
+        path: String,
+        /// Snapshot id, or "latest" (the default) for the most recent one.
+        #[arg(long)]
+        snapshot: Option<String>,
+        /// Largest file to print, in bytes.
+        #[arg(long, default_value_t = 1_048_576)]
+        max_bytes: u64,
+        #[arg(long, add = ArgValueCompleter::new(completion::node_names))]
+        via: Option<String>,
+    },
     /// Restore an entire drive, stopping and restarting every instance that
     /// uses it.
     RestoreDrive {
@@ -981,6 +1020,10 @@ pub enum BackupCommand {
         /// Snapshot id, or "latest" (the default) for the most recent one.
         #[arg(long)]
         snapshot: Option<String>,
+        /// Restore only this file or folder, relative to the drive root (e.g. `gitlab/config`). Repeat for several. The rest
+        /// is left as it is. Without it everything is restored.
+        #[arg(long = "path", value_name = "PATH")]
+        paths: Vec<String>,
         /// Skip the confirmation prompt.
         #[arg(long)]
         yes: bool,
@@ -999,6 +1042,10 @@ pub enum BackupCommand {
         /// Snapshot id, or "latest" (the default) for the most recent one.
         #[arg(long)]
         snapshot: Option<String>,
+        /// Restore only this file or folder, relative to the volume root (e.g. `config/app.toml`). Repeat for several. The rest
+        /// is left as it is. Without it everything is restored.
+        #[arg(long = "path", value_name = "PATH")]
+        paths: Vec<String>,
         /// Skip the confirmation prompt.
         #[arg(long)]
         yes: bool,

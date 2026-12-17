@@ -8,7 +8,6 @@ use cl_raft::state::{
     BackupDestination, BackupDestinationKind, BackupRun, BackupRunOutcome, BackupTrigger,
     DriveBackupTarget, Request,
 };
-use cl_restic::destination::remote_repo;
 use cl_restic::restic::ResticRepo;
 use cl_restic::secret_names::{credentials_secret_name, password_secret_name};
 use cl_secret::{ClusterKey, Sealed};
@@ -451,7 +450,14 @@ pub async fn history(
     Ok(())
 }
 
-pub async fn snapshots(cfg: &ClusterConfig, destination_id: &str, via: Option<&str>) -> Result<()> {
+/// Opens `destination_id`'s restic repository from this node. The returned guards hold the staged
+/// credential files; keep them alive while the repo is used.
+async fn open_repo(
+    cfg: &ClusterConfig,
+    destination_id: &str,
+    via: Option<&str>,
+    what: &str,
+) -> Result<(ResticRepo, Vec<cl_daemon::backup_secrets::TempFileGuard>)> {
     let state = client_for(cfg, via)?
         .state_with_secrets()
         .await
@@ -460,40 +466,30 @@ pub async fn snapshots(cfg: &ClusterConfig, destination_id: &str, via: Option<&s
         .restic_destinations
         .get(destination_id)
         .ok_or_else(|| anyhow!("unknown backup destination {destination_id}"))?;
-
     let key = ClusterKey::load(&cfg.secrets.key_file).with_context(|| {
         format!(
-            "listing snapshots needs the cluster key at {}. Run this from a node that holds it",
+            "{what} needs the cluster key at {}. Run this from a node that holds it",
             cfg.secrets.key_file.display()
         )
     })?;
-    let password_secret = &destination.password_secret;
-    let password = cl_daemon::backup_secrets::open_secret(&state, &key, password_secret)
-        .ok_or_else(|| anyhow!("cannot open the repo password for destination {destination_id}"))?;
-
     let cred_dir = std::env::temp_dir()
         .join("clouduler-restic-snapshots")
         .join(destination_id);
     std::fs::create_dir_all(&cred_dir)?;
-    let password_path = cred_dir.join("password");
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::write(&password_path, &password)?;
-        std::fs::set_permissions(&password_path, std::fs::Permissions::from_mode(0o600))?;
-    }
-    let _guard = cl_daemon::backup_secrets::TempFileGuard(password_path.clone());
+    cl_daemon::backup_secrets::build_repo(&state, &key, &cred_dir, destination)
+        .map_err(|e| anyhow!("opening destination {destination_id}: {e}"))
+}
 
-    let resolved = remote_repo(destination);
-    let repo = ResticRepo::new(
-        resolved,
-        cl_restic::destination::ssh_command_args(destination),
-        &password_path,
-        &[],
-    );
-    let list = tokio::task::spawn_blocking(move || repo.snapshots())
-        .await
-        .map_err(|e| anyhow!("the restic task panicked: {e}"))?
-        .map_err(|e| anyhow!("listing snapshots: {e}"))?;
+pub async fn snapshots(cfg: &ClusterConfig, destination_id: &str, via: Option<&str>) -> Result<()> {
+    let (repo, guards) = open_repo(cfg, destination_id, via, "listing snapshots").await?;
+    let list = tokio::task::spawn_blocking(move || {
+        let list = repo.snapshots();
+        drop(guards);
+        list
+    })
+    .await
+    .map_err(|e| anyhow!("the restic task panicked: {e}"))?
+    .map_err(|e| anyhow!("listing snapshots: {e}"))?;
 
     if list.is_empty() {
         println!("no snapshots at {destination_id}");
@@ -505,25 +501,120 @@ pub async fn snapshots(cfg: &ClusterConfig, destination_id: &str, via: Option<&s
     Ok(())
 }
 
+/// Where in a drive's snapshot to look: `path` is relative to the drive root (so it starts with the volume).
+#[derive(Debug, Clone, Copy)]
+pub struct SnapshotLocation<'a> {
+    pub destination: &'a str,
+    pub drive: &'a str,
+    pub snapshot: Option<&'a str>,
+    pub path: &'a str,
+    pub via: Option<&'a str>,
+}
+
+/// Lists the files and folders directly inside `loc.path` of a drive's snapshot.
+pub async fn ls(cfg: &ClusterConfig, loc: &SnapshotLocation<'_>) -> Result<()> {
+    let (repo, guards) = open_repo(cfg, loc.destination, loc.via, "browsing a backup").await?;
+    let (drive, snapshot, path) = (
+        loc.drive.to_string(),
+        loc.snapshot.map(str::to_string),
+        loc.path.to_string(),
+    );
+    let (id, entries, truncated) = tokio::task::spawn_blocking(move || -> Result<_> {
+        let (id, absolute) =
+            cl_restic::restore::locate_in_snapshot(&repo, &drive, snapshot.as_deref(), &path)
+                .map_err(|e| anyhow!(e))?;
+        let (entries, truncated) = repo
+            .list_dir(&id, &absolute, 1000)
+            .map_err(|e| anyhow!("listing {path}: {e}"))?;
+        drop(guards);
+        Ok((id, entries, truncated))
+    })
+    .await
+    .map_err(|e| anyhow!("the restic task panicked: {e}"))??;
+    println!("snapshot {id}");
+    for e in &entries {
+        let size = e.size.map(|s| s.to_string()).unwrap_or_default();
+        println!("{}\t{}\t{size}", e.kind, e.name);
+    }
+    if entries.is_empty() {
+        println!("(nothing here, or not a folder)");
+    }
+    if truncated {
+        println!("(more entries not shown)");
+    }
+    Ok(())
+}
+
+/// Prints one small file of a drive's snapshot to stdout; refuses anything over `max_bytes`.
+pub async fn cat(cfg: &ClusterConfig, loc: &SnapshotLocation<'_>, max_bytes: u64) -> Result<()> {
+    use std::io::Write;
+    let (repo, guards) = open_repo(cfg, loc.destination, loc.via, "reading a backup").await?;
+    let (drive, snapshot, path) = (
+        loc.drive.to_string(),
+        loc.snapshot.map(str::to_string),
+        loc.path.to_string(),
+    );
+    let content = tokio::task::spawn_blocking(move || -> Result<Vec<u8>> {
+        let (id, absolute) =
+            cl_restic::restore::locate_in_snapshot(&repo, &drive, snapshot.as_deref(), &path)
+                .map_err(|e| anyhow!(e))?;
+        let content = repo
+            .read_file(&id, &absolute, max_bytes)
+            .map_err(|e| anyhow!("reading {path}: {e}"))?;
+        drop(guards);
+        Ok(content)
+    })
+    .await
+    .map_err(|e| anyhow!("the restic task panicked: {e}"))??;
+    std::io::stdout().write_all(&content)?;
+    Ok(())
+}
+
+/// How a drive or volume restore is carried out.
+#[derive(Debug, Clone, Copy)]
+pub struct RestoreOpts<'a> {
+    pub snapshot: Option<&'a str>,
+    /// Only these files or folders: relative to the volume for a volume restore, to the drive root for a
+    /// drive restore. Empty restores everything.
+    pub paths: &'a [String],
+    pub yes: bool,
+    pub via: Option<&'a str>,
+}
+
+fn only_paths(paths: &[String]) -> String {
+    if paths.is_empty() {
+        String::new()
+    } else {
+        format!(" (only {})", paths.join(", "))
+    }
+}
+
 pub async fn restore_drive(
     cfg: &ClusterConfig,
     node: &str,
     drive: &str,
     destination: &str,
-    snapshot: Option<&str>,
-    yes: bool,
-    via: Option<&str>,
+    opts: &RestoreOpts<'_>,
 ) -> Result<()> {
+    let RestoreOpts {
+        snapshot,
+        paths,
+        yes,
+        via,
+    } = *opts;
     let client = client_for(cfg, via)?;
     let state = client.state().await.map_err(|e| anyhow!("{e}"))?;
     let count = instances_using_drive(&state, drive).len();
     if !confirm_restore(
         yes,
-        &format!("restore drive {drive} from {destination}, stopping {count} instance(s)?"),
+        &format!(
+            "restore drive {drive}{} from {destination}, stopping {count} instance(s)?",
+            only_paths(paths)
+        ),
     )? {
         bail!("aborted");
     }
-    backup_restore::restore_drive(cfg, node, drive, destination, snapshot, via).await
+    backup_restore::restore_drive(cfg, node, drive, destination, snapshot, paths, via).await
 }
 
 pub async fn restore_volume(
@@ -531,14 +622,24 @@ pub async fn restore_volume(
     node: &str,
     volume: &cl_raft::ids::VolumeId,
     destination: &str,
-    snapshot: Option<&str>,
-    yes: bool,
-    via: Option<&str>,
+    opts: &RestoreOpts<'_>,
 ) -> Result<()> {
-    if !confirm_restore(yes, &format!("restore volume {volume} from {destination}?"))? {
+    let RestoreOpts {
+        snapshot,
+        paths,
+        yes,
+        via,
+    } = *opts;
+    if !confirm_restore(
+        yes,
+        &format!(
+            "restore volume {volume}{} from {destination}?",
+            only_paths(paths)
+        ),
+    )? {
         bail!("aborted");
     }
-    backup_restore::restore_volume(cfg, node, volume, destination, snapshot, via).await
+    backup_restore::restore_volume(cfg, node, volume, destination, snapshot, paths, via).await
 }
 
 /// Which service to restore, from where, and how.

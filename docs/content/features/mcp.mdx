@@ -114,7 +114,7 @@ An assistant works on **one stack at a time**. Call `focus_stack` first. Every w
 - Focus belongs to the MCP session (the `Mcp-Session-Id` header) and to the client. Another client with the same session id sees no focus and cannot change it. The server keeps at most 1000 sessions in memory and drops the least recently used first (idle ones also expire after 24 hours).
 - It is kept in memory on the leader, expires after 24 hours idle, and is dropped by a leader change.
 - `focus_stack` accepts a name that does not exist yet, so an assistant can create a new stack.
-- `freeze_volume` and `unfreeze_volume` are the only writes that do not need a focus.
+- `freeze_volume`, `unfreeze_volume`, `list_backups`, `browse_backup`, `read_backup_file` and `restore_backup` do not need a focus.
 
 ## Tools
 
@@ -155,6 +155,10 @@ An assistant works on **one stack at a time**. Call `focus_stack` first. Every w
 | `generate_secret` | `name`, `length`, character options, `overwrite` | Generates and seals a secret on the server and returns only its facts. Refuses an existing secret unless `overwrite=true`. |
 | `freeze_volume` | `volume` (`drive/volume`), `node`, `force`, `wait_seconds` | Pauses replication so a volume can be edited on one node. Fails if containers on other nodes use it unless `force=true` stops them. Default wait 120 s, max 600 s. |
 | `unfreeze_volume` | `volume`, `start_containers`, `wait_seconds` | Makes the edited copy primary, pushes it to other nodes, restarts the containers freeze stopped. |
+| `list_backups` | `destination`, `drive` (both optional) | Without arguments, the backup destinations and which drives back up to them. With `destination`, the snapshots stored there (only `drive`'s with `drive`). |
+| `browse_backup` | `destination`, `drive`, `path`, `snapshot` | Lists the files and folders directly inside a folder of a drive's snapshot, restoring nothing. `path` is relative to the drive root and starts with the volume name; `snapshot` defaults to the latest. At most 500 entries, returned between untrusted-data markers. |
+| `read_backup_file` | `destination`, `drive`, `path`, `snapshot`, `max_bytes` | Reads one small file out of a drive's snapshot as text, restoring nothing. Default 64 KiB, max 1 MiB; a bigger file is refused, a binary one reports only its size. Returned between untrusted-data markers. |
+| `restore_backup` | `drive`, `volume`, `stack`, `service`, `destination`, `snapshot`, `paths`, `wait_seconds` | Restores a drive, a volume (`drive` + `volume`) or a service's volumes (`stack` + `service`) from a snapshot, overwriting live data: the instances using it are stopped and restarted. `paths` restores only those files or folders (relative to the volume, or to the drive root without `volume`; not for a service). `destination` is required except for a service. Waits up to `wait_seconds` (default 120, max 600) and reports the outcome; if the restore itself fails the containers stay stopped. |
 | `exec` | `target`, `cmd` (argv array), `user`, `stdin`, `timeout_s` | Runs a command without a shell or tty. Default timeout 30 s, max 300 s. Returns exit code, stdout and stderr between untrusted-data markers. Refuses a command or stdin that names `/run/secrets`, `/var/run/secrets`, one of the service's secret mount paths or `/proc/<pid>/root`, `cwd` or `fd`. |
 | `read_file` | `target`, `path`, `max_bytes` | Reads an absolute path in a container, or lists a directory. Default 64 KiB, max 1 MiB. Refuses `/run/secrets`, `/var/run/secrets`, the service's secret mounts and `/proc/<pid>/root`, `cwd` and `fd`, also when a symlink leads there: the path is resolved with the container's own `realpath` first (an image without `realpath` gets the lexical check only). The content is returned between untrusted-data markers. |
 

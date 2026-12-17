@@ -655,6 +655,10 @@ pub struct RestoreRequest {
     pub destination_id: Option<String>,
     #[serde(default)]
     pub snapshot: Option<String>,
+    /// Restrict a `Drive` or `Volume` restore to these files or folders, relative to the drive root (`Drive`)
+    /// or the volume root (`Volume`). Empty restores the whole scope.
+    #[serde(default)]
+    pub paths: Vec<String>,
     pub requested_at: i64,
     #[serde(default)]
     pub finished_at: Option<i64>,

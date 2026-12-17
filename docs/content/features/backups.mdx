@@ -152,6 +152,16 @@ Restoring overlays the snapshot onto the live data. It **stops** every container
    clouduler backup restore-service vaultwarden app          # --restore-from only if the drive backs up to several destinations
    ```
 
+   To bring back only some files or folders, find them in the snapshot, then pass `--path` (repeatable) to `restore-drive` or `restore-volume`. Paths are relative to the volume for `restore-volume` and to the drive root for `restore-drive` (so they start with the volume name). Everything else in the volume is left as it is. The affected instances are still stopped and restarted.
+
+   ```bash
+   clouduler backup ls nas fast vaultwarden/data              # list a folder of the latest snapshot of fast
+   clouduler backup cat nas fast vaultwarden/data/config.json # print one small file, restoring nothing
+   clouduler backup restore-volume fast/vaultwarden --restore-from nas --path data/config.json --path data/attachments
+   ```
+
+   `--path` is not available for `restore-service`, cannot name the whole drive or volume (leave it out for that), and cannot contain `..`. A restore of only some files needs the node that holds the drive to be able to read the destination itself, so it is refused for a node-local destination that lives on another node; restore the whole volume instead.
+
    Each asks first ("this stops the affected containers and overwrites their data with the restored snapshot"); add `--yes` to skip. `--snapshot` is `latest` or 4 to 64 hex characters of a snapshot id. If the node you run it on cannot restore by itself, you see `this node cannot restore ... itself; handed to the cluster as request ID`.
 
    </UiCli.Cli>

@@ -238,7 +238,10 @@ fn a_node_that_stops_implementing_a_drive_stops_being_a_replica() {
     assert!(state.volumes[&id].replicas.contains_key("n2"));
 
     state.apply(&Request::UpsertNode(node("n2", &[])));
-    assert_eq!(state.volumes[&id].replicas.keys().collect::<Vec<_>>(), ["n1"]);
+    assert_eq!(
+        state.volumes[&id].replicas.keys().collect::<Vec<_>>(),
+        ["n1"]
+    );
     assert!(state.replicas_behind(&id).is_empty());
 
     // The primary keeps its entry even without the drive: health reports that case.

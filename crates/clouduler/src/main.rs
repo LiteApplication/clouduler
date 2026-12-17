@@ -345,10 +345,51 @@ async fn main() -> Result<()> {
             BackupCommand::Snapshots { destination, via } => {
                 cl_cli::backup_cli::snapshots(&cfg, &destination, via.as_deref()).await
             }
+            BackupCommand::Ls {
+                destination,
+                drive,
+                path,
+                snapshot,
+                via,
+            } => {
+                cl_cli::backup_cli::ls(
+                    &cfg,
+                    &cl_cli::backup_cli::SnapshotLocation {
+                        destination: &destination,
+                        drive: &drive,
+                        snapshot: snapshot.as_deref(),
+                        path: &path,
+                        via: via.as_deref(),
+                    },
+                )
+                .await
+            }
+            BackupCommand::Cat {
+                destination,
+                drive,
+                path,
+                snapshot,
+                max_bytes,
+                via,
+            } => {
+                cl_cli::backup_cli::cat(
+                    &cfg,
+                    &cl_cli::backup_cli::SnapshotLocation {
+                        destination: &destination,
+                        drive: &drive,
+                        snapshot: snapshot.as_deref(),
+                        path: &path,
+                        via: via.as_deref(),
+                    },
+                    max_bytes,
+                )
+                .await
+            }
             BackupCommand::RestoreDrive {
                 drive,
                 destination,
                 snapshot,
+                paths,
                 yes,
                 via,
             } => {
@@ -357,9 +398,12 @@ async fn main() -> Result<()> {
                     &hostname()?,
                     &drive,
                     &destination,
-                    snapshot.as_deref(),
-                    yes,
-                    via.as_deref(),
+                    &cl_cli::backup_cli::RestoreOpts {
+                        snapshot: snapshot.as_deref(),
+                        paths: &paths,
+                        yes,
+                        via: via.as_deref(),
+                    },
                 )
                 .await
             }
@@ -367,6 +411,7 @@ async fn main() -> Result<()> {
                 volume,
                 destination,
                 snapshot,
+                paths,
                 yes,
                 via,
             } => {
@@ -375,9 +420,12 @@ async fn main() -> Result<()> {
                     &hostname()?,
                     &volume,
                     &destination,
-                    snapshot.as_deref(),
-                    yes,
-                    via.as_deref(),
+                    &cl_cli::backup_cli::RestoreOpts {
+                        snapshot: snapshot.as_deref(),
+                        paths: &paths,
+                        yes,
+                        via: via.as_deref(),
+                    },
                 )
                 .await
             }

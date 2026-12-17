@@ -161,6 +161,7 @@ pub(super) fn restore_request(id: &str, drive: &str) -> RestoreRequest {
         },
         destination_id: None,
         snapshot: None,
+        paths: Vec::new(),
         requested_at: 0,
         finished_at: None,
         status: RestoreStatus::Pending,

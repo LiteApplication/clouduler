@@ -224,6 +224,106 @@ impl ResticRepo {
         run(self.command(&arg_refs))
     }
 
+    /// Lists what is directly inside `dir` (an absolute path inside the snapshot), at most `limit` entries.
+    /// The flag says whether there were more. `dir` itself is not part of the result.
+    pub fn list_dir(
+        &self,
+        snapshot: &str,
+        dir: &str,
+        limit: usize,
+    ) -> Result<(Vec<SnapshotEntry>, bool)> {
+        let args = ls_args(snapshot, dir)?;
+        let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
+        let output = self.command(&arg_refs).output().map_err(ResticError::Io)?;
+        if !output.status.success() {
+            return Err(ResticError::Failed(
+                String::from_utf8_lossy(&output.stderr).into_owned(),
+            ));
+        }
+        let text = String::from_utf8_lossy(&output.stdout);
+        let mut entries: Vec<SnapshotEntry> = text
+            .lines()
+            .filter_map(parse_ls_line)
+            .filter(|e| is_direct_child(dir, &e.path))
+            .collect();
+        entries.sort_by(|a, b| a.name.cmp(&b.name));
+        let truncated = entries.len() > limit;
+        entries.truncate(limit);
+        Ok((entries, truncated))
+    }
+
+    /// The entry `path` (an absolute path inside the snapshot) names, or `None` if the snapshot has none.
+    pub fn stat(&self, snapshot: &str, path: &str) -> Result<Option<SnapshotEntry>> {
+        let args = ls_args(snapshot, path)?;
+        let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
+        let output = self.command(&arg_refs).output().map_err(ResticError::Io)?;
+        if !output.status.success() {
+            return Err(ResticError::Failed(
+                String::from_utf8_lossy(&output.stderr).into_owned(),
+            ));
+        }
+        let text = String::from_utf8_lossy(&output.stdout);
+        Ok(text
+            .lines()
+            .filter_map(parse_ls_line)
+            .find(|e| e.path == path))
+    }
+
+    /// The content of the regular file `path` (absolute, inside the snapshot), refusing anything over
+    /// `max_bytes`. Checks the size first so a large file is never streamed, and still caps the read in
+    /// case the recorded size was wrong.
+    pub fn read_file(&self, snapshot: &str, path: &str, max_bytes: u64) -> Result<Vec<u8>> {
+        let entry = self
+            .stat(snapshot, path)?
+            .ok_or_else(|| ResticError::Failed(format!("{path} is not in this snapshot")))?;
+        if entry.kind != "file" {
+            return Err(ResticError::Failed(format!(
+                "{path} is a {}, not a regular file",
+                entry.kind
+            )));
+        }
+        if let Some(size) = entry.size.filter(|s| *s > max_bytes) {
+            return Err(ResticError::Failed(format!(
+                "{path} is {size} bytes, over the {max_bytes} byte limit"
+            )));
+        }
+        let args = ["dump", "--", snapshot, path];
+        let mut child = self
+            .command(&args)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(ResticError::Io)?;
+        let mut stderr = child.stderr.take();
+        let stderr_reader = std::thread::spawn(move || {
+            let mut text = String::new();
+            if let Some(stderr) = stderr.as_mut() {
+                let _ = stderr.read_to_string(&mut text);
+            }
+            text
+        });
+        let mut content = Vec::new();
+        let read = child
+            .stdout
+            .take()
+            .map(|out| out.take(max_bytes + 1).read_to_end(&mut content))
+            .transpose();
+        if content.len() as u64 > max_bytes {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(ResticError::Failed(format!(
+                "{path} is over the {max_bytes} byte limit"
+            )));
+        }
+        let status = child.wait().map_err(ResticError::Io)?;
+        let stderr = stderr_reader.join().unwrap_or_default();
+        read.map_err(ResticError::Io)?;
+        if !status.success() {
+            return Err(ResticError::Failed(stderr));
+        }
+        Ok(content)
+    }
+
     pub fn snapshots(&self) -> Result<Vec<SnapshotInfo>> {
         let output = self
             .command(&["snapshots", "--json"])
@@ -264,6 +364,70 @@ pub fn restore_args(
     args.push("--".into());
     args.push(format!("{snapshot}:{source_dir}"));
     Ok(args)
+}
+
+/// The `restic ls --json` argument vector for `path` of `snapshot`.
+fn ls_args(snapshot: &str, path: &str) -> Result<Vec<String>> {
+    crate::restore::validate_snapshot_id(snapshot).map_err(ResticError::Failed)?;
+    if !path.starts_with('/') {
+        return Err(ResticError::Failed(format!(
+            "the snapshot path {path:?} is not absolute"
+        )));
+    }
+    Ok(vec![
+        "ls".into(),
+        "--json".into(),
+        "--".into(),
+        snapshot.into(),
+        path.into(),
+    ])
+}
+
+/// One file, folder or link of a snapshot, as `restic ls --json` reports it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct SnapshotEntry {
+    pub name: String,
+    /// restic's node type: `file`, `dir`, `symlink`, ...
+    pub kind: String,
+    /// Absolute path inside the snapshot.
+    pub path: String,
+    pub size: Option<u64>,
+}
+
+#[derive(Deserialize)]
+struct LsJsonLine {
+    #[serde(default)]
+    struct_type: String,
+    #[serde(default)]
+    name: String,
+    #[serde(default, rename = "type")]
+    kind: String,
+    #[serde(default)]
+    path: String,
+    #[serde(default)]
+    size: Option<u64>,
+}
+
+/// A node line of `restic ls --json`; the leading snapshot line and anything unparsable are skipped.
+fn parse_ls_line(line: &str) -> Option<SnapshotEntry> {
+    let parsed: LsJsonLine = serde_json::from_str(line).ok()?;
+    if parsed.struct_type != "node" || parsed.path.is_empty() {
+        return None;
+    }
+    Some(SnapshotEntry {
+        name: parsed.name,
+        kind: parsed.kind,
+        path: parsed.path,
+        size: parsed.size,
+    })
+}
+
+/// Whether `path` sits directly under `dir` (restic versions that list recursively return deeper entries too).
+fn is_direct_child(dir: &str, path: &str) -> bool {
+    let dir = dir.trim_end_matches('/');
+    path.strip_prefix(dir)
+        .and_then(|rest| rest.strip_prefix('/'))
+        .is_some_and(|name| !name.is_empty() && !name.contains('/'))
 }
 
 /// Whether a failed `cat config` says the repository is there but cannot be
@@ -412,6 +576,42 @@ mod tests {
         );
         let whole = restore_args("latest", "/a", Path::new("/t"), None).unwrap();
         assert_eq!(whole, vec!["restore", "--target", "/t", "--", "latest:/a"]);
+    }
+
+    #[test]
+    fn ls_lines_parse_nodes_and_skip_the_snapshot_header() {
+        let header = r#"{"struct_type":"snapshot","id":"abcd1234","paths":["/d"]}"#;
+        assert!(parse_ls_line(header).is_none());
+        let node =
+            r#"{"name":"a.txt","type":"file","path":"/v/a.txt","size":12,"struct_type":"node"}"#;
+        assert_eq!(
+            parse_ls_line(node),
+            Some(SnapshotEntry {
+                name: "a.txt".into(),
+                kind: "file".into(),
+                path: "/v/a.txt".into(),
+                size: Some(12)
+            })
+        );
+    }
+
+    #[test]
+    fn only_direct_children_are_listed() {
+        assert!(is_direct_child("/d/v", "/d/v/a"));
+        assert!(is_direct_child("/d/v/", "/d/v/a"));
+        assert!(!is_direct_child("/d/v", "/d/v/a/b"));
+        assert!(!is_direct_child("/d/v", "/d/v"));
+        assert!(!is_direct_child("/d/v", "/d/vx/a"));
+    }
+
+    #[test]
+    fn ls_refuses_a_flag_shaped_snapshot_or_a_relative_path() {
+        assert!(ls_args("--help", "/a").is_err());
+        assert!(ls_args("abcd1234", "a").is_err());
+        assert_eq!(
+            ls_args("abcd1234", "/a").unwrap(),
+            vec!["ls", "--json", "--", "abcd1234", "/a"]
+        );
     }
 
     #[test]

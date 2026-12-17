@@ -1398,6 +1398,7 @@ function restore(db: MockDb, scope: import('../api/types').RestoreScope, body: {
     scope,
     destination_id: body?.destination_id ?? null,
     snapshot: body?.snapshot ?? null,
+    paths: [] as string[],
     requested_at: nowSecs(),
     finished_at: null as number | null,
     status: 'Pending' as const,

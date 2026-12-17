@@ -12,4 +12,9 @@ export type RestoreRequest = { id: string, scope: RestoreScope,
  * Destination to restore from. Required for `Drive`/`Volume`; for `Service` optional
  * when resolvable (see `backup_restore::resolve_service_destination`).
  */
-destination_id: string | null, snapshot: string | null, requested_at: number, finished_at: number | null, status: RestoreStatus, requested_by: string, };
+destination_id: string | null, snapshot: string | null, 
+/**
+ * Restrict a `Drive` or `Volume` restore to these files or folders, relative to the drive root (`Drive`)
+ * or the volume root (`Volume`). Empty restores the whole scope.
+ */
+paths: Array<string>, requested_at: number, finished_at: number | null, status: RestoreStatus, requested_by: string, };

@@ -300,7 +300,9 @@ impl Scheduler {
                         instance = %id,
                         "back after a failover that had not finished: took the instance back"
                     ),
-                    Some(error) => warn!(instance = %id, %error, "could not take the instance back yet"),
+                    Some(error) => {
+                        warn!(instance = %id, %error, "could not take the instance back yet")
+                    }
                 },
                 Err(e) => warn!(instance = %id, error = %e, "could not take the instance back yet"),
             }
