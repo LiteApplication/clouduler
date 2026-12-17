@@ -1,6 +1,6 @@
 [package]
 name = "cl-config"
-version = "0.27.0"
+version = "0.27.8"
 edition.workspace = true
 build = "build.rs"
 license.workspace = true
