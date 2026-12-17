@@ -26,9 +26,18 @@ fn clear_errors_drops_failures_and_keeps_everything_else() {
         .or_default()
         .insert("n1".into(), 1);
 
+    let mut stale = sample_alert("stale", AlertState::Active, 1);
+    stale.event = "node.cross_fs_volume".into();
+    state.alerts.insert("stale".into(), stale);
+    state
+        .alerts
+        .insert("keep".into(), sample_alert("keep", AlertState::Active, 1));
+
     assert!(state.apply(&Request::ClearErrors).is_ok());
 
     assert!(state.crash_moves.is_empty());
+    assert!(!state.alerts.contains_key("stale"));
+    assert!(state.alerts.contains_key("keep"));
 
     assert!(!state.restore_requests.contains_key("failed"));
     assert!(state.restore_requests.contains_key("pending"));

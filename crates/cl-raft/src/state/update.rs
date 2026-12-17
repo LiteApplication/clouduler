@@ -104,6 +104,9 @@ impl ClusterState {
                 }
                 self.alert_destinations.retain(|_, h| h.ok);
                 self.crash_moves.clear();
+                // The start-time drive layout check ("Drive X on Y spans more than one filesystem") was
+                // removed, so nothing resolves the alerts it left open.
+                self.alerts.retain(|_, a| a.event != "node.cross_fs_volume");
                 Ok(())
             }
 
