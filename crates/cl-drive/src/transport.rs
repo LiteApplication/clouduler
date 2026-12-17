@@ -62,6 +62,15 @@ const FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(10);
 /// timeout would fail those syncs; this still frees the slot of a vanished peer.
 const RECV_IDLE_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
+/// How long a sender waits for the receiver's `Ready`. The receiver says nothing while the
+/// connection queues for one of its `MAX_CONCURRENT_RECEIVES` slots, then scans the destination
+/// before answering, so a node recovering with many volumes to push, or a very large
+/// destination, legitimately waits a long time. This is deliberately far above that: it only
+/// exists so a peer that accepted the connection and then went silent cannot hold the sender's
+/// in-flight guard (and so every later pass for that volume) forever. A timed-out attempt is
+/// retried on the next pass.
+pub(crate) const READY_TIMEOUT: Duration = Duration::from_secs(2 * 60 * 60);
+
 /// rpc_port + 1: keeps bulk transfer off the raft socket without a second config port.
 pub fn drive_port(rpc_port: u16) -> u16 {
     rpc_port.wrapping_add(1)
@@ -461,7 +470,7 @@ pub async fn connect_authenticated(peer: SocketAddr, keys: &KeyWatch) -> Result<
 }
 
 /// `recv`, bounded so a silent peer can't hold a receive slot forever.
-async fn recv_within(
+pub(crate) async fn recv_within(
     conn: &mut Connection,
     limit: Duration,
     what: &str,
@@ -932,7 +941,7 @@ pub async fn receive(stream: TcpStream, registry: &DriveRegistry) -> Result<()> 
 
 /// Reads the peer's `Ready` answer to a manifest request.
 async fn expect_ready(conn: &mut Connection) -> Result<Manifest> {
-    match recv(conn).await.map_err(io_err)? {
+    match recv_within(conn, READY_TIMEOUT, "the peer's ready answer").await? {
         Some(Message::Ready(manifest)) => Ok(manifest),
         Some(other) => Err(DriveError::Transfer {
             message: format!("expected ready, got {other:?}"),

@@ -225,7 +225,13 @@ impl DeltaEngine {
         .await
         .map_err(transfer_err)?;
 
-        let remote = match transport::recv(&mut conn).await.map_err(transfer_err)? {
+        let remote = match transport::recv_within(
+            &mut conn,
+            transport::READY_TIMEOUT,
+            "the peer's ready answer",
+        )
+        .await?
+        {
             Some(Message::Ready(manifest)) => {
                 transport::limit_to_data_frames(&mut conn);
                 manifest
