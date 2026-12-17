@@ -1005,6 +1005,10 @@ mod tests {
 
     #[test]
     fn rules_from_the_old_priority_base_are_still_swept() {
+        // Only swept while the 0.27 legacy cleanup is compiled in.
+        if !cl_config::legacy_active!("0.27") {
+            return;
+        }
         let old = IpRule {
             priority: 5210,
             selector: RuleSelector::All,

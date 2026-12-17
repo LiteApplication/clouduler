@@ -959,10 +959,10 @@ mod tests {
                     },
                     c::RuleAction::Lookup(dead_reply),
                 ),
-                rule(5211, c::RuleSelector::All, c::RuleAction::Lookup(live_dst)),
-                rule(5211, c::RuleSelector::All, c::RuleAction::Lookup(dead_dst)),
+                rule(5301, c::RuleSelector::All, c::RuleAction::Lookup(live_dst)),
+                rule(5301, c::RuleSelector::All, c::RuleAction::Lookup(dead_dst)),
                 rule(
-                    5210,
+                    5300,
                     c::RuleSelector::All,
                     c::RuleAction::LookupMainSuppress(10),
                 ),
