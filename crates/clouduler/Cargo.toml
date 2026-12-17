@@ -8,6 +8,10 @@ license.workspace = true
 name = "clouduler"
 path = "src/main.rs"
 
+[features]
+# Keep the cleanups of state left by old releases, for recovering a cluster that skipped a minor.
+keep-legacy-cleanup = ["cl-config/keep-legacy-cleanup"]
+
 [dependencies]
 cl-api.workspace = true
 cl-cli.workspace = true

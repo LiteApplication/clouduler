@@ -36,6 +36,30 @@ The qemu test harness does this for you: `tests/qemu/build-binary.sh` builds `ui
 
 `.cargo/config.toml` is a local speed tweak. A ready-to-copy version is committed as `.cargo/config.toml.example`: `cp .cargo/config.toml.example .cargo/config.toml`. It selects `clang` with `mold` as the linker for x86_64, `aarch64-linux-gnu-gcc` with `mold` for aarch64, and `sccache` as the rustc wrapper. The real `.cargo/config.toml` is untracked on purpose, because the CI aarch64 cross-build has no `mold`. Without it Cargo falls back to the default linker, which is slower but correct. If you copy it, install `clang`, `mold` and `sccache`, or remove the lines you do not want.
 
+
+## Legacy cleanups and the `keep-legacy-cleanup` feature
+
+Some startup and per-tick code only exists to delete what an earlier release left behind (stale staging copies, loosened key file modes, old policy-routing rules). The project assumes a cluster always updates to the last patch of a minor version before moving to the next minor, so such a cleanup only has to ship until the end of the minor in which the old state stopped being created. It is wrapped in a guard from `cl_config::legacy`:
+
+```rust
+cl_config::legacy_cleanup!(through = "0.27", {
+    // runs in builds whose clouduler version is 0.27.x or older
+});
+let wanted = cl_config::legacy_active!("0.27"); // the same condition as a constant bool
+```
+
+The version compared is the `clouduler` crate's own (`build.rs` in `cl-config` reads `crates/clouduler/Cargo.toml`). The body is always compiled, so it cannot rot, but from the next minor on the condition is a constant `false` and the optimiser removes it. When you remove a stored thing, add a guard with the minor it was removed in; delete the guarded code outright once you no longer care about it.
+
+To recover a cluster that skipped a minor, build with every guard forced on:
+
+```bash
+cargo build --release -p clouduler --features keep-legacy-cleanup
+```
+
+Run that binary on the affected nodes, then go back to a normal build. Currently guarded: key file tightening (through 0.26), backup staging copy removal and the old routing rule priority (through 0.27). The raft schema migrations in `cl-raft` and `Request::ClearErrors` are not guarded: state machine `apply` must behave identically on every node, and the migrations already run only on old blobs.
+
+`release.sh` enforces the assumption behind the guards: a release of a new minor or major version is refused (a warning in `--dry-run`) when the commits since the last release add or change code inside a `legacy_cleanup!` block or `legacy_active!` expression, as checked by `scripts/check-legacy-cleanup.py`. Ship such a cleanup in a patch of the current minor first. Run `./release.sh --check-legacy [version]` to run only this check against the last release tag (without a version it is checked as for a new minor; a patch version has nothing to check).
+
 ## Building for aarch64
 
 The release workflow builds the `aarch64-unknown-linux-gnu` binary natively on a GitHub arm runner (`ubuntu-26.04-arm`), so there is no cross toolchain involved: on an arm64 Linux host the normal `cargo build --release -p clouduler` is the whole recipe. The UI is architecture independent and is not part of the binary.

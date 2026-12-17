@@ -2,20 +2,25 @@
 set -euo pipefail
 
 DRY_RUN=0
+CHECK_LEGACY=0
 ARGS=()
 for a in "$@"; do
     case "$a" in
         --dry-run) DRY_RUN=1 ;;
+        --check-legacy) CHECK_LEGACY=1 ;;
         *) ARGS+=("$a") ;;
     esac
 done
 
-if [ ${#ARGS[@]} -ne 1 ]; then
+if [ "$CHECK_LEGACY" = 1 ] && [ ${#ARGS[@]} -eq 0 ]; then
+    VERSION=""
+elif [ ${#ARGS[@]} -ne 1 ]; then
     echo "Usage: $0 [--dry-run] <version>  (e.g. $0 0.2.0)" >&2
+    echo "       $0 --check-legacy [version]  only check that no legacy cleanup code changed since the last release" >&2
     exit 1
+else
+    VERSION="${ARGS[0]}"
 fi
-
-VERSION="${ARGS[0]}"
 
 # The clouduler binary's version is the reported backend version (see
 # crates/cl-config/src/version.rs). It is bumped in every release, and its
@@ -25,13 +30,35 @@ VERSION="${ARGS[0]}"
 # scripts/release-manifest.sh.
 VERSIONED_BY_HASH_CRATES=(clouduler)
 
-if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+if [ -n "$VERSION" ] && [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
     echo "error: version must look like x.y.z (e.g. 0.2.0)" >&2
     exit 1
 fi
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$REPO_ROOT"
+
+# --check-legacy: only the legacy cleanup guard check, no release. Without a
+# version it is checked as for a new minor/major; with one, a patch version has
+# nothing to check.
+if [ "$CHECK_LEGACY" = 1 ]; then
+    LAST_TAG="$(git describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null || true)"
+    [ -n "$LAST_TAG" ] || { echo "error: no previous v[0-9]* tag found" >&2; exit 1; }
+    if [ -n "$VERSION" ]; then
+        IFS=. read -r LM Ln _ <<< "${LAST_TAG#v}"
+        IFS=. read -r NM Nn _ <<< "${VERSION%%-*}"
+        if [ "$LM" = "$NM" ] && [ "$Ln" = "$Nn" ]; then
+            echo "v${VERSION} is a patch release over $LAST_TAG: nothing to check."
+            exit 0
+        fi
+    fi
+    if ! python3 -I scripts/check-legacy-cleanup.py "$LAST_TAG"; then
+        echo "Legacy cleanup code changed since $LAST_TAG; a new minor/major release would be refused." >&2
+        exit 1
+    fi
+    echo "No legacy cleanup code changed since $LAST_TAG."
+    exit 0
+fi
 
 BRANCH="$(git rev-parse --abbrev-ref HEAD)"
 if [ "$BRANCH" != "master" ]; then
@@ -83,6 +110,28 @@ crate_changed() {
     [ -n "$files" ]
 }
 
+LAST_VER="${LAST_TAG#v}"
+IFS=. read -r LAST_MAJOR LAST_MINOR _ <<< "${LAST_VER%%-*}"
+IFS=. read -r NEW_MAJOR NEW_MINOR _ <<< "${VERSION%%-*}"
+PATCH_RELEASE=0
+if [ "$LAST_MAJOR" = "$NEW_MAJOR" ] && [ "$LAST_MINOR" = "$NEW_MINOR" ]; then PATCH_RELEASE=1; fi
+
+# A cleanup of old state only protects clusters that ran it in the last patch of
+# the previous minor (see crates/cl-config/src/legacy.rs). A new minor or major
+# must not add or change code inside the guards since that release.
+if [ "$PATCH_RELEASE" = 0 ]; then
+    if ! LEGACY_OUT="$(python3 -I scripts/check-legacy-cleanup.py "$LAST_TAG" 2>&1)"; then
+        echo "error: v${VERSION} is a new minor/major over $LAST_TAG but legacy cleanup code changed since it." >&2
+        echo "$LEGACY_OUT" >&2
+        echo "Release those changes in a patch of $LAST_TAG's minor first, then cut the new minor." >&2
+        if [ "$DRY_RUN" = 1 ]; then
+            echo "warning: a real release would refuse to run" >&2
+        else
+            exit 1
+        fi
+    fi
+fi
+
 # Source hashes of the last release and of HEAD (version lines ignored).
 BACKEND_CHANGED=0
 UI_CHANGED=0
@@ -133,11 +182,6 @@ esac
 # The api schema (api-shapes fixture and generated ts bindings) may only change
 # between minor or major releases. Regenerate both, and in a patch release abort
 # if they differ from what is committed.
-LAST_VER="${LAST_TAG#v}"
-IFS=. read -r LAST_MAJOR LAST_MINOR _ <<< "${LAST_VER%%-*}"
-IFS=. read -r NEW_MAJOR NEW_MINOR _ <<< "${VERSION%%-*}"
-PATCH_RELEASE=0
-if [ "$LAST_MAJOR" = "$NEW_MAJOR" ] && [ "$LAST_MINOR" = "$NEW_MINOR" ]; then PATCH_RELEASE=1; fi
 SCHEMA_FILES=(ui/src/api/__fixtures__/api-shapes.json ui/src/api/generated)
 
 # Bump first: the api-shapes fixture embeds the reported version, so it must be

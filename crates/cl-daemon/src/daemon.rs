@@ -134,7 +134,10 @@ pub async fn run(
     // mechanism). Run before the key files are loaded so a freshly chowned key is
     // what the rest of startup sees.
     cl_init::permissions::ensure(&data_dir, &config_path);
-    tighten_key_files(&cfg);
+    // Key files were created 0640 until 0.26.
+    cl_config::legacy_cleanup!(through = "0.26", {
+        tighten_key_files(&cfg);
+    });
 
     // `ClusterKey` is deliberately not `Clone` (see its doc comment), so it is
     // wrapped in an `Arc` the moment it is loaded: every subsystem that needs

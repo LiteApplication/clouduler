@@ -89,8 +89,11 @@ pub fn routing_ranks<'a>(
 
 /// The suppress priority of the rank-0 pair `priority` belongs to, if any.
 fn pair_base(priority: u32) -> Option<u32> {
-    [SUPPRESS_PRIORITY, LEGACY_SUPPRESS_PRIORITY]
+    // Pairs lived at 5210 until 0.27.3; the cleanup of those rules is dropped after 0.27.
+    let legacy = cl_config::legacy_active!("0.27").then_some(LEGACY_SUPPRESS_PRIORITY);
+    [Some(SUPPRESS_PRIORITY), legacy]
         .into_iter()
+        .flatten()
         .find(|base| (*base..*base + RANK_STRIDE * MAX_RANKS).contains(&priority))
 }
 

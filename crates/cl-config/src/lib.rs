@@ -25,6 +25,7 @@ macro_rules! str_enum {
 mod bundle;
 mod cluster;
 mod error;
+pub mod legacy;
 mod names;
 mod netalloc;
 mod serde_helpers;
