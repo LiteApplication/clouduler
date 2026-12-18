@@ -751,8 +751,8 @@ impl Batch {
         let note = match rollback_target(pin_before, pin_now.as_deref(), previous) {
             Some(digest) => {
                 match super::instances::roll_back_instance(worker, instance, digest.clone()).await {
-                    Ok(()) => format!("rolled back to {digest}"),
-                    Err(e) => format!("could not roll back to {digest}: {e}"),
+                    Ok(()) => format!("rolled back to {}", short_digest(&digest)),
+                    Err(e) => format!("rollback to {} failed: {e}", short_digest(&digest)),
                 }
             }
             None => "nothing to roll back".to_string(),
@@ -762,7 +762,7 @@ impl Batch {
             instance,
             node,
             UpdatePhase::Failed,
-            Some(format!("{reason} ({note})")),
+            Some(format!("{reason}; {note}")),
         )
         .await;
 
@@ -778,6 +778,17 @@ impl Batch {
             )
             .await;
         }
+    }
+}
+
+/// `sha256:50d14668b335`: enough to recognise an image without the 64 hex digits.
+fn short_digest(digest: &str) -> String {
+    let (algo, hex) = digest.split_once(':').unwrap_or(("", digest));
+    let hex = &hex[..hex.len().min(12)];
+    if algo.is_empty() {
+        hex.to_string()
+    } else {
+        format!("{algo}:{hex}")
     }
 }
 

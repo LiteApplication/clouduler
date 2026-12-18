@@ -81,11 +81,11 @@ pub(super) async fn remove_container(
     // Reconcile's `failover.stop_grace`, not docker's 10s, which is short for a database.
     let stop_grace = state.cluster_config.read().await.failover.stop_grace;
     docker.stop(&name, stop_grace).await.ok();
-    docker
-        .remove(&name, true)
-        .await
-        .map_err(ApiError::internal)?;
-    Ok(())
+    match docker.remove(&name, true).await {
+        // Already gone, e.g. the instance failed over and this node never had it.
+        Err(e) if e.is_not_found() => Ok(()),
+        other => other.map_err(ApiError::internal),
+    }
 }
 
 pub(super) async fn internal_remove_container(

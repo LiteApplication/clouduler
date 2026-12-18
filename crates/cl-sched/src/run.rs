@@ -791,18 +791,34 @@ impl Scheduler {
             if update.node == self.node {
                 continue;
             }
-            let request = match orphan_verdict(state, instance, update, now) {
-                Some(None) => Request::ClearInstanceUpdate {
+            // The instance failed over mid-update: the new node pulls the pinned image, the data
+            // follows the volume, and the old container is removed as a stale copy. So hand the
+            // update to the new node, whose reconciler finishes it, instead of failing it.
+            let request = if let Some(node) = rehome_target(state, instance, update) {
+                Request::SetInstanceUpdate {
                     instance: instance.clone(),
-                },
-                Some(Some(why)) => Request::SetInstanceUpdate {
-                    instance: instance.clone(),
-                    node: update.node.clone(),
-                    phase: UpdatePhase::Failed,
-                    error: Some(why.to_string()),
+                    node,
+                    phase: UpdatePhase::Starting,
+                    error: None,
                     at: now,
-                },
-                None => continue,
+                }
+            } else {
+                match orphan_verdict(state, instance, update, now) {
+                    Some(v) => v,
+                    None => continue,
+                }
+                .map_or_else(
+                    || Request::ClearInstanceUpdate {
+                        instance: instance.clone(),
+                    },
+                    |why| Request::SetInstanceUpdate {
+                        instance: instance.clone(),
+                        node: update.node.clone(),
+                        phase: UpdatePhase::Failed,
+                        error: Some(why.to_string()),
+                        at: now,
+                    },
+                )
             };
             if let Err(e) = self.cluster.submit(request).await {
                 warn!(%instance, error = %e, "could not expire an orphaned update record");
@@ -1918,6 +1934,21 @@ pub fn plan_requests(state: &ClusterState) -> crate::Result<Vec<Request>> {
         .collect())
 }
 
+/// The node to hand an in-flight update to when the instance failed over to it mid-update: it
+/// must be live and reachable. Not for a `Queued` record, which no node has started yet.
+fn rehome_target(
+    state: &ClusterState,
+    instance: &InstanceId,
+    update: &cl_raft::state::InstanceUpdate,
+) -> Option<String> {
+    if update.phase.is_terminal() || update.phase == UpdatePhase::Queued {
+        return None;
+    }
+    let to = &state.assignments.get(instance)?.node;
+    (to != &update.node && state.nodes.contains_key(to) && !state.unreachable.contains(to))
+        .then(|| to.clone())
+}
+
 /// What the leader does with another node's update record (same shape as `expire_verdict`):
 /// orphaned when its node left, is unreachable or no longer hosts the instance; a `Queued`
 /// one is also given up on after `QUEUED_UPDATE_TTL_SECS`.
@@ -2174,6 +2205,40 @@ mod tests {
             orphan_verdict(&state, &instance, &done, 1000 + FINISHED_UPDATE_TTL_SECS),
             Some(None)
         );
+    }
+
+    #[test]
+    fn an_update_of_an_instance_that_failed_over_moves_to_the_new_node() {
+        let instance = InstanceId::new("s", "web", 0);
+        let mut state = ClusterState::default();
+        state.nodes.insert("n1".into(), node("n1", &[]));
+        state.nodes.insert("n2".into(), node("n2", &[]));
+        state.assignments.insert(
+            instance.clone(),
+            Assignment {
+                instance: instance.clone(),
+                node: "n2".into(),
+                desired: DesiredState::Running,
+                image_digest: None,
+                migration: None,
+            },
+        );
+        let stopping = update(UpdatePhase::Stopping, 1000);
+        assert_eq!(
+            rehome_target(&state, &instance, &stopping).as_deref(),
+            Some("n2")
+        );
+        // Not started anywhere yet, already over, or nowhere to go.
+        assert_eq!(
+            rehome_target(&state, &instance, &update(UpdatePhase::Queued, 1000)),
+            None
+        );
+        assert_eq!(
+            rehome_target(&state, &instance, &update(UpdatePhase::Failed, 1000)),
+            None
+        );
+        state.unreachable.insert("n2".into());
+        assert_eq!(rehome_target(&state, &instance, &stopping), None);
     }
 
     #[test]
