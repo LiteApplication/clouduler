@@ -1079,7 +1079,7 @@ dependencies = [
 
 [[package]]
 name = "cl-net"
-version = "0.27.8"
+version = "0.28.2"
 dependencies = [
  "async-trait",
  "cl-config",
@@ -1177,7 +1177,7 @@ dependencies = [
 
 [[package]]
 name = "cl-sched"
-version = "0.28.0"
+version = "0.28.2"
 dependencies = [
  "cl-config",
  "cl-docker",
@@ -1291,7 +1291,7 @@ checksum = "1c133bc6a41be0d194c306b5506d15e6feeea7b1d6604bd3f8310dfb2ca96486"
 
 [[package]]
 name = "clouduler"
-version = "0.28.1"
+version = "0.28.2"
 dependencies = [
  "anyhow",
  "cl-api",
