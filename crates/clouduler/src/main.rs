@@ -342,8 +342,20 @@ async fn main() -> Result<()> {
             BackupCommand::History { target, via } => {
                 cl_cli::backup_cli::history(&cfg, target.as_deref(), via.as_deref()).await
             }
-            BackupCommand::Snapshots { destination, via } => {
-                cl_cli::backup_cli::snapshots(&cfg, &destination, via.as_deref()).await
+            BackupCommand::List { via } => cl_cli::backup_cli::overview(&cfg, via.as_deref()).await,
+            BackupCommand::Snapshots {
+                destination,
+                drive,
+                via,
+            } => {
+                cl_cli::backup_cli::snapshots(
+                    &cfg,
+                    &hostname()?,
+                    &destination,
+                    drive.as_deref(),
+                    via.as_deref(),
+                )
+                .await
             }
             BackupCommand::Ls {
                 destination,
@@ -354,6 +366,7 @@ async fn main() -> Result<()> {
             } => {
                 cl_cli::backup_cli::ls(
                     &cfg,
+                    &hostname()?,
                     &cl_cli::backup_cli::SnapshotLocation {
                         destination: &destination,
                         drive: &drive,
@@ -374,6 +387,7 @@ async fn main() -> Result<()> {
             } => {
                 cl_cli::backup_cli::cat(
                     &cfg,
+                    &hostname()?,
                     &cl_cli::backup_cli::SnapshotLocation {
                         destination: &destination,
                         drive: &drive,

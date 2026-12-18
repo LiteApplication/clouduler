@@ -8,7 +8,7 @@ use cl_raft::state::{
     BackupDestination, BackupDestinationKind, BackupRun, BackupRunOutcome, BackupTrigger,
     DriveBackupTarget, Request,
 };
-use cl_restic::restic::ResticRepo;
+use cl_restic::restic::{ResticRepo, SnapshotInfo};
 use cl_restic::secret_names::{credentials_secret_name, password_secret_name};
 use cl_secret::{ClusterKey, Sealed};
 use uuid::Uuid;
@@ -21,6 +21,7 @@ use cl_daemon::backup_restore;
 use cl_daemon::backup_runner::instances_using_drive;
 use cl_init::prompt::Prompt;
 use cl_raft::client::client_for;
+use crate::node_channel::NodeChannel;
 
 pub async fn destination(cfg: &ClusterConfig, command: BackupDestinationCommand) -> Result<()> {
     match command {
@@ -30,6 +31,14 @@ pub async fn destination(cfg: &ClusterConfig, command: BackupDestinationCommand)
             remove_destination(cfg, &id, via.as_deref()).await
         }
     }
+}
+
+/// `backup list`: destinations and targets together.
+pub async fn overview(cfg: &ClusterConfig, via: Option<&str>) -> Result<()> {
+    println!("destinations:");
+    list_destinations(cfg, via).await?;
+    println!("\ntargets:");
+    list_targets(cfg, via).await
 }
 
 pub async fn target(cfg: &ClusterConfig, command: BackupTargetCommand) -> Result<()> {
@@ -480,21 +489,99 @@ async fn open_repo(
         .map_err(|e| anyhow!("opening destination {destination_id}: {e}"))
 }
 
-pub async fn snapshots(cfg: &ClusterConfig, destination_id: &str, via: Option<&str>) -> Result<()> {
-    let (repo, guards) = open_repo(cfg, destination_id, via, "listing snapshots").await?;
-    let list = tokio::task::spawn_blocking(move || {
-        let list = repo.snapshots();
-        drop(guards);
-        list
+/// Where restic has to run for `destination_id`: a node-local destination can only be read on the node that
+/// holds the directory, anything else from any node holding the cluster key.
+enum Where {
+    Here,
+    Remote(String),
+}
+
+async fn locate_destination(
+    cfg: &ClusterConfig,
+    this_node: &str,
+    destination_id: &str,
+    via: Option<&str>,
+) -> Result<Where> {
+    let state = client_for(cfg, via)?
+        .state()
+        .await
+        .map_err(|e| anyhow!("{e}"))?;
+    let destination = state
+        .restic_destinations
+        .get(destination_id)
+        .ok_or_else(|| anyhow!("unknown backup destination {destination_id}"))?;
+    Ok(match &destination.kind {
+        BackupDestinationKind::NodeLocal { node, .. } if node != this_node => {
+            Where::Remote(node.clone())
+        }
+        _ => Where::Here,
     })
-    .await
-    .map_err(|e| anyhow!("the restic task panicked: {e}"))?
-    .map_err(|e| anyhow!("listing snapshots: {e}"))?;
+}
+
+/// Asks `owner`'s daemon to run restic for a node-local destination.
+async fn ask_owner(
+    cfg: &ClusterConfig,
+    owner: &str,
+    destination_id: &str,
+    action: &str,
+    query: &[(&str, &str)],
+) -> Result<reqwest::Response> {
+    let channel = NodeChannel::open(cfg, Some(owner), None).with_context(|| {
+        format!("destination {destination_id} is node-local on {owner}, so {owner} has to run restic")
+    })?;
+    let pairs: Vec<(&str, &str)> = query.iter().copied().filter(|(_, v)| !v.is_empty()).collect();
+    let mut path = format!("/api/restic/internal/destinations/{destination_id}/{action}");
+    if !pairs.is_empty() {
+        path = format!("{path}?{}", serde_urlencoded::to_string(&pairs)?);
+    }
+    let resp = channel
+        .send(reqwest::Method::GET, &path, None)
+        .await
+        .with_context(|| format!("destination {destination_id} is node-local on {owner}"))?;
+    channel.ensure_success(resp).await
+}
+
+/// The snapshots of `destination_id`, read on the node that can read it.
+pub async fn snapshots(
+    cfg: &ClusterConfig,
+    this_node: &str,
+    destination_id: &str,
+    drive: Option<&str>,
+    via: Option<&str>,
+) -> Result<()> {
+    let list: Vec<SnapshotInfo> =
+        match locate_destination(cfg, this_node, destination_id, via).await? {
+            Where::Remote(owner) => ask_owner(cfg, &owner, destination_id, "snapshots", &[])
+                .await?
+                .json()
+                .await
+                .with_context(|| format!("decoding {owner}'s answer"))?,
+            Where::Here => {
+                let (repo, guards) =
+                    open_repo(cfg, destination_id, via, "listing snapshots").await?;
+                tokio::task::spawn_blocking(move || {
+                    let list = repo.snapshots();
+                    drop(guards);
+                    list
+                })
+                .await
+                .map_err(|e| anyhow!("the restic task panicked: {e}"))?
+                .map_err(|e| anyhow!("listing snapshots: {e}"))?
+            }
+        };
+    let list: Vec<&SnapshotInfo> = list
+        .iter()
+        .filter(|s| drive.is_none_or(|d| s.tags.iter().any(|t| t == d)))
+        .collect();
 
     if list.is_empty() {
-        println!("no snapshots at {destination_id}");
+        match drive {
+            Some(d) => println!("no snapshots of drive {d} at {destination_id}"),
+            None => println!("no snapshots at {destination_id}"),
+        }
         return Ok(());
     }
+    println!("ID\tTIME\tDRIVE/TAGS");
     for snap in list {
         println!("{}\t{}\t{}", snap.id, snap.time, snap.tags.join(","));
     }
@@ -511,61 +598,111 @@ pub struct SnapshotLocation<'a> {
     pub via: Option<&'a str>,
 }
 
-/// Lists the files and folders directly inside `loc.path` of a drive's snapshot.
-pub async fn ls(cfg: &ClusterConfig, loc: &SnapshotLocation<'_>) -> Result<()> {
-    let (repo, guards) = open_repo(cfg, loc.destination, loc.via, "browsing a backup").await?;
-    let (drive, snapshot, path) = (
-        loc.drive.to_string(),
-        loc.snapshot.map(str::to_string),
-        loc.path.to_string(),
-    );
-    let (id, entries, truncated) = tokio::task::spawn_blocking(move || -> Result<_> {
-        let (id, absolute) =
-            cl_restic::restore::locate_in_snapshot(&repo, &drive, snapshot.as_deref(), &path)
-                .map_err(|e| anyhow!(e))?;
-        let (entries, truncated) = repo
-            .list_dir(&id, &absolute, 1000)
-            .map_err(|e| anyhow!("listing {path}: {e}"))?;
-        drop(guards);
-        Ok((id, entries, truncated))
-    })
-    .await
-    .map_err(|e| anyhow!("the restic task panicked: {e}"))??;
-    println!("snapshot {id}");
-    for e in &entries {
+/// Lists the files and folders directly inside `loc.path` of a drive's snapshot. Each printed path is relative to
+/// the drive root, so it can be passed on as it is to `cat` or a drive restore's `--path`.
+pub async fn ls(cfg: &ClusterConfig, this_node: &str, loc: &SnapshotLocation<'_>) -> Result<()> {
+    let listing: cl_restic::restore::Listing =
+        match locate_destination(cfg, this_node, loc.destination, loc.via).await? {
+            Where::Remote(owner) => ask_owner(
+                cfg,
+                &owner,
+                loc.destination,
+                "ls",
+                &[
+                    ("drive", loc.drive),
+                    ("snapshot", loc.snapshot.unwrap_or("")),
+                    ("path", loc.path),
+                ],
+            )
+            .await?
+            .json()
+            .await
+            .with_context(|| format!("decoding {owner}'s answer"))?,
+            Where::Here => {
+                let (repo, guards) =
+                    open_repo(cfg, loc.destination, loc.via, "browsing a backup").await?;
+                let (drive, snapshot, path) = (
+                    loc.drive.to_string(),
+                    loc.snapshot.map(str::to_string),
+                    loc.path.to_string(),
+                );
+                tokio::task::spawn_blocking(move || {
+                    let listing =
+                        cl_restic::restore::browse(&repo, &drive, snapshot.as_deref(), &path);
+                    drop(guards);
+                    listing
+                })
+                .await
+                .map_err(|e| anyhow!("the restic task panicked: {e}"))?
+                .map_err(|e| anyhow!(e))?
+            }
+        };
+    println!("snapshot {}", listing.snapshot);
+    for e in &listing.entries {
         let size = e.size.map(|s| s.to_string()).unwrap_or_default();
-        println!("{}\t{}\t{size}", e.kind, e.name);
+        println!("{}\t{}\t{size}", e.kind, e.path);
     }
-    if entries.is_empty() {
+    if listing.entries.is_empty() {
         println!("(nothing here, or not a folder)");
     }
-    if truncated {
+    if listing.truncated {
         println!("(more entries not shown)");
     }
     Ok(())
 }
 
 /// Prints one small file of a drive's snapshot to stdout; refuses anything over `max_bytes`.
-pub async fn cat(cfg: &ClusterConfig, loc: &SnapshotLocation<'_>, max_bytes: u64) -> Result<()> {
+pub async fn cat(
+    cfg: &ClusterConfig,
+    this_node: &str,
+    loc: &SnapshotLocation<'_>,
+    max_bytes: u64,
+) -> Result<()> {
     use std::io::Write;
-    let (repo, guards) = open_repo(cfg, loc.destination, loc.via, "reading a backup").await?;
-    let (drive, snapshot, path) = (
-        loc.drive.to_string(),
-        loc.snapshot.map(str::to_string),
-        loc.path.to_string(),
-    );
-    let content = tokio::task::spawn_blocking(move || -> Result<Vec<u8>> {
-        let (id, absolute) =
-            cl_restic::restore::locate_in_snapshot(&repo, &drive, snapshot.as_deref(), &path)
-                .map_err(|e| anyhow!(e))?;
-        let content = repo
-            .read_file(&id, &absolute, max_bytes)
-            .map_err(|e| anyhow!("reading {path}: {e}"))?;
-        drop(guards);
-        Ok(content)
-    })
-    .await
-    .map_err(|e| anyhow!("the restic task panicked: {e}"))??;
+    let content: Vec<u8> = match locate_destination(cfg, this_node, loc.destination, loc.via)
+        .await?
+    {
+        Where::Remote(owner) => ask_owner(
+            cfg,
+            &owner,
+            loc.destination,
+            "cat",
+            &[
+                ("drive", loc.drive),
+                ("snapshot", loc.snapshot.unwrap_or("")),
+                ("path", loc.path),
+                ("max_bytes", &max_bytes.to_string()),
+            ],
+        )
+        .await?
+        .bytes()
+        .await
+        .with_context(|| format!("reading {owner}'s answer"))?
+        .to_vec(),
+        Where::Here => {
+            let (repo, guards) =
+                open_repo(cfg, loc.destination, loc.via, "reading a backup").await?;
+            let (drive, snapshot, path) = (
+                loc.drive.to_string(),
+                loc.snapshot.map(str::to_string),
+                loc.path.to_string(),
+            );
+            tokio::task::spawn_blocking(move || {
+                let content = cl_restic::restore::read(
+                    &repo,
+                    &drive,
+                    snapshot.as_deref(),
+                    &path,
+                    max_bytes,
+                );
+                drop(guards);
+                content
+            })
+            .await
+            .map_err(|e| anyhow!("the restic task panicked: {e}"))?
+            .map_err(|e| anyhow!(e))?
+        }
+    };
     std::io::stdout().write_all(&content)?;
     Ok(())
 }

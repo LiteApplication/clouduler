@@ -3,7 +3,70 @@
 //! needs. Orchestration lives in `clouduler`'s `backup_restore.rs`, which has the
 //! docker and raft access this crate lacks.
 
+use serde::{Deserialize, Serialize};
+
 use crate::restic::{ResticRepo, SnapshotInfo};
+
+/// One entry of a [`Listing`]: `path` is relative to the drive root (it starts with the volume name), so
+/// it can be pasted into `backup cat` or a drive restore's `--path` as it is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ListedEntry {
+    pub kind: String,
+    pub path: String,
+    pub size: Option<u64>,
+}
+
+/// What is directly inside a folder of a drive's snapshot.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Listing {
+    pub snapshot: String,
+    pub entries: Vec<ListedEntry>,
+    pub truncated: bool,
+}
+
+/// Lists the files and folders directly inside `rel_path` (relative to the drive root) of a drive's snapshot.
+pub fn browse(
+    repo: &ResticRepo,
+    drive: &str,
+    requested: Option<&str>,
+    rel_path: &str,
+) -> Result<Listing, String> {
+    let (snapshot, absolute) = locate_in_snapshot(repo, drive, requested, rel_path)?;
+    let dir = normalize_rel_path(rel_path)?;
+    let (entries, truncated) = repo
+        .list_dir(&snapshot, &absolute, 1000)
+        .map_err(|e| format!("listing {rel_path}: {e}"))?;
+    let entries = entries
+        .into_iter()
+        .map(|e| ListedEntry {
+            path: if dir.is_empty() {
+                e.name
+            } else {
+                format!("{dir}/{}", e.name)
+            },
+            kind: e.kind,
+            size: e.size,
+        })
+        .collect();
+    Ok(Listing {
+        snapshot,
+        entries,
+        truncated,
+    })
+}
+
+/// The content of one file of a drive's snapshot, refusing anything over `max_bytes`.
+pub fn read(
+    repo: &ResticRepo,
+    drive: &str,
+    requested: Option<&str>,
+    rel_path: &str,
+    max_bytes: u64,
+) -> Result<Vec<u8>, String> {
+    let (snapshot, absolute) = locate_in_snapshot(repo, drive, requested, rel_path)?;
+    repo.read_file(&snapshot, &absolute, max_bytes)
+        .map_err(|e| format!("reading {rel_path}: {e}"))
+}
 
 /// Resolves the snapshot of `drive` a caller asked for (see [`pick_snapshot`]) and the absolute path inside it
 /// of `rel_path`, a path relative to the drive root (the empty string is the root itself). Returns the

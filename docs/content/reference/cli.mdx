@@ -260,9 +260,10 @@ Backups of drives with restic. See [Backups](/docs/features/backups).
 | `backup target list` / `backup target remove ID` | List or remove. |
 | `backup run TARGET_ID` | Start a backup now. Returns once the run is recorded. |
 | `backup history [--target ID]` | Recent runs, newest first. |
-| `backup snapshots DEST_ID` | Lists restic snapshots. Runs restic on this machine. |
-| `backup ls DEST_ID DRIVE [PATH] [--snapshot ID]` | Lists the files and folders directly inside `PATH` (relative to the drive root, so it starts with the volume name; default the root) of a drive's snapshot. Runs restic on this machine. |
-| `backup cat DEST_ID DRIVE PATH [--snapshot ID] [--max-bytes N]` | Prints one file of a drive's snapshot to stdout without restoring. Refuses a file over `--max-bytes` (default 1048576). |
+| `backup list` | Overview: the destinations and the targets. |
+| `backup snapshots DEST_ID [--drive DRIVE]` | Lists restic snapshots (header line, then id, time, tags; the drive name is a tag). A node-local destination is read on the node that holds it: the command asks that node, so it works from any node. Other destinations run restic on this machine. |
+| `backup ls DEST_ID DRIVE [PATH] [--snapshot ID]` | Lists the files and folders directly inside `PATH` (relative to the drive root, so it starts with the volume name; default the root) of a drive's snapshot. Each printed path is relative to the drive root, so it can be pasted into `backup cat` or `restore-drive --path` (for `restore-volume --path` drop the volume name). A node-local destination is read on the node that holds it. |
+| `backup cat DEST_ID DRIVE PATH [--snapshot ID] [--max-bytes N]` | Prints one file of a drive's snapshot to stdout without restoring. Refuses a file over `--max-bytes` (default 1048576). A node-local destination is read on the node that holds it. `--via` only picks the node that answers for the cluster state. |
 | `backup restore-drive DRIVE --restore-from DEST [--snapshot ID] [--path P]... [--yes]` | Restore a whole drive, or only the files and folders given with `--path` (relative to the drive root). |
 | `backup restore-volume DRIVE/VOLUME --restore-from DEST [--snapshot ID] [--path P]... [--yes]` | Restore one volume, or only the files and folders given with `--path` (relative to the volume). |
 | `backup restore-service STACK SERVICE [--restore-from DEST] [--snapshot ID] [--yes]` | Restore every volume a service uses. |

@@ -20,6 +20,7 @@ use cl_secret::Sealed;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::auth::internal::InternalAuth;
 use crate::auth::{Identity, RequireAdmin};
 use crate::error::ApiError;
 use crate::server::AppState;
@@ -44,6 +45,18 @@ pub fn router() -> Router<AppState> {
         .route(
             "/api/restic/destinations/{id}/snapshots",
             get(list_snapshots),
+        )
+        .route(
+            "/api/restic/internal/destinations/{id}/snapshots",
+            get(internal_snapshots),
+        )
+        .route(
+            "/api/restic/internal/destinations/{id}/ls",
+            get(internal_ls),
+        )
+        .route(
+            "/api/restic/internal/destinations/{id}/cat",
+            get(internal_cat),
         )
         .route("/api/restic/restore/drive", post(restore_drive))
         .route("/api/restic/restore/volume", post(restore_volume))
@@ -383,6 +396,85 @@ async fn list_snapshots(
     .map_err(|e| ApiError::Internal(format!("listing snapshots: {e}")))?;
 
     Ok(Json(list))
+}
+
+/// Node-to-node: lists a destination's snapshots from this node. The CLI asks the node that owns a
+/// node-local destination, since restic can only read that directory there.
+async fn internal_snapshots(
+    _auth: InternalAuth,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> Result<Json<Vec<SnapshotInfo>>, ApiError> {
+    let (repo, guards) = open_repo(&state, &id).await?;
+    let list = tokio::task::spawn_blocking(move || {
+        let result = repo.snapshots();
+        drop(guards);
+        result
+    })
+    .await
+    .map_err(ApiError::internal)?
+    .map_err(|e| ApiError::Internal(format!("listing snapshots: {e}")))?;
+    Ok(Json(list))
+}
+
+#[derive(Deserialize)]
+struct BrowseQuery {
+    drive: String,
+    #[serde(default)]
+    snapshot: Option<String>,
+    #[serde(default)]
+    path: String,
+    #[serde(default)]
+    max_bytes: Option<u64>,
+}
+
+/// Node-to-node: the folder listing behind `clouduler backup ls`, run on this node.
+async fn internal_ls(
+    _auth: InternalAuth,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Query(query): Query<BrowseQuery>,
+) -> Result<Json<cl_restic::restore::Listing>, ApiError> {
+    let (repo, guards) = open_repo(&state, &id).await?;
+    let listing = tokio::task::spawn_blocking(move || {
+        let result = cl_restic::restore::browse(
+            &repo,
+            &query.drive,
+            query.snapshot.as_deref(),
+            &query.path,
+        );
+        drop(guards);
+        result
+    })
+    .await
+    .map_err(ApiError::internal)?
+    .map_err(ApiError::Conflict)?;
+    Ok(Json(listing))
+}
+
+/// Node-to-node: the file read behind `clouduler backup cat`, run on this node.
+async fn internal_cat(
+    _auth: InternalAuth,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Query(query): Query<BrowseQuery>,
+) -> Result<Vec<u8>, ApiError> {
+    let (repo, guards) = open_repo(&state, &id).await?;
+    let max_bytes = query.max_bytes.unwrap_or(1_048_576);
+    tokio::task::spawn_blocking(move || {
+        let result = cl_restic::restore::read(
+            &repo,
+            &query.drive,
+            query.snapshot.as_deref(),
+            &query.path,
+            max_bytes,
+        );
+        drop(guards);
+        result
+    })
+    .await
+    .map_err(ApiError::internal)?
+    .map_err(ApiError::Conflict)
 }
 
 /// Opens destination `id`'s repository from this node. Keep the guards alive while the repo is used.

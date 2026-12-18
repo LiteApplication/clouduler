@@ -945,6 +945,11 @@ pub enum BackupCommand {
         #[command(subcommand)]
         command: BackupTargetCommand,
     },
+    /// Overview: the destinations and the targets (see also `history` for runs and `snapshots` for what is stored).
+    List {
+        #[arg(long, add = ArgValueCompleter::new(completion::node_names))]
+        via: Option<String>,
+    },
     /// Trigger a backup run for a target immediately, outside its schedule.
     Run {
         /// Target id (see `backup target list`).
@@ -961,17 +966,26 @@ pub enum BackupCommand {
         #[arg(long, add = ArgValueCompleter::new(completion::node_names))]
         via: Option<String>,
     },
-    /// List the snapshots stored at a destination.
+    /// List the snapshots stored at a destination. A node-local destination is read on the node that holds it
+    /// (the command asks that node), so this works from any node.
     Snapshots {
         /// Destination id (see `backup destination list`).
         #[arg(add = ArgValueCompleter::new(completion::backup_destination_ids))]
         destination: String,
+        /// Only the snapshots of this drive.
+        #[arg(long, add = ArgValueCompleter::new(completion::drive_names))]
+        drive: Option<String>,
+        /// Node to ask for the cluster state (default: the first manager). A node-local destination is always read on
+        /// the node that holds it, whatever this says.
         #[arg(long, add = ArgValueCompleter::new(completion::node_names))]
         via: Option<String>,
     },
     /// List the files and folders directly inside a folder of a drive's
-    /// backup, to find what to pass to `--path` of a restore. Paths start with
-    /// the volume name.
+    /// backup, to find what to pass to `--path` of a restore. Paths are
+    /// relative to the drive root and start with the volume name, so they can
+    /// be pasted into `backup cat` and `restore-drive --path` as printed
+    /// (`restore-volume --path` is relative to the volume: drop the volume
+    /// name). A node-local destination is read on the node that holds it.
     Ls {
         /// Backup destination id (see `backup destination list`).
         #[arg(add = ArgValueCompleter::new(completion::backup_destination_ids))]
@@ -985,6 +999,8 @@ pub enum BackupCommand {
         /// Snapshot id, or "latest" (the default) for the most recent one.
         #[arg(long)]
         snapshot: Option<String>,
+        /// Node to ask for the cluster state (default: the first manager). A node-local destination is always read on
+        /// the node that holds it, whatever this says.
         #[arg(long, add = ArgValueCompleter::new(completion::node_names))]
         via: Option<String>,
     },
@@ -1005,6 +1021,8 @@ pub enum BackupCommand {
         /// Largest file to print, in bytes.
         #[arg(long, default_value_t = 1_048_576)]
         max_bytes: u64,
+        /// Node to ask for the cluster state (default: the first manager). A node-local destination is always read on
+        /// the node that holds it, whatever this says.
         #[arg(long, add = ArgValueCompleter::new(completion::node_names))]
         via: Option<String>,
     },
