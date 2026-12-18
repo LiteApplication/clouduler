@@ -782,7 +782,7 @@ dependencies = [
 
 [[package]]
 name = "cl-api"
-version = "0.28.1"
+version = "0.28.3"
 dependencies = [
  "aho-corasick",
  "async-stream",
@@ -860,7 +860,7 @@ dependencies = [
 
 [[package]]
 name = "cl-cli"
-version = "0.28.0"
+version = "0.28.3"
 dependencies = [
  "age",
  "anyhow",
@@ -1164,7 +1164,7 @@ dependencies = [
 
 [[package]]
 name = "cl-restic"
-version = "0.28.0"
+version = "0.28.3"
 dependencies = [
  "cl-raft",
  "cl-secret",
@@ -1177,7 +1177,7 @@ dependencies = [
 
 [[package]]
 name = "cl-sched"
-version = "0.28.2"
+version = "0.28.3"
 dependencies = [
  "cl-config",
  "cl-docker",
@@ -1291,7 +1291,7 @@ checksum = "1c133bc6a41be0d194c306b5506d15e6feeea7b1d6604bd3f8310dfb2ca96486"
 
 [[package]]
 name = "clouduler"
-version = "0.28.2"
+version = "0.28.3"
 dependencies = [
  "anyhow",
  "cl-api",
