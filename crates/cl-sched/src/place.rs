@@ -70,7 +70,10 @@ impl Decision {
         }
         let source_reachable =
             state.nodes.contains_key(&current.node) && !state.unreachable.contains(&current.node);
-        if drives.is_empty() || !source_reachable {
+        // A failed drive on the source holds nothing readable to copy: fail over to the
+        // freshest healthy replica instead of migrating (the copy would only fail).
+        let source_drive_failed = drives.iter().any(|d| !state.drive_ok(&current.node, d));
+        if drives.is_empty() || !source_reachable || source_drive_failed {
             return Some(self.into_request(drives));
         }
         Some(Request::BeginMigration {
@@ -1554,6 +1557,19 @@ mod tests {
     fn an_unreachable_source_still_fails_over_with_assign() {
         let (mut state, drives) = drained_volume_instance();
         state.unreachable.insert("n3".into());
+        let request = place_web("n1").into_request_for(&state, drives).unwrap();
+        assert!(matches!(request, Request::Assign { .. }));
+    }
+
+    #[test]
+    fn a_failed_source_drive_fails_over_with_assign_instead_of_migrating() {
+        let (mut state, drives) = drained_volume_instance();
+        state.apply(&Request::SetDriveFailed {
+            node: "n3".into(),
+            drive: "fast".into(),
+            failed: true,
+            reason: "read-only".into(),
+        });
         let request = place_web("n1").into_request_for(&state, drives).unwrap();
         assert!(matches!(request, Request::Assign { .. }));
     }
