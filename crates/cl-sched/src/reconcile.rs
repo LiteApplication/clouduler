@@ -823,8 +823,9 @@ impl Reconciler {
     }
 }
 
-/// How long a container with a healthcheck gets to turn healthy, counted from
-/// the update reaching `Starting`, before the update is failed.
+/// The least time a container with a healthcheck gets to turn healthy, counted
+/// from the update reaching `Starting`, before the update is failed. A
+/// healthcheck that allows longer (`start_period + interval * retries`) extends it.
 pub const HEALTH_TIMEOUT_SECS: i64 = 5 * 60;
 
 /// What a freshly started container's health says about the update that
@@ -835,22 +836,30 @@ pub enum HealthGate {
     Ready,
     /// The healthcheck has not passed yet.
     Wait,
-    /// It never will: docker marked the container unhealthy, or it is still
-    /// not healthy after `HEALTH_TIMEOUT_SECS`.
+    /// It never will: it is still not healthy once the deadline has passed.
     Failed(&'static str),
 }
 
 /// Decides an update's fate from its new container's health and how long it
-/// has been `Starting`.
-pub fn health_gate(health: Option<cl_docker::HealthState>, waited_secs: i64) -> HealthGate {
+/// has been `Starting`. `window_secs` is how long its healthcheck tolerates
+/// failing. A slow starter (Nextcloud upgrading itself) turns unhealthy while
+/// it works and recovers, so unhealthy is only final once the deadline passes.
+pub fn health_gate(
+    health: Option<cl_docker::HealthState>,
+    waited_secs: i64,
+    window_secs: Option<i64>,
+) -> HealthGate {
     use cl_docker::HealthState as H;
+    let deadline = HEALTH_TIMEOUT_SECS.max(window_secs.unwrap_or(0));
     match health {
         Option::None | Some(H::None) | Some(H::Healthy) => HealthGate::Ready,
-        Some(H::Unhealthy) => HealthGate::Failed("the new container is unhealthy"),
-        Some(H::Starting) if waited_secs >= HEALTH_TIMEOUT_SECS => {
+        Some(H::Unhealthy) if waited_secs >= deadline => {
+            HealthGate::Failed("the new container is unhealthy")
+        }
+        Some(H::Starting) if waited_secs >= deadline => {
             HealthGate::Failed("the new container did not become healthy in time")
         }
-        Some(H::Starting) => HealthGate::Wait,
+        Some(H::Unhealthy | H::Starting) => HealthGate::Wait,
     }
 }
 
@@ -943,16 +952,28 @@ mod tests {
     #[test]
     fn health_gate_waits_then_fails_but_passes_without_a_check() {
         use cl_docker::HealthState as H;
-        assert_eq!(health_gate(None, 0), HealthGate::Ready);
-        assert_eq!(health_gate(Some(H::None), 0), HealthGate::Ready);
-        assert_eq!(health_gate(Some(H::Healthy), 0), HealthGate::Ready);
-        assert_eq!(health_gate(Some(H::Starting), 10), HealthGate::Wait);
+        assert_eq!(health_gate(None, 0, None), HealthGate::Ready);
+        assert_eq!(health_gate(Some(H::None), 0, None), HealthGate::Ready);
+        assert_eq!(health_gate(Some(H::Healthy), 0, None), HealthGate::Ready);
+        assert_eq!(health_gate(Some(H::Starting), 10, None), HealthGate::Wait);
         assert!(matches!(
-            health_gate(Some(H::Starting), HEALTH_TIMEOUT_SECS),
+            health_gate(Some(H::Starting), HEALTH_TIMEOUT_SECS, None),
             HealthGate::Failed(_)
         ));
+        // Unhealthy may recover: only final at the deadline.
+        assert_eq!(health_gate(Some(H::Unhealthy), 120, None), HealthGate::Wait);
         assert!(matches!(
-            health_gate(Some(H::Unhealthy), 1),
+            health_gate(Some(H::Unhealthy), HEALTH_TIMEOUT_SECS, None),
+            HealthGate::Failed(_)
+        ));
+        // A long healthcheck window stretches the deadline past 5 minutes.
+        let window = Some(15 * 60 + 90);
+        assert_eq!(
+            health_gate(Some(H::Unhealthy), HEALTH_TIMEOUT_SECS + 1, window),
+            HealthGate::Wait
+        );
+        assert!(matches!(
+            health_gate(Some(H::Starting), 15 * 60 + 90, window),
             HealthGate::Failed(_)
         ));
     }

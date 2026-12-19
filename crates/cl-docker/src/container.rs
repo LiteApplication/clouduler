@@ -485,6 +485,25 @@ pub struct ContainerState {
     /// refused port...). Only known from `inspect`, and cleared by the next
     /// successful start.
     pub error: Option<String>,
+    /// How long its healthcheck may fail before docker calls it unhealthy:
+    /// `start_period + interval * retries`, in seconds. `None` without a
+    /// healthcheck, and from a list rather than an inspect.
+    pub health_window_secs: Option<i64>,
+}
+
+/// Docker's healthcheck defaults for a field left at zero.
+const DEFAULT_HEALTH_INTERVAL_NS: i64 = 30_000_000_000;
+const DEFAULT_HEALTH_RETRIES: i64 = 3;
+
+fn health_window_secs(config: Option<&bollard::models::ContainerConfig>) -> Option<i64> {
+    let hc = config?.healthcheck.as_ref()?;
+    if hc.test.as_ref().is_none_or(|t| t.is_empty() || t[0] == "NONE") {
+        return None;
+    }
+    let interval = hc.interval.filter(|n| *n > 0).unwrap_or(DEFAULT_HEALTH_INTERVAL_NS);
+    let retries = hc.retries.filter(|n| *n > 0).unwrap_or(DEFAULT_HEALTH_RETRIES);
+    let start = hc.start_period.filter(|n| *n > 0).unwrap_or(0);
+    Some((start + interval.saturating_mul(retries)) / 1_000_000_000)
 }
 
 impl From<bollard::models::ContainerInspectResponse> for ContainerState {
@@ -492,8 +511,10 @@ impl From<bollard::models::ContainerInspectResponse> for ContainerState {
         let config = resp.config;
         let state: BollardContainerState = resp.state.unwrap_or_default();
         let host_config = resp.host_config;
+        let health_window_secs = health_window_secs(config.as_ref());
 
         ContainerState {
+            health_window_secs,
             id: resp.id.unwrap_or_default(),
             image: config
                 .as_ref()

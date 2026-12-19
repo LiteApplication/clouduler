@@ -730,13 +730,13 @@ impl Scheduler {
     /// up unrecorded: at `Starting` the old one is gone, so any running one is the new one.
     async fn expire_updates(&self, state: &ClusterState, actual: &[cl_docker::ContainerState]) {
         let now = unix_now();
-        let running: BTreeMap<InstanceId, Option<cl_docker::HealthState>> = actual
+        let running: BTreeMap<InstanceId, (Option<cl_docker::HealthState>, Option<i64>)> = actual
             .iter()
             .filter(|c| c.running)
             .filter_map(|c| {
                 Some((
                     c.labels.get(cl_docker::LABEL_INSTANCE)?.parse().ok()?,
-                    c.health,
+                    (c.health, c.health_window_secs),
                 ))
             })
             .collect();
@@ -745,11 +745,11 @@ impl Scheduler {
                 continue;
             }
             if update.phase == UpdatePhase::Starting {
-                if let Some(health) = running.get(instance) {
+                if let Some((health, window)) = running.get(instance) {
                     // Up is not the same as working: with a healthcheck the
                     // update is only a success once docker says healthy.
                     let reporter = UpdateReporter::new(self.cluster.clone(), self.node.clone());
-                    match reconcile::health_gate(*health, now - update.at) {
+                    match reconcile::health_gate(*health, now - update.at, *window) {
                         reconcile::HealthGate::Ready => {
                             reporter.report(instance, UpdatePhase::Started, None).await;
                         }
