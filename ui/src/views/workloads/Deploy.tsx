@@ -12,6 +12,7 @@ import { useClusterState } from '../../state/store';
 import { useAuth } from '../../auth/AuthContext';
 import { EnvImportPanel } from './EnvImportPanel';
 import { PlacementPanel } from './PlacementPanel';
+import { StackMetaPanel } from './StackMetaPanel';
 import { DiffView } from './StackDetail';
 import { allConfigKeys, allSecretKeys, useKnownNames } from './specTools';
 import './workloads.css';
@@ -210,6 +211,7 @@ export function Deploy() {
       <div className="split">
         <div className="split__main">
           <TextField label="Stack name" mono value={nameInput} disabled={!isNew} onChange={(e) => setNameInput(e.target.value)} hint={isNew ? 'Lowercase letters, numbers and dashes.' : undefined} />
+          <StackMetaPanel spec={spec} onChange={setSpec} configNames={known.configs} />
           <div className="sec">
             <div className="sec__h">
               <h2 className="h2">Spec</h2>

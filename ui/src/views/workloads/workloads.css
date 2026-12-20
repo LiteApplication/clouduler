@@ -78,3 +78,15 @@
 .wl-digest { min-height: 0; padding: 0; border: 0; background: none; font-size: 13px; }
 .wl-digest:hover { text-decoration: underline; }
 .wl-digest--brand, .wl-digest--danger { border: 0; }
+
+/* Appearance panel (pretty name, icon, links) and where it shows up. */
+.wl-meta { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: var(--space-4); }
+.wl-meta__icon { display: flex; align-items: center; gap: var(--space-3); }
+.wl-meta__icon .cl-input { flex: 1; min-width: 0; }
+.wl-meta__preview { width: 32px; height: 32px; object-fit: contain; flex: none; }
+.wl-meta__link { display: grid; grid-template-columns: minmax(120px, 1fr) minmax(160px, 2fr) auto; gap: var(--space-2); align-items: center; margin-top: var(--space-2); }
+.wl-stack-wrap { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
+.wl-stack-wrap > .cl-card { flex: 1; }
+.wl-stack-icon { width: 22px; height: 22px; object-fit: contain; flex: none; }
+.wl-stack-icon--lg { width: 32px; height: 32px; vertical-align: middle; margin-right: var(--space-2); }
+.wl-links { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); margin: 0; padding: 0; list-style: none; }

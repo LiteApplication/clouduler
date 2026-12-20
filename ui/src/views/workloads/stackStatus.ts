@@ -7,9 +7,15 @@ import type { Status } from '../../ds';
 import { instanceStatus, rollupStatus } from '../../lib/status';
 import { isUpdateActive, UPDATE_PHASE_LABEL } from '../../lib/updates';
 import { relativeTime } from '../../lib/format';
+import { isSafeUrl, readStackMeta, type StackLink } from '../../lib/stackMeta';
 
 export interface StackSummary {
   name: string;
+  /** `x-clouduler.pretty_name`, or the stack name. */
+  title: string;
+  icon: string;
+  /** `x-clouduler.links` that are safe to render. */
+  links: StackLink[];
   services: number;
   nodes: number;
   status: Status;
@@ -44,8 +50,12 @@ export function stackSummaries(cluster: ClusterState, instances: InstanceState[]
         else if (s === 'updating') counts.running = (counts.running ?? 0) + 1;
       }
       if (!note) note = stack.deployed_at ? `Deployed ${relativeTime(stack.deployed_at)}` : `Revision ${stack.revision}`;
+      const meta = readStackMeta(stack.spec);
       return {
         name: stack.name,
+        title: meta.prettyName || stack.name,
+        icon: isSafeUrl(meta.icon) ? meta.icon : '',
+        links: meta.links.filter((l) => l.name && isSafeUrl(l.url)),
         services: new Set(mine.map((a) => a.instance.split('.')[1])).size || countServices(stack.spec),
         nodes: new Set(mine.map((a) => a.node)).size,
         status: rollupStatus(statuses),

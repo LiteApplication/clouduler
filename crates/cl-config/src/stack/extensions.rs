@@ -924,6 +924,94 @@ pub struct StackDefaults {
     /// it is given no stack name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub priority: Option<i32>,
+    /// Display name shown instead of the stack name in the UI. Cosmetic only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pretty_name: Option<String>,
+    /// Icon shown next to the stack in the UI: an `http(s)` URL, or
+    /// `/api/served/<file>` for a config named `_clouduler_serve_<file>`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub icon: Option<String>,
+    /// Links shown on the stack's page, in order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub links: Vec<StackLink>,
+}
+
+/// Configs named `_clouduler_serve_<file>` are served, to signed-in users, at
+/// `/api/served/<file>`.
+pub const SERVED_PREFIX: &str = "_clouduler_serve_";
+/// URL path prefix of served files.
+pub const SERVED_URL_PREFIX: &str = "/api/served/";
+
+/// One entry of `x-clouduler.links`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct StackLink {
+    /// Text shown for the link.
+    pub name: String,
+    /// `http(s)://...`, or a path on this cluster such as `/stacks/other`.
+    pub url: String,
+}
+
+/// Longest `pretty_name` or link name, in characters.
+pub const MAX_LABEL_CHARS: usize = 100;
+/// Most links one stack may carry.
+pub const MAX_LINKS: usize = 20;
+
+impl StackDefaults {
+    /// Checks `pretty_name`, `icon` and `links`. Only schemes a browser can show safely
+    /// are accepted, so a stack file cannot plant a `javascript:` link.
+    pub fn validate_presentation(&self) -> Result<(), crate::error::ConfigError> {
+        use crate::error::ConfigError;
+        if let Some(name) = &self.pretty_name {
+            check_label("x-clouduler.pretty_name", name)?;
+        }
+        if let Some(icon) = &self.icon {
+            let ok = match icon.strip_prefix(SERVED_URL_PREFIX) {
+                Some(file) => check_object_name(&format!("{SERVED_PREFIX}{file}")).is_ok(),
+                None => is_web_url(icon),
+            };
+            if !ok {
+                return Err(ConfigError::invalid(
+                    "x-clouduler.icon",
+                    format!(
+                        "must be an http(s) URL or {SERVED_URL_PREFIX}<file> for a config named {SERVED_PREFIX}<file>, got {icon:?}"
+                    ),
+                ));
+            }
+        }
+        if self.links.len() > MAX_LINKS {
+            return Err(ConfigError::invalid(
+                "x-clouduler.links",
+                format!("at most {MAX_LINKS} links"),
+            ));
+        }
+        for (i, link) in self.links.iter().enumerate() {
+            check_label(&format!("x-clouduler.links[{i}].name"), &link.name)?;
+            let ok = is_web_url(&link.url) || (link.url.starts_with('/') && !link.url.starts_with("//"));
+            if !ok {
+                return Err(ConfigError::invalid(
+                    format!("x-clouduler.links[{i}].url"),
+                    format!("must be an http(s) URL or a path starting with /, got {:?}", link.url),
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+fn check_label(at: &str, text: &str) -> Result<(), crate::error::ConfigError> {
+    if text.trim().is_empty() || text.chars().count() > MAX_LABEL_CHARS {
+        return Err(crate::error::ConfigError::invalid(
+            at,
+            format!("must be 1 to {MAX_LABEL_CHARS} characters"),
+        ));
+    }
+    Ok(())
+}
+
+fn is_web_url(s: &str) -> bool {
+    let rest = s.strip_prefix("https://").or_else(|| s.strip_prefix("http://"));
+    matches!(rest, Some(r) if !r.is_empty() && !r.contains(char::is_whitespace))
 }
 
 #[cfg(test)]

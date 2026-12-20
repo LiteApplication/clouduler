@@ -76,6 +76,7 @@ pub fn router() -> Router<AppState> {
             "/api/configs/{name}",
             get(get_config).put(put_config).delete(delete_config),
         )
+        .route("/api/served/{filename}", get(serve_file))
         .route("/api/secrets", get(list_secrets))
         .route("/api/secrets/key", get(get_key).post(post_key))
         .route("/api/secrets/{name}", put(put_secret).delete(delete_secret))
@@ -146,6 +147,60 @@ async fn get_config(
         revision: entry.revision,
         owner: entry.owner.clone(),
     }))
+}
+
+/// `/api/served/<file>`: the config `_clouduler_serve_<file>`, raw, for a signed-in user. Opting in
+/// by name keeps every other config private; the headers stop an uploaded svg or html from
+/// running script on the UI's origin.
+async fn serve_file(
+    identity: Identity,
+    State(state): State<AppState>,
+    Path(filename): Path<String>,
+) -> Result<axum::response::Response, ApiError> {
+    let name = format!("{}{filename}", cl_config::SERVED_PREFIX);
+    let cluster_state = state.cluster.snapshot().await;
+    let entry = cluster_state
+        .configs
+        .get(&name)
+        .ok_or_else(|| ApiError::NotFound(format!("no served file {filename}")))?;
+    let mut bytes = entry
+        .decode()
+        .map_err(|e| ApiError::Internal(format!("config is corrupt: {e}")))?;
+    if let Some(redactor) = crate::redact::for_identity(&state, &identity).await? {
+        bytes = redactor.redact_bytes(&bytes);
+    }
+    use axum::http::{header, HeaderValue};
+    let mut response = axum::response::Response::new(axum::body::Body::from(bytes));
+    let headers = response.headers_mut();
+    headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(served_content_type(&filename)));
+    headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    headers.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static("default-src 'none'; style-src 'unsafe-inline'; sandbox"),
+    );
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("private, no-cache"));
+    if let Ok(etag) = HeaderValue::from_str(&format!("\"{}\"", entry.revision)) {
+        headers.insert(header::ETAG, etag);
+    }
+    Ok(response)
+}
+
+/// Images and a few text types by extension; anything else downloads as opaque bytes.
+fn served_content_type(filename: &str) -> &'static str {
+    let ext = filename.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase());
+    match ext.as_deref() {
+        Some("svg") => "image/svg+xml",
+        Some("png") => "image/png",
+        Some("jpg" | "jpeg") => "image/jpeg",
+        Some("gif") => "image/gif",
+        Some("webp") => "image/webp",
+        Some("ico") => "image/x-icon",
+        Some("avif") => "image/avif",
+        Some("txt" | "md" | "conf" | "log") => "text/plain; charset=utf-8",
+        Some("json") => "application/json",
+        Some("css") => "text/css; charset=utf-8",
+        _ => "application/octet-stream",
+    }
 }
 
 #[derive(Deserialize)]

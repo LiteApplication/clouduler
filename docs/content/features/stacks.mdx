@@ -107,6 +107,14 @@ services:
 
 The web UI, the HTTP API, the MCP tools and `clouduler stack deploy` all run the syntax checks and then the cluster checks. A typo like `fats/vaultwarden:/data` is refused with a message such as `drive fats is not defined in cluster.yaml`, both by **Validate** and on **Deploy**, before anything is stored.
 
+### Name, icon and links
+
+The deploy page has an **Appearance** panel for `x-clouduler.pretty_name`, `icon` and `links`. It rewrites those keys of the spec as you type, and edits made in the spec editor show up in the panel. The pretty name, icon and links appear on the overview, the stack list and the stack page.
+
+The panel's **Upload an icon** button stores the chosen image as a served config and points `icon` at it. The upload is saved to the cluster immediately, not with the deploy, and an existing file of the same name is replaced.
+
+To use an image stored in the cluster by hand, create a config named `_clouduler_serve_<file>` (for example `_clouduler_serve_logo.svg`). Clouduler serves it at `/api/served/<file>` to signed-in users, and the icon field autocompletes such files, both as `/api/served/<file>` and by their config name. Only configs with that prefix are served; every other config stays private. See the [HTTP API](/docs/reference/http-api).
+
 ## Look at a running stack
 
 <UiCli>

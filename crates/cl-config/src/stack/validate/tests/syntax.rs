@@ -297,3 +297,22 @@ fn a_replicated_service_may_not_write_a_config() {
     let err = StackFile::parse(raw).unwrap_err();
     assert!(err.to_string().contains("2 replicas"));
 }
+
+#[test]
+fn presentation_fields_are_validated() {
+    let ok = |extra: &str| super::StackFile::parse(&format!("services:\n  a:\n    image: x\nx-clouduler:\n{extra}"));
+    ok("  pretty_name: My Stack\n  icon: /api/served/logo.svg\n  links:\n    - {name: Docs, url: 'https://example.com/docs'}\n    - {name: Other, url: /stacks/other}\n").unwrap();
+    ok("  icon: https://example.com/i.png\n").unwrap();
+    for bad in [
+        "  pretty_name: ''\n",
+        "  icon: javascript:alert(1)\n",
+        "  icon: /api/served/a/b\n",
+        "  icon: /elsewhere.png\n",
+        "  links: [{name: x, url: 'javascript:alert(1)'}]\n",
+        "  links: [{name: x, url: '//evil.example'}]\n",
+        "  links: [{name: '', url: /x}]\n",
+        "  links: [{name: x}]\n",
+    ] {
+        assert!(ok(bad).is_err(), "{bad}");
+    }
+}

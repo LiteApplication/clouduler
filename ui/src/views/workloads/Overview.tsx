@@ -12,6 +12,7 @@ import { Banner, Button, Chip, Icon, Meter, NodeCard, PageHeader, StackCard, Sta
 import { daysUntil, formatBytes, relativeTime } from '../../lib/format';
 import { nodeStatus } from '../../lib/status';
 import { matchesFilter, STACK_FILTERS, stackSummaries } from './stackStatus';
+import { StackLinks } from './StackLinks';
 
 const CERT_WARN_DAYS = 14;
 
@@ -346,9 +347,11 @@ export function Overview() {
         ) : (
           <div className="grid">
             {shown.map((s) => (
+              <div key={s.name} className="wl-stack-wrap">
               <StackCard
-                key={s.name}
                 name={s.name}
+                title={s.title}
+                iconUrl={s.icon || undefined}
                 services={s.services}
                 nodes={s.nodes}
                 status={s.status as Status}
@@ -356,6 +359,8 @@ export function Overview() {
                 updated={s.note}
                 onClick={() => navigate(`/stacks/${encodeURIComponent(s.name)}`)}
               />
+              <StackLinks links={s.links} />
+            </div>
             ))}
           </div>
         )}

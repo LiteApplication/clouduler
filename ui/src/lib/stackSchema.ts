@@ -5,6 +5,7 @@
 // cursor sits at without pulling in a full yaml AST library.
 
 import type { CompletionContext, CompletionResult } from '@codemirror/autocomplete';
+import { SERVED_PREFIX, SERVED_URL_PREFIX } from './stackMeta';
 
 export interface KnownNames {
   networks: string[];
@@ -190,7 +191,8 @@ const SCHEMA: Record<string, string[]> = {
   'services.*.x-clouduler.actions.*': ['cmd', 'user', 'timeout', 'confirm', 'show_in_ui', 'standalone', 'image'],
   'services.*.configs': ['source', 'target', 'mode', 'uid', 'gid', 'env'],
   'services.*.secrets': ['source', 'target', 'mode', 'uid', 'gid', 'env'],
-  'x-clouduler': ['auto_update', 'node', 'volume_sync', 'backup', 'alerts', 'subnet'],
+  'x-clouduler': ['auto_update', 'node', 'volume_sync', 'backup', 'alerts', 'subnet', 'priority', 'pretty_name', 'icon', 'links'],
+  'x-clouduler.links': ['name', 'url'],
   'x-clouduler.alerts': ['enabled', 'mute', 'severity', 'logs'],
   'x-clouduler.alerts.logs': ['match', 'regex', 'ignore_case', 'severity', 'title', 'cooldown', 'stream', 'services'],
   'services.*.x-clouduler.alerts': ['enabled', 'mute', 'severity', 'logs'],
@@ -226,6 +228,7 @@ function valueNamesFor(
     return actionNamesFor(doc, rawPath);
   }
 
+  if (key === 'icon' && path.join('.') === 'x-clouduler') return iconValues(known);
   if (key === 'network') return dedupe([...topLevelChildKeys(doc, 'networks'), ...known.networks]);
   if (key === 'node') return known.nodes;
   if (key === 'image') return dedupe([...localImages(doc), ...known.images]);
@@ -247,6 +250,11 @@ function valueNamesFor(
     if (container === 'configs') return dedupe([...known.configs, ...topLevelChildKeys(doc, 'configs')]);
   }
   return null;
+}
+
+/** Served files (configs named \`_clouduler_serve_<file>\`) as the url they are served at. */
+function iconValues(known: KnownNames): string[] {
+  return known.configs.filter((c) => c.startsWith(SERVED_PREFIX) && c.length > SERVED_PREFIX.length).map((c) => SERVED_URL_PREFIX + c.slice(SERVED_PREFIX.length));
 }
 
 function listValueNamesFor(path: string[], known: KnownNames, doc: string): string[] | null {
@@ -281,9 +289,11 @@ export function stackSpecCompletionSource(getKnown: () => KnownNames) {
       const names = valueNamesFor(kvMatch[2], path, known, doc, rawPath);
       if (!names || names.length === 0) return null;
       const wordLen = kvMatch[3].length;
+      // A served file can be found by its config name too; either way the url is what gets written.
+      const servedAlias = kvMatch[2] === 'icon' ? names.filter((n) => n.startsWith(SERVED_URL_PREFIX)).map((n) => ({ label: SERVED_PREFIX + n.slice(SERVED_URL_PREFIX.length), type: 'text', apply: n, detail: n })) : [];
       return {
         from: context.pos - wordLen,
-        options: names.map((n) => ({ label: n, type: 'text' })),
+        options: [...names.map((n) => ({ label: n, type: 'text' })), ...servedAlias],
         validFor: /^\S*$/,
       };
     }

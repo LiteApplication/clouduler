@@ -209,3 +209,13 @@ describe('collectImages', () => {
 it('emptyKnownNames has empty arrays for every field', () => {
   expect(Object.values(emptyKnownNames).every((v) => Array.isArray(v) && v.length === 0)).toBe(true);
 });
+
+describe('stack icon completion', () => {
+  it('completes the stack icon from the served configs, by url or by config name', () => {
+    const served = { ...known, configs: ['nginx-conf', '_clouduler_serve_logo.svg'] };
+    const labels = complete('x-clouduler:\n  icon: |', served);
+    expect(labels).toEqual(expect.arrayContaining(['/api/served/logo.svg', '_clouduler_serve_logo.svg']));
+    expect(complete('x-clouduler:\n  icon: |', known)).toBeNull();
+    expect(complete('x-clouduler:\n  |')).toEqual(expect.arrayContaining(['pretty_name', 'icon', 'links']));
+  });
+});

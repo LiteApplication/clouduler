@@ -82,6 +82,8 @@ const COUNTS: [string, string, IconName][] = [
 
 export function StackCard({
   name,
+  title,
+  iconUrl,
   services,
   nodes,
   status = 'running',
@@ -91,6 +93,10 @@ export function StackCard({
   className,
 }: {
   name: string;
+  /** Shown instead of `name` (a stack's pretty name). */
+  title?: string;
+  /** Image shown instead of the stack glyph. */
+  iconUrl?: string;
   services?: number;
   nodes?: number;
   status?: Status;
@@ -103,9 +109,10 @@ export function StackCard({
   const body = (
     <>
       <div className="cl-stack__top">
-        <Icon name="stack" size={22} />
+        {iconUrl ? <img className="wl-stack-icon" src={iconUrl} alt="" /> : <Icon name="stack" size={22} />}
         <div className="cl-stack__id">
-          <span className="cl-title-sm">{name}</span>
+          <span className="cl-title-sm">{title ?? name}</span>
+          {title && title !== name && <span className="cl-muted cl-sm cl-code-sm">{name}</span>}
           <span className="cl-muted cl-sm">{sub}</span>
         </div>
         <StatusBadge status={status} />

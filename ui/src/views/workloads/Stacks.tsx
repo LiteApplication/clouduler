@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { useClusterState } from '../../state/store';
 import { useInstances } from '../../state/instancesStore';
 import { useAuth } from '../../auth/AuthContext';
+import { StackLinks } from './StackLinks';
 import { Button, Chip, EmptyState, PageHeader, StackCard } from '../../ds';
 import { matchesFilter, STACK_FILTERS, stackSummaries } from './stackStatus';
 
@@ -66,9 +67,11 @@ export function Stacks() {
           </div>
           <div className="grid">
             {shown.map((s) => (
+              <div key={s.name} className="wl-stack-wrap">
               <StackCard
-                key={s.name}
                 name={s.name}
+                title={s.title}
+                iconUrl={s.icon || undefined}
                 services={s.services}
                 nodes={s.nodes}
                 status={s.status}
@@ -76,6 +79,8 @@ export function Stacks() {
                 updated={s.note}
                 onClick={() => navigate(`/stacks/${encodeURIComponent(s.name)}`)}
               />
+              <StackLinks links={s.links} />
+            </div>
             ))}
           </div>
         </section>

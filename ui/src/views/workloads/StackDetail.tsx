@@ -28,6 +28,8 @@ import { diffLines } from '../../lib/specText';
 import { useInstanceProgress } from '../../state/progressStore';
 import { useInstances } from '../../state/instancesStore';
 import { useClusterState } from '../../state/store';
+import { isSafeUrl, readStackMeta } from '../../lib/stackMeta';
+import { StackLinks } from './StackLinks';
 import { StackSpecEditor } from '../../components/StackSpecEditor';
 import { DnsCertPanel, PlacementPanel } from './PlacementPanel';
 import { logStreamOptions, toLogViewLine, type StreamLine } from './logLines';
@@ -100,6 +102,9 @@ export function StackDetail() {
   const failing = assignments.filter((a) => hasIssue(a, live[a.instance])).length;
   const outdated = updates.filter((r) => r.update_available);
 
+  const rawMeta = readStackMeta(stack.spec);
+  const meta = { ...rawMeta, icon: isSafeUrl(rawMeta.icon) ? rawMeta.icon : '', links: rawMeta.links.filter((l) => l.name && isSafeUrl(l.url)) };
+
   const copySpec = async () =>
     (await copyText(stack.spec))
       ? toast('Spec copied')
@@ -116,7 +121,12 @@ export function StackDetail() {
     <div className="sec wl-page">
       <PageHeader
         breadcrumb={[{ label: 'Stacks', to: '/stacks' }, { label: name }]}
-        title={name}
+        title={
+          <>
+            {meta.icon && <img className="wl-stack-icon wl-stack-icon--lg" src={meta.icon} alt="" />}
+            {meta.prettyName || name}
+          </>
+        }
         sub={[
           `Revision ${stack.revision}`,
           `${services.size} ${services.size === 1 ? 'service' : 'services'}`,
@@ -138,6 +148,8 @@ export function StackDetail() {
           </>
         }
       />
+
+      <StackLinks links={meta.links} />
 
       {outdated.length > 0 && (
         <Banner

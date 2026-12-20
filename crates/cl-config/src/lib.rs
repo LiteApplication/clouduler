@@ -64,8 +64,9 @@ pub use stack::{
     Headers, Healthcheck, HealthcheckTest, LogRule, LogStream, Middleware, ObjectRef, Placement,
     PortMapping, PortRange, Protocol, ProxyRoute, PublishMode, RedirectRegex, Reservations,
     ResourceSpec, Resources, RestartPolicy, Service, ServiceAction, ServiceExtensions, StackAlerts,
-    StackConfig, StackDefaults, StackFile, StackNetwork, StackRequirements, StackSecret,
+    StackConfig, StackDefaults, StackFile, StackLink, StackNetwork, StackRequirements, StackSecret,
     StackVolume, TerraformService, TfConfigBinding, TfOutputBinding, TfOutputTarget,
     TfSecretBinding, TmpfsOptions, UpdateConfig, VolumeMount, VolumeSyncOverride,
     DEFAULT_SYNC_INTERVAL, MAX_REPLICAS, MIN_VOLUME_SYNC_INTERVAL, NVIDIA_DRIVER, SECRET_DIR,
+    SERVED_PREFIX, SERVED_URL_PREFIX,
 };

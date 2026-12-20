@@ -28,7 +28,7 @@ pub use extensions::check_object_name;
 pub use extensions::{
     Authenticated, AutoUpdate, AutoUpdateMode, AutoUpdateSetting, CorsPolicy, DockerSocket,
     DockerSocketMode, ExposePort, Headers, Middleware, ProxyRoute, RedirectRegex, ServiceAction,
-    ServiceExtensions, StackDefaults, TerraformService, TfConfigBinding, TfOutputBinding,
+    ServiceExtensions, StackDefaults, StackLink, SERVED_PREFIX, SERVED_URL_PREFIX, TerraformService, TfConfigBinding, TfOutputBinding,
     TfOutputTarget, TfSecretBinding, VolumeSyncOverride,
 };
 pub use healthcheck::{Healthcheck, HealthcheckTest};
