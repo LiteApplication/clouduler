@@ -266,7 +266,7 @@ export function ContainerDetail() {
 function StatsPanels({ id, memoryLimit }: { id: string; memoryLimit: number | null }) {
   const s = useStatsHistory(id);
   const l = s.latest;
-  const rate = (v: number[]) => (v.length ? formatBytes(v[v.length - 1]) + '/sample' : '-');
+  const rate = (v: number[]) => (v.length ? formatBytes(v[v.length - 1]) + '/s' : '-');
   const memMax = memoryLimit ?? l?.memory_limit_bytes ?? undefined;
   return (
     <div className="grid grid--3">
@@ -282,12 +282,12 @@ function StatsPanels({ id, memoryLimit }: { id: string; memoryLimit: number | nu
       <Panel title="Network">
         <span className="metric">{rate(s.netRx)}</span>
         <span className="sub">{l ? `in ${formatBytes(l.network_rx_bytes)} · out ${formatBytes(l.network_tx_bytes)} total` : 'Waiting for samples'}</span>
-        <Spark values={s.netRx} tone="brand" label="Network received per sample" />
+        <Spark values={s.netRx} tone="brand" label="Network received per second" />
       </Panel>
       <Panel title="Disk IO">
         <span className="metric">{rate(s.ioWrite)}</span>
         <span className="sub">{l ? `read ${formatBytes(l.io_read_bytes)} · written ${formatBytes(l.io_write_bytes)} total` : 'Waiting for samples'}</span>
-        <Spark values={s.ioWrite} tone="warn" label="Disk written per sample" />
+        <Spark values={s.ioWrite} tone="warn" label="Disk written per second" />
       </Panel>
     </div>
   );
