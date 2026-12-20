@@ -29,7 +29,6 @@ env:
   CARGO_TERM_COLOR: always
   # sccache's GitHub backend.
   SCCACHE_GHA_ENABLED: "true"
-  RUSTC_WRAPPER: sccache
 
 jobs:
   # Decides which components need a build.

@@ -18,11 +18,8 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  # sccache's GitHub backend. .cargo/config.toml (which sets the wrapper
-  # locally) is untracked, so CI has to ask for it, or the sccache action
-  # installed in each job below would never be used.
+  # sccache's GitHub backend.
   SCCACHE_GHA_ENABLED: "true"
-  RUSTC_WRAPPER: sccache
 
 jobs:
   rust:
