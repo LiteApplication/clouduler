@@ -28,8 +28,9 @@ pub use extensions::check_object_name;
 pub use extensions::{
     Authenticated, AutoUpdate, AutoUpdateMode, AutoUpdateSetting, CorsPolicy, DockerSocket,
     DockerSocketMode, ExposePort, Headers, Middleware, ProxyRoute, RedirectRegex, ServiceAction,
-    ServiceExtensions, StackDefaults, StackLink, SERVED_PREFIX, SERVED_URL_PREFIX, TerraformService, TfConfigBinding, TfOutputBinding,
-    TfOutputTarget, TfSecretBinding, VolumeSyncOverride,
+    ServiceExtensions, StackDefaults, StackLink, TerraformService, TfConfigBinding,
+    TfOutputBinding, TfOutputTarget, TfSecretBinding, VolumeSyncOverride, SERVED_PREFIX,
+    SERVED_URL_PREFIX,
 };
 pub use healthcheck::{Healthcheck, HealthcheckTest};
 pub use objects::{ObjectRef, SECRET_DIR};

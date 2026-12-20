@@ -497,11 +497,21 @@ const DEFAULT_HEALTH_RETRIES: i64 = 3;
 
 fn health_window_secs(config: Option<&bollard::models::ContainerConfig>) -> Option<i64> {
     let hc = config?.healthcheck.as_ref()?;
-    if hc.test.as_ref().is_none_or(|t| t.is_empty() || t[0] == "NONE") {
+    if hc
+        .test
+        .as_ref()
+        .is_none_or(|t| t.is_empty() || t[0] == "NONE")
+    {
         return None;
     }
-    let interval = hc.interval.filter(|n| *n > 0).unwrap_or(DEFAULT_HEALTH_INTERVAL_NS);
-    let retries = hc.retries.filter(|n| *n > 0).unwrap_or(DEFAULT_HEALTH_RETRIES);
+    let interval = hc
+        .interval
+        .filter(|n| *n > 0)
+        .unwrap_or(DEFAULT_HEALTH_INTERVAL_NS);
+    let retries = hc
+        .retries
+        .filter(|n| *n > 0)
+        .unwrap_or(DEFAULT_HEALTH_RETRIES);
     let start = hc.start_period.filter(|n| *n > 0).unwrap_or(0);
     Some((start + interval.saturating_mul(retries)) / 1_000_000_000)
 }

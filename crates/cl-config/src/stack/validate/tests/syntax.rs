@@ -300,7 +300,11 @@ fn a_replicated_service_may_not_write_a_config() {
 
 #[test]
 fn presentation_fields_are_validated() {
-    let ok = |extra: &str| super::StackFile::parse(&format!("services:\n  a:\n    image: x\nx-clouduler:\n{extra}"));
+    let ok = |extra: &str| {
+        super::StackFile::parse(&format!(
+            "services:\n  a:\n    image: x\nx-clouduler:\n{extra}"
+        ))
+    };
     ok("  pretty_name: My Stack\n  icon: /api/served/logo.svg\n  links:\n    - {name: Docs, url: 'https://example.com/docs'}\n    - {name: Other, url: /stacks/other}\n").unwrap();
     ok("  icon: https://example.com/i.png\n").unwrap();
     for bad in [

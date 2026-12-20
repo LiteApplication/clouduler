@@ -437,12 +437,8 @@ async fn internal_ls(
 ) -> Result<Json<cl_restic::restore::Listing>, ApiError> {
     let (repo, guards) = open_repo(&state, &id).await?;
     let listing = tokio::task::spawn_blocking(move || {
-        let result = cl_restic::restore::browse(
-            &repo,
-            &query.drive,
-            query.snapshot.as_deref(),
-            &query.path,
-        );
+        let result =
+            cl_restic::restore::browse(&repo, &query.drive, query.snapshot.as_deref(), &query.path);
         drop(guards);
         result
     })

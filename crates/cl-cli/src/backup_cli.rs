@@ -17,11 +17,11 @@ use crate::cli::{
     BackupDestinationAddArgs, BackupDestinationCommand, BackupDestinationKindArg,
     BackupTargetCommand,
 };
+use crate::node_channel::NodeChannel;
 use cl_daemon::backup_restore;
 use cl_daemon::backup_runner::instances_using_drive;
 use cl_init::prompt::Prompt;
 use cl_raft::client::client_for;
-use crate::node_channel::NodeChannel;
 
 pub async fn destination(cfg: &ClusterConfig, command: BackupDestinationCommand) -> Result<()> {
     match command {
@@ -527,9 +527,15 @@ async fn ask_owner(
     query: &[(&str, &str)],
 ) -> Result<reqwest::Response> {
     let channel = NodeChannel::open(cfg, Some(owner), None).with_context(|| {
-        format!("destination {destination_id} is node-local on {owner}, so {owner} has to run restic")
+        format!(
+            "destination {destination_id} is node-local on {owner}, so {owner} has to run restic"
+        )
     })?;
-    let pairs: Vec<(&str, &str)> = query.iter().copied().filter(|(_, v)| !v.is_empty()).collect();
+    let pairs: Vec<(&str, &str)> = query
+        .iter()
+        .copied()
+        .filter(|(_, v)| !v.is_empty())
+        .collect();
     let mut path = format!("/api/restic/internal/destinations/{destination_id}/{action}");
     if !pairs.is_empty() {
         path = format!("{path}?{}", serde_urlencoded::to_string(&pairs)?);
@@ -549,26 +555,26 @@ pub async fn snapshots(
     drive: Option<&str>,
     via: Option<&str>,
 ) -> Result<()> {
-    let list: Vec<SnapshotInfo> =
-        match locate_destination(cfg, this_node, destination_id, via).await? {
-            Where::Remote(owner) => ask_owner(cfg, &owner, destination_id, "snapshots", &[])
-                .await?
-                .json()
-                .await
-                .with_context(|| format!("decoding {owner}'s answer"))?,
-            Where::Here => {
-                let (repo, guards) =
-                    open_repo(cfg, destination_id, via, "listing snapshots").await?;
-                tokio::task::spawn_blocking(move || {
-                    let list = repo.snapshots();
-                    drop(guards);
-                    list
-                })
-                .await
-                .map_err(|e| anyhow!("the restic task panicked: {e}"))?
-                .map_err(|e| anyhow!("listing snapshots: {e}"))?
-            }
-        };
+    let list: Vec<SnapshotInfo> = match locate_destination(cfg, this_node, destination_id, via)
+        .await?
+    {
+        Where::Remote(owner) => ask_owner(cfg, &owner, destination_id, "snapshots", &[])
+            .await?
+            .json()
+            .await
+            .with_context(|| format!("decoding {owner}'s answer"))?,
+        Where::Here => {
+            let (repo, guards) = open_repo(cfg, destination_id, via, "listing snapshots").await?;
+            tokio::task::spawn_blocking(move || {
+                let list = repo.snapshots();
+                drop(guards);
+                list
+            })
+            .await
+            .map_err(|e| anyhow!("the restic task panicked: {e}"))?
+            .map_err(|e| anyhow!("listing snapshots: {e}"))?
+        }
+    };
     let list: Vec<&SnapshotInfo> = list
         .iter()
         .filter(|s| drive.is_none_or(|d| s.tags.iter().any(|t| t == d)))
@@ -688,13 +694,8 @@ pub async fn cat(
                 loc.path.to_string(),
             );
             tokio::task::spawn_blocking(move || {
-                let content = cl_restic::restore::read(
-                    &repo,
-                    &drive,
-                    snapshot.as_deref(),
-                    &path,
-                    max_bytes,
-                );
+                let content =
+                    cl_restic::restore::read(&repo, &drive, snapshot.as_deref(), &path, max_bytes);
                 drop(guards);
                 content
             })

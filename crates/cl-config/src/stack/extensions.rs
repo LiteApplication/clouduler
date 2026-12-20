@@ -987,11 +987,15 @@ impl StackDefaults {
         }
         for (i, link) in self.links.iter().enumerate() {
             check_label(&format!("x-clouduler.links[{i}].name"), &link.name)?;
-            let ok = is_web_url(&link.url) || (link.url.starts_with('/') && !link.url.starts_with("//"));
+            let ok =
+                is_web_url(&link.url) || (link.url.starts_with('/') && !link.url.starts_with("//"));
             if !ok {
                 return Err(ConfigError::invalid(
                     format!("x-clouduler.links[{i}].url"),
-                    format!("must be an http(s) URL or a path starting with /, got {:?}", link.url),
+                    format!(
+                        "must be an http(s) URL or a path starting with /, got {:?}",
+                        link.url
+                    ),
                 ));
             }
         }
@@ -1010,7 +1014,9 @@ fn check_label(at: &str, text: &str) -> Result<(), crate::error::ConfigError> {
 }
 
 fn is_web_url(s: &str) -> bool {
-    let rest = s.strip_prefix("https://").or_else(|| s.strip_prefix("http://"));
+    let rest = s
+        .strip_prefix("https://")
+        .or_else(|| s.strip_prefix("http://"));
     matches!(rest, Some(r) if !r.is_empty() && !r.contains(char::is_whitespace))
 }
 

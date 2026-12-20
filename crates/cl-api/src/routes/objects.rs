@@ -172,13 +172,22 @@ async fn serve_file(
     use axum::http::{header, HeaderValue};
     let mut response = axum::response::Response::new(axum::body::Body::from(bytes));
     let headers = response.headers_mut();
-    headers.insert(header::CONTENT_TYPE, HeaderValue::from_static(served_content_type(&filename)));
-    headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static(served_content_type(&filename)),
+    );
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
     headers.insert(
         header::CONTENT_SECURITY_POLICY,
         HeaderValue::from_static("default-src 'none'; style-src 'unsafe-inline'; sandbox"),
     );
-    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("private, no-cache"));
+    headers.insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("private, no-cache"),
+    );
     if let Ok(etag) = HeaderValue::from_str(&format!("\"{}\"", entry.revision)) {
         headers.insert(header::ETAG, etag);
     }
@@ -187,7 +196,9 @@ async fn serve_file(
 
 /// Images and a few text types by extension; anything else downloads as opaque bytes.
 fn served_content_type(filename: &str) -> &'static str {
-    let ext = filename.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase());
+    let ext = filename
+        .rsplit_once('.')
+        .map(|(_, e)| e.to_ascii_lowercase());
     match ext.as_deref() {
         Some("svg") => "image/svg+xml",
         Some("png") => "image/png",
