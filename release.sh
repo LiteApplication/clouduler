@@ -14,12 +14,12 @@ done
 
 if [ "$CHECK_LEGACY" = 1 ] && [ ${#ARGS[@]} -eq 0 ]; then
     VERSION=""
-elif [ ${#ARGS[@]} -ne 1 ]; then
-    echo "Usage: $0 [--dry-run] <version>  (e.g. $0 0.2.0)" >&2
+elif [ ${#ARGS[@]} -gt 1 ]; then
+    echo "Usage: $0 [--dry-run] [version]  (e.g. $0 0.2.0; without a version, minor or patch is detected)" >&2
     echo "       $0 --check-legacy [version]  only check that no legacy cleanup code changed since the last release" >&2
     exit 1
 else
-    VERSION="${ARGS[0]}"
+    VERSION="${ARGS[0]:-}"
 fi
 
 # The clouduler binary's version is the reported backend version (see
@@ -29,6 +29,9 @@ fi
 # the ui source hash changed and the ui zip is reused otherwise. See
 # scripts/release-manifest.sh.
 VERSIONED_BY_HASH_CRATES=(clouduler)
+
+AUTO_VERSION=0
+if [ "$CHECK_LEGACY" = 0 ] && [ -z "$VERSION" ]; then AUTO_VERSION=1; fi
 
 if [ -n "$VERSION" ] && [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
     echo "error: version must look like x.y.z (e.g. 0.2.0)" >&2
@@ -60,6 +63,47 @@ if [ "$CHECK_LEGACY" = 1 ]; then
     exit 0
 fi
 
+# The api schema (api-shapes fixture and generated ts bindings) may only change
+# between minor or major releases.
+SCHEMA_FILES=(ui/src/api/__fixtures__/api-shapes.json ui/src/api/generated)
+
+LAST_TAG="$(git describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null || true)"
+if [ -z "$LAST_TAG" ]; then
+    echo "error: no previous v[0-9]* tag found" >&2
+    exit 1
+fi
+
+# Without a version: minor when the committed api schema differs from the last
+# tag (the embedded version lines ignored), patch otherwise.
+if [ "$AUTO_VERSION" = 1 ]; then
+    IFS=. read -r AM An Ap <<< "${LAST_TAG#v}"
+    Ap="${Ap%%-*}"
+    if [ -n "$(git diff --stat -I'"version":' "$LAST_TAG" HEAD -- "${SCHEMA_FILES[@]}")" ]; then
+        VERSION="${AM}.$((An + 1)).0"
+        echo "api schema changed since $LAST_TAG: minor release v${VERSION}"
+    else
+        VERSION="${AM}.${An}.$((Ap + 1))"
+        echo "api schema unchanged since $LAST_TAG: patch release v${VERSION}"
+    fi
+fi
+
+# True when the working tree only holds tracked version-line edits in the files
+# this script bumps (a previous aborted run, or a manual bump).
+version_only_dirty() {
+    local line st path other
+    while IFS= read -r line; do
+        [ -n "$line" ] || continue
+        st="${line:0:2}"; path="${line:3}"
+        case "$st" in " M"|"M "|"MM") ;; *) return 1 ;; esac
+        case "$path" in
+            Cargo.toml|Cargo.lock|crates/*/Cargo.toml|ui/package.json|ui/package-lock.json) ;;
+            *) return 1 ;;
+        esac
+    done <<< "$(git status --porcelain)"
+    other="$(git diff -U0 HEAD | grep -E '^[+-]' | grep -vE '^(\+\+\+|---)' | grep -vE '^[+-][[:space:]]*("version": "|version *= ")' || true)"
+    [ -z "$other" ]
+}
+
 BRANCH="$(git rev-parse --abbrev-ref HEAD)"
 if [ "$BRANCH" != "master" ]; then
     if [ "$DRY_RUN" = 1 ]; then
@@ -70,7 +114,7 @@ if [ "$BRANCH" != "master" ]; then
     fi
 fi
 
-if [ -n "$(git status --porcelain)" ]; then
+if [ -n "$(git status --porcelain)" ] && ! version_only_dirty; then
     if [ "$DRY_RUN" = 1 ]; then
         echo "warning: working tree is not clean (a real release would refuse to run)" >&2
     else
@@ -84,11 +128,6 @@ if git rev-parse "v${VERSION}" >/dev/null 2>&1; then
     exit 1
 fi
 
-LAST_TAG="$(git describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null || true)"
-if [ -z "$LAST_TAG" ]; then
-    echo "error: no previous v[0-9]* tag found" >&2
-    exit 1
-fi
 CHANGED_FILES="$(git diff --name-only "$LAST_TAG" HEAD)"
 
 in_array() { local x="$1"; shift; for y in "$@"; do [ "$x" = "$y" ] && return 0; done; return 1; }
@@ -179,10 +218,8 @@ case "$CONFIRM" in
     *) echo "Aborted." >&2; exit 1 ;;
 esac
 
-# The api schema (api-shapes fixture and generated ts bindings) may only change
-# between minor or major releases. Regenerate both, and in a patch release abort
-# if they differ from what is committed.
-SCHEMA_FILES=(ui/src/api/__fixtures__/api-shapes.json ui/src/api/generated)
+# Regenerate the schema files, and in a patch release abort if they differ from
+# what is committed.
 
 # Bump first: the api-shapes fixture embeds the reported version, so it must be
 # regenerated against the new version or CI sees it as stale.
