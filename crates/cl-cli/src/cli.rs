@@ -928,6 +928,25 @@ pub enum VolumeCommand {
 pub enum DriveCommand {
     /// List the drives and the nodes implementing them.
     List,
+    /// Take a failed or paused drive back on the node that holds it.
+    ///
+    /// The node's health watcher re-verifies the drive with fresh probes and, if
+    /// they pass, marks it healthy; the node then catches up as a replica.
+    /// `--force` skips that gate: when verification fails (or the node cannot
+    /// be asked) the drive is forced healthy by an operator override instead.
+    Recover {
+        /// Drive to recover.
+        #[arg(add = ArgValueCompleter::new(completion::drive_names))]
+        drive: String,
+        /// Node on which the drive failed.
+        #[arg(add = ArgValueCompleter::new(completion::node_names))]
+        node: String,
+        /// Force the drive healthy even if verification fails.
+        #[arg(long)]
+        force: bool,
+        #[arg(long, add = ArgValueCompleter::new(completion::node_names))]
+        via: Option<String>,
+    },
 }
 
 /// Restic-based drive backups: where to keep them, when to run them, and how

@@ -6,6 +6,7 @@ pub mod clear_errors;
 pub mod cli;
 pub mod completion;
 pub mod completions;
+pub mod drive_cli;
 pub mod config;
 pub mod exec;
 pub mod folder_import;

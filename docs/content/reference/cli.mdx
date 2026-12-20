@@ -121,6 +121,12 @@ Completion is dynamic. Node and drive names come from the config. Stack, instanc
 
 `clouduler drive list` is local. It prints one tab-separated row per drive with no header (`NAME`, `sync=DURATION`, `nodes=LIST`), for example `bulk	sync=900s	nodes=atlas,boreas`.
 
+### drive recover
+
+`clouduler drive recover DRIVE NODE [--force] [--via NODE]` takes a failed or paused drive back on the node that holds it, like the Recover button in the web UI. It asks NODE's daemon directly: the drive health watcher re-verifies the drive with fresh probes and, if they pass, marks it healthy (clearing any operator override); the node then catches up as a replica. Output `DRIVE on NODE is healthy again`. If verification fails the command exits non-zero with the reason.
+
+`--force` overrides a failed verification, or a node that cannot be reached: it records an operator "forced healthy" verdict through the cluster, which wins over the watcher until cleared from the drive's page. Output `DRIVE on NODE is forced healthy`. Use it only when you know the drive is fine.
+
 ## Stacks
 
 | Command | What it does |

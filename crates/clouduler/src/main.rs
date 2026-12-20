@@ -265,6 +265,12 @@ async fn main() -> Result<()> {
                 cl_cli::report::drives(&cfg);
                 Ok(())
             }
+            DriveCommand::Recover {
+                drive,
+                node,
+                force,
+                via,
+            } => cl_cli::drive_cli::recover(&cfg, &drive, &node, force, via.as_deref()).await,
         },
         Command::FolderImport(args) => {
             let node = match &args.node {
