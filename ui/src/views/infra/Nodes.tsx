@@ -372,7 +372,8 @@ function AddNodeSheet({ open, onClose }: { open: boolean; onClose: () => void })
             <Chip label="Worker" selected={role === 'worker'} onClick={() => setRole('worker')} />
             <Chip label="Manager" selected={role === 'manager'} onClick={() => setRole('manager')} />
           </div>
-          <TextField label="Address" mono value={address} onChange={(e) => setAddress(e.target.value)} hint="Optional. How the other nodes reach this one." error={error ?? undefined} />
+          <TextField label="Address" mono value={address} onChange={(e) => setAddress(e.target.value)} hint="Optional."
+            help="How the other nodes reach this one." error={error ?? undefined} />
         </>
       )}
     </BottomSheet>

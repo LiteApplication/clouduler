@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { api, ApiError } from '../../api/client';
 import type { AlertSettingsResponse, AlertSeverity, AlertTestRequest, AlertTestResult, DiscordNotify } from '../../api/types';
-import { Banner, BottomSheet, Button, Chip, CheckOption, Icon, TextField, Toggle, useToast } from '../../ds';
+import { Banner, BottomSheet, Button, Chip, CheckOption, HelpTip, Icon, TextField, Toggle, useToast } from '../../ds';
 import {
   KIND_LABEL,
   SEVERITIES,
@@ -51,10 +51,13 @@ const EXAMPLE_BODY = `POST  Content-Type: application/json
 }`;
 
 /** A sealed value that is never fetched back: the masked form, and a way to replace it. */
-function SealedValue({ label, shown, hint, onReplace, onRemove }: { label: string; shown: string; hint: string; onReplace: () => void; onRemove?: () => void }) {
+function SealedValue({ label, shown, help, onReplace, onRemove }: { label: string; shown: string; help: string; onReplace: () => void; onRemove?: () => void }) {
   return (
     <div className="col" style={{ gap: 4 }}>
-      <span className="cl-label">{label}</span>
+      <div className="fld__head">
+        <span className="cl-label">{label}</span>
+        <HelpTip>{help}</HelpTip>
+      </div>
       <div className="acts">
         <span className="code al-sealed">
           <Icon name="lock" size={14} /> {shown}
@@ -68,7 +71,6 @@ function SealedValue({ label, shown, hint, onReplace, onRemove }: { label: strin
           </Button>
         )}
       </div>
-      <span className="cl-hint">{hint}</span>
     </div>
   );
 }
@@ -215,7 +217,8 @@ export function DestinationSheet({
           value={f.name}
           readOnly={editing}
           error={shown('name')}
-          hint={editing ? 'A name cannot change. Delete and re-add to rename.' : 'Shown in this list and at the top of each message.'}
+          hint={editing ? 'Cannot be changed.' : undefined}
+          help={editing ? 'A name cannot change. Delete and re-add to rename.' : 'Shown in this list and at the top of each message.'}
           onChange={(e) => set({ name: e.target.value })}
         />
 
@@ -224,7 +227,7 @@ export function DestinationSheet({
             <SealedValue
               label={urlLabel}
               shown={savedUrl}
-              hint="Stored sealed. Only the domain is ever shown."
+              help="Stored sealed. Only the domain is ever shown."
               onReplace={() => setReplaceUrl(true)}
             />
           ) : (
@@ -242,13 +245,13 @@ export function DestinationSheet({
                     : 'https://ntfy.lab.example/clouduler'
               }
               error={shown('url')}
-              hint={
-                (replaceUrl ? 'Leave blank to keep the saved one. ' : '') +
-                (f.kind === 'discord'
+              hint={replaceUrl ? 'Blank keeps the saved one.' : undefined}
+              help={
+                f.kind === 'discord'
                   ? 'In Discord: channel settings, Integrations, Webhooks, Copy webhook URL. Stored sealed and never shown again.'
                   : f.kind === 'matrix'
                     ? 'Base URL of your homeserver. Clouduler calls it from the leader node. Stored sealed; only the domain is shown.'
-                    : 'Clouduler POSTs here from the leader node. Stored sealed and never shown again.')
+                    : 'Clouduler POSTs here from the leader node. Stored sealed and never shown again.'
               }
               onChange={(e) => set({ url: e.target.value })}
             />
@@ -262,7 +265,8 @@ export function DestinationSheet({
               placeholder="!abc123:example.org"
               value={f.room}
               error={shown('room')}
-              hint="A room ID (!abc:example.org, or just !abc on newer room versions) or an alias (#ops:example.org). The bot user must already have joined the room."
+              hint="Room ID or alias, e.g. #ops:example.org."
+              help="A room ID (!abc:example.org, or just !abc on newer room versions) or an alias (#ops:example.org). The bot user must already have joined the room."
               onChange={(e) => set({ room: e.target.value })}
             />
             <div className="col" style={{ gap: 8 }}>
@@ -280,7 +284,7 @@ export function DestinationSheet({
             </div>
             <Toggle
               label="Edit resolved messages"
-              description="Update the original alert message in-place when resolved instead of sending a new message. If it was deleted, a new message is posted."
+              help="Update the original alert message in-place when resolved instead of sending a new message. If it was deleted, a new message is posted."
               checked={f.edit_resolved}
               onChange={(edit_resolved) => set({ edit_resolved })}
             />
@@ -288,7 +292,7 @@ export function DestinationSheet({
               <SealedValue
                 label="Access token"
                 shown="Configured"
-                hint="Stored sealed and never shown again. Sent only to the saved homeserver."
+                help="Stored sealed and never shown again. Sent only to the saved homeserver."
                 onReplace={() => setReplaceAuth(true)}
               />
             ) : (
@@ -312,7 +316,8 @@ export function DestinationSheet({
                     value={f.auth}
                     autoFocus={replaceAuth}
                     error={shown('auth')}
-                    hint={(replaceAuth ? 'Leave blank to keep the saved one. ' : '') + 'The bot account access token. Stored sealed and never shown again.'}
+                    hint={replaceAuth ? 'Blank keeps the saved one.' : undefined}
+                    help="The bot account access token. Stored sealed and never shown again."
                     onChange={(e) => set({ auth: e.target.value })}
                   />
                 ) : (
@@ -333,10 +338,8 @@ export function DestinationSheet({
                       autoComplete="new-password"
                       value={f.loginPassword}
                       error={shown('auth')}
-                      hint={
-                        (replaceAuth ? 'Leave both blank to keep the saved token. ' : '') +
-                        'Used once to log in. Only the resulting access token is stored (sealed); the username and password are never saved.'
-                      }
+                      hint={replaceAuth ? 'Both blank keeps the saved token.' : undefined}
+                      help="Used once to log in. Only the resulting access token is stored (sealed); the username and password are never saved."
                       onChange={(e) => set({ loginPassword: e.target.value })}
                     />
                   </>
@@ -367,7 +370,8 @@ export function DestinationSheet({
               placeholder="<@&123456789012345678>"
               value={f.mention}
               error={shown('mention')}
-              hint="A role, user, @here or @everyone. In Discord, right-click the role and Copy ID, then write <@&ID>. Leave empty for no ping."
+              hint="<@&ID>, @here or @everyone. Empty: no ping."
+              help="A role, user, @here or @everyone. In Discord, right-click the role and Copy ID, then write <@&ID>."
               onChange={(e) => set({ mention: e.target.value })}
             />
             <div className="col" style={{ gap: 8 }}>
@@ -385,17 +389,17 @@ export function DestinationSheet({
                   </div>
                 ))}
               </div>
-              <span className="sub">Ping mentions the role above. Normal is a regular message. Silent posts without a push notification.</span>
+              <span className="sub">Ping mentions the role above; Silent sends no push notification.</span>
             </div>
             <Toggle
               label="Link buttons"
-              description="Open in Clouduler and Logs buttons under each message. Needs a public URL."
+              help="Adds Open in Clouduler and Logs buttons under each message. Needs a public URL."
               checked={f.buttons}
               onChange={(buttons) => set({ buttons })}
             />
             <Toggle
               label="Edit resolved messages"
-              description="Update the original alert message in-place when resolved instead of sending a new message."
+              help="Update the original alert message in-place when resolved instead of sending a new message."
               checked={f.edit_resolved}
               onChange={(edit_resolved) => set({ edit_resolved })}
             />
@@ -403,7 +407,8 @@ export function DestinationSheet({
               label="Sender name"
               placeholder="Clouduler"
               value={f.username}
-              hint="Overrides the webhook's own name. Optional."
+              hint="Optional."
+              help="Overrides the webhook's own name."
               onChange={(e) => set({ username: e.target.value })}
             />
             <TextField
@@ -411,7 +416,8 @@ export function DestinationSheet({
               mono
               placeholder={DEFAULT_DISCORD_AVATAR}
               value={f.avatarUrl}
-              hint="Image Discord shows next to messages. Discord fetches it from the internet, so it must be publicly reachable (PNG, JPG or GIF). Optional."
+              hint="Public PNG, JPG or GIF. Optional."
+              help="Image Discord shows next to messages. Discord fetches it from the internet, so it must be publicly reachable."
               onChange={(e) => set({ avatarUrl: e.target.value })}
             />
           </>
@@ -434,7 +440,7 @@ export function DestinationSheet({
                 <SealedValue
                   label="Authorization header"
                   shown="Configured"
-                  hint="Stored sealed. Sent with every delivery."
+                  help="Stored sealed. Sent with every delivery."
                   onReplace={() => setReplaceAuth(true)}
                   onRemove={() => set({ clearAuth: true, auth: '' })}
                 />
@@ -447,7 +453,8 @@ export function DestinationSheet({
                 placeholder="Bearer …"
                 value={f.auth}
                 autoFocus={replaceAuth}
-                hint={(replaceAuth ? 'Leave blank to keep the saved one. ' : '') + 'Stored sealed and never shown again. Sent with every delivery.'}
+                hint={replaceAuth ? 'Blank keeps the saved one.' : undefined}
+                help="Stored sealed and never shown again. Sent with every delivery."
                 onChange={(e) => set({ auth: e.target.value })}
               />
             )}
@@ -485,7 +492,10 @@ export function DestinationSheet({
         )}
 
         <div className="col" style={{ gap: 8 }}>
-          <span className="cl-label">Send these severities</span>
+          <div className="fld__head">
+            <span className="cl-label">Send these severities</span>
+            <HelpTip>Warnings are sent once they last past the debounce. The digest is one message a day with every info alert.</HelpTip>
+          </div>
           <div className="chips" role="group" aria-label="Severities">
             {SEVERITIES.filter((s) => s !== 'info').map((s) => (
               <Chip key={s} label={SEVERITY_LABEL[s]} selected={f.severities.includes(s)} onClick={() => toggleSev(s)} />
@@ -493,9 +503,6 @@ export function DestinationSheet({
             <Chip label="Info, as a daily digest" selected={f.digest} onClick={() => set({ digest: !f.digest })} />
           </div>
           {shown('severities') && <span className="cl-hint cl-hint--error">{errors.severities}</span>}
-          <span className="sub">
-            Warnings are sent once they last past the debounce. The digest is one message a day with every info alert.
-          </span>
         </div>
 
         <details className="al-adv">
@@ -515,7 +522,8 @@ export function DestinationSheet({
               mono
               placeholder="media, docs"
               value={f.stacks}
-              hint="Cluster-wide alerts (nodes, quorum) always pass. Empty means every stack."
+              hint="Comma separated. Empty: every stack."
+              help="Cluster-wide alerts (nodes, quorum) always pass."
               onChange={(e) => set({ stacks: e.target.value })}
             />
             <CheckOption checked={f.severities.includes('info')} onChange={() => toggleSev('info')}>
@@ -525,7 +533,7 @@ export function DestinationSheet({
         </details>
 
         {editing && (
-          <Toggle label="Enabled" description="A disabled destination keeps its settings but receives nothing." checked={f.enabled} onChange={(enabled) => set({ enabled })} />
+          <Toggle label="Enabled" help="A disabled destination keeps its settings but receives nothing." checked={f.enabled} onChange={(enabled) => set({ enabled })} />
         )}
 
         <div className="al-test">

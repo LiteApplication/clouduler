@@ -106,7 +106,7 @@ export function RegistryAccounts({
           autoComplete="new-password"
           value={password}
           onChange={(e) => setPassword(e.target.value)}
-          hint="Checked against the registry before it is stored."
+          help="Checked against the registry before it is stored."
         />
 
         {error && <Banner tone="danger" title="That did not work">{error}</Banner>}

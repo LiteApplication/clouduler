@@ -93,7 +93,6 @@ export function ContainerNetworkForm({
           { value: '', label: '(choose a stack)' },
           ...Array.from(new Set([...stackNames, ...(value.stack ? [value.stack] : [])])).map((s) => ({ value: s, label: s })),
         ]}
-        hint="The stack running the router container."
         help="The stack containing the router service. It may be deployed after the network; until then the network just reports the router as missing."
         configKey={`networks.${name}.container.stack`}
         disabled={disabled}
@@ -108,7 +107,6 @@ export function ContainerNetworkForm({
             { value: '', label: '(choose a service)' },
             ...Array.from(new Set([...services, ...(value.service ? [value.service] : [])])).map((s) => ({ value: s, label: s })),
           ]}
-          hint="Must run a single replica."
           help="The service inside the router stack that forwards the traffic. It must run a single replica."
           configKey={`networks.${name}.container.service`}
           disabled={disabled}
@@ -119,7 +117,6 @@ export function ContainerNetworkForm({
           label="Router service"
           value={value.service}
           onChange={(service) => set({ service })}
-          hint="Service name in the router stack."
           help="The service inside the router stack that forwards the traffic. It must run a single replica."
           configKey={`networks.${name}.container.service`}
           disabled={disabled}
@@ -146,7 +143,6 @@ export function ContainerNetworkForm({
         label="Let the router reach the reverse proxy (80/443)"
         value={value.proxy ?? false}
         onChange={(proxy) => set({ proxy })}
-        hint="Lets clients behind the router open proxied routes."
         help="When on, the router side can reach the reverse proxy on ports 80 and 443 of the node it connects through."
         configKey={`networks.${name}.container.proxy`}
         disabled={disabled}
@@ -309,7 +305,6 @@ export function OpenPortsEditor({
           label="All ports open"
           value
           onChange={onOpenAllChange}
-          hint="The port list below is ignored while this is on."
           help="Every port and protocol counts as open on this node, so a raw port a stack exposes on this network can be placed here regardless of the list. Turn it off to list ports individually."
           disabled={disabled}
         />
@@ -325,7 +320,6 @@ export function OpenPortsEditor({
           label="All ports open"
           value={false}
           onChange={onOpenAllChange}
-          hint="Treat every port and protocol as open on this node."
           help="Every port and protocol counts as open on this node, so a raw port a stack exposes on this network can be placed here regardless of the list. Turn it off to list ports individually."
           disabled={disabled}
         />
@@ -493,7 +487,6 @@ export function EgressInterfaceField({
         label="Use a backup interface"
         value={fallbackEnabled}
         onChange={toggleFallback}
-        hint="Takes over when the main one stops answering."
         help="If this node cannot reach an IP through the interface above for one reconcile tick, route this network out a second interface instead until the first one answers again."
         disabled={disabled}
       />
@@ -516,7 +509,7 @@ export function EgressInterfaceField({
             label="Health check address"
             value={addr.fallback?.health_check_ip ?? ''}
             onChange={(v) => updateFallback({ health_check_ip: v })}
-            hint="Pinged every tick, e.g. 1.1.1.1."
+            hint="e.g. 1.1.1.1"
             help="Checked by pinging it out the primary interface, once per reconcile tick. Pick something reliably up, e.g. 1.1.1.1."
             disabled={disabled}
           />

@@ -191,7 +191,7 @@ export function SettingsAccess({ sheetOpen, onClose }: { sheetOpen: boolean; onC
             <CopyRow label="API key" text={created.key} />
           </>
         ) : (
-          <TextField label="Name" value={keyName} onChange={(e) => setKeyName(e.target.value)} hint="For example ci-deploy." />
+          <TextField label="Name" value={keyName} onChange={(e) => setKeyName(e.target.value)} hint="e.g. ci-deploy" />
         )}
       </BottomSheet>
     </div>

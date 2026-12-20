@@ -276,7 +276,7 @@ function RedirectsTab(p: TabProps) {
       ]}
       form={(d, set) => (
         <>
-          <TextField label="Host" mono value={d.host} onChange={(e) => set({ ...d, host: e.target.value })} hint="A bare label gets the network's domain appended." />
+          <TextField label="Host" mono value={d.host} onChange={(e) => set({ ...d, host: e.target.value })} hint="Bare label or full hostname." help="A bare label gets the network's domain appended." />
           <SelectField id="redirect-network" label="Network" value={d.network} onChange={(network) => set({ ...d, network })} options={networks.map((n) => ({ value: n, label: n }))} />
           <TextField label="Path prefix" mono value={d.path_prefix ?? ''} onChange={(e) => set({ ...d, path_prefix: e.target.value || null })} />
           <TextField label="Target URL" mono placeholder="https://new.example.com" value={d.target} onChange={(e) => set({ ...d, target: e.target.value })} />
@@ -321,10 +321,11 @@ function StaticTab(p: TabProps) {
       ]}
       form={(d, set) => (
         <>
-          <TextField label="Host" mono value={d.host} onChange={(e) => set({ ...d, host: e.target.value })} hint="A bare label gets the network's domain appended." />
+          <TextField label="Host" mono value={d.host} onChange={(e) => set({ ...d, host: e.target.value })} hint="Bare label or full hostname." help="A bare label gets the network's domain appended." />
           <SelectField id="static-network" label="Network" value={d.network} onChange={(network) => set({ ...d, network })} options={networks.map((n) => ({ value: n, label: n }))} />
           <SelectField id="static-node" label="Node (optional)" value={d.node ?? ''} onChange={(node) => set({ ...d, node: node || null })} options={[{ value: '', label: 'Any node' }, ...nodes.map((n) => ({ value: n, label: n }))]} />
-          <TextField label="Backend" mono placeholder="192.168.1.50:9100" value={d.backend} onChange={(e) => set({ ...d, backend: e.target.value })} hint="host:port. Resolved fresh on every reconcile pass." />
+          <TextField label="Backend" mono placeholder="192.168.1.50:9100" value={d.backend} onChange={(e) => set({ ...d, backend: e.target.value })} hint="host:port"
+            help="Resolved fresh on every reconcile pass." />
           <TextField label="Path prefix" mono value={d.path_prefix ?? ''} onChange={(e) => set({ ...d, path_prefix: e.target.value || null })} />
           <Toggle label="TLS" checked={d.tls} onChange={(tls) => set({ ...d, tls })} />
           <Toggle label="Allow websockets" checked={d.websockets} onChange={(websockets) => set({ ...d, websockets })} />
@@ -332,8 +333,8 @@ function StaticTab(p: TabProps) {
           {publicNets.includes(d.network) && (
             <Toggle label="Cloudflare proxy (orange cloud)" checked={!!d.cloudflare_proxy} onChange={(cloudflare_proxy) => set({ ...d, cloudflare_proxy })} />
           )}
-          <TextField label="Max body size" mono placeholder="10MB" value={d.max_body_size ?? ''} onChange={(e) => set({ ...d, max_body_size: e.target.value || null })} hint="Blank means unlimited." />
-          <TextField label="Response timeout" mono placeholder="30s" value={d.response_timeout ?? ''} onChange={(e) => set({ ...d, response_timeout: e.target.value || null })} hint="Blank means 30s; 0s means no limit." />
+          <TextField label="Max body size" mono placeholder="10MB" value={d.max_body_size ?? ''} onChange={(e) => set({ ...d, max_body_size: e.target.value || null })} hint="Blank: unlimited." />
+          <TextField label="Response timeout" mono placeholder="30s" value={d.response_timeout ?? ''} onChange={(e) => set({ ...d, response_timeout: e.target.value || null })} hint="Blank: 30s. 0s: no limit." />
         </>
       )}
     />
@@ -366,7 +367,7 @@ function IngressTab(p: TabProps) {
           <SelectField id="wg-network" label="Network" value={d.network} onChange={(network) => set({ ...d, network })} options={wireguard.map((n) => ({ value: n, label: n }))} />
           <TextField label="Port (on the tunnel)" type="number" inputMode="numeric" mono value={String(d.port)} onChange={(e) => set({ ...d, port: Number(e.target.value) })} />
           <SelectField id="wg-protocol" label="Protocol" value={d.protocol} onChange={(protocol) => set({ ...d, protocol: protocol as 'tcp' | 'udp' })} options={[{ value: 'tcp', label: 'TCP' }, { value: 'udp', label: 'UDP' }]} />
-          <TextField label="Target port (on this node)" type="number" inputMode="numeric" mono value={String(d.target_port)} onChange={(e) => set({ ...d, target_port: Number(e.target.value) })} hint="A container's published host port. Never opens the port anywhere else." />
+          <TextField label="Target port (on this node)" type="number" inputMode="numeric" mono value={String(d.target_port)} onChange={(e) => set({ ...d, target_port: Number(e.target.value) })} help="A container's published host port. Never opens the port anywhere else." />
         </>
       )}
     />

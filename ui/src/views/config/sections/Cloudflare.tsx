@@ -14,7 +14,6 @@ export function CloudflareSection({ draft, setDraft, disabled }: SectionProps) {
         label="Manage DNS with Cloudflare"
         value={cf != null}
         onChange={(enabled) => setDraft({ ...draft, cloudflare: enabled ? { zones: [] } : null })}
-        hint="Required for automatic certificates."
         help="Lets clouduler write DNS records for network and route domains, and is required if ACME certificate issuance is turned on above (DNS-01 challenges go through Cloudflare)."
         configKey="cloudflare"
         disabled={disabled}
@@ -36,7 +35,7 @@ export function CloudflareSection({ draft, setDraft, disabled }: SectionProps) {
               },
             })
           }
-          hint="Comma separated, e.g. example.com."
+          hint="e.g. example.com, example.org"
           help="Zone names clouduler may write records to, e.g. example.com, other-example.com. Every network domain and the dashboard's own address must fall under one of these zones."
           configKey="cloudflare.zones"
           disabled={disabled}

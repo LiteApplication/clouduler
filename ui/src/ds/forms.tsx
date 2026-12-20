@@ -1,5 +1,6 @@
 import { useId, useState, type ChangeEvent, type ReactNode } from 'react';
 import { Icon } from './Icon';
+import { HelpTip } from './HelpTip';
 import { cx } from './cx';
 
 export interface TextFieldProps {
@@ -10,7 +11,10 @@ export interface TextFieldProps {
   type?: string;
   mono?: boolean;
   error?: string;
+  /** One short line: an example or a format requirement. Nothing else. */
   hint?: ReactNode;
+  /** The longer explanation, behind a "?" next to the label. */
+  help?: ReactNode;
   disabled?: boolean;
   readOnly?: boolean;
   required?: boolean;
@@ -50,9 +54,18 @@ export function TextField(p: TextFieldProps) {
   };
   return (
     <div className={cx('cl-field', p.className)}>
-      <label className="cl-label" htmlFor={id}>
-        {p.label}
-      </label>
+      {p.help ? (
+        <div className="fld__head">
+          <label className="cl-label" htmlFor={id}>
+            {p.label}
+          </label>
+          <HelpTip>{p.help}</HelpTip>
+        </div>
+      ) : (
+        <label className="cl-label" htmlFor={id}>
+          {p.label}
+        </label>
+      )}
       {p.multiline ? (
         <textarea {...common} rows={p.rows} />
       ) : (
@@ -77,6 +90,7 @@ export function TextField(p: TextFieldProps) {
 export function Toggle({
   label,
   description,
+  help,
   checked,
   defaultChecked,
   disabled,
@@ -84,7 +98,10 @@ export function Toggle({
   className,
 }: {
   label: string;
+  /** Format or example only; explanations go in `help`. */
   description?: ReactNode;
+  /** The longer explanation, behind a "?" next to the label. */
+  help?: ReactNode;
   /** Controlled when given; otherwise the toggle keeps its own state. */
   checked?: boolean;
   defaultChecked?: boolean;
@@ -102,7 +119,10 @@ export function Toggle({
   return (
     <div className={cx('cl-toggle', className)}>
       <div className="cl-toggle__text">
-        <span className="cl-toggle__label">{label}</span>
+        <span className="cl-toggle__label fld__head">
+          {label}
+          {help && <HelpTip>{help}</HelpTip>}
+        </span>
         {description && <span className="cl-sm cl-muted">{description}</span>}
       </div>
       <button

@@ -75,7 +75,6 @@ export function ServiceLoginSection({ draft, setDraft, disabled }: SectionProps)
         label="Enable service login"
         value={a != null}
         onChange={(enabled) => setAuth(enabled ? { ...DEFAULT_SERVICE_LOGIN } : null)}
-        hint="Off means routes using the authenticated middleware are rejected."
         help="Registers a login portal on each listed network. Apps with the authenticated route middleware send visitors there, and only let in people in an allowed group."
         configKey="proxy.auth"
         disabled={disabled}
@@ -89,7 +88,7 @@ export function ServiceLoginSection({ draft, setDraft, disabled }: SectionProps)
               label="Remember an IP address for"
               value={a.remember_ip_ttl ?? '30d'}
               onChange={(remember_ip_ttl) => patch({ remember_ip_ttl })}
-              hint="e.g. 30d. Counted from the login that saved it, separate from the session length."
+              hint="e.g. 30d"
               help="On the networks ticked above, a visitor can save their IP address after logging in; that address then skips the login until this long has passed. Only offered to visitors whose address is inside the network, and anyone behind a shared address (a router doing NAT) is let in too."
               configKey="proxy.auth.remember_ip_ttl"
               disabled={disabled}
@@ -100,7 +99,7 @@ export function ServiceLoginSection({ draft, setDraft, disabled }: SectionProps)
             label="Portal host"
             value={a.host}
             onChange={(host) => patch({ host })}
-            hint="A label such as login, qualified with each listed network's domain."
+            hint="e.g. login"
             help="The hostname label of the login portal. It is combined with the DNS domain of every network listed below."
             configKey="proxy.auth.host"
             disabled={disabled}
@@ -111,7 +110,6 @@ export function ServiceLoginSection({ draft, setDraft, disabled }: SectionProps)
               label="Proxy the portal through Cloudflare"
               value={!!a.cloudflare_proxy}
               onChange={(cloudflare_proxy) => patch({ cloudflare_proxy })}
-              hint="Publishes the portal's DNS records with Cloudflare's proxy (orange cloud) on, on the listed public networks."
               help="Only public networks are affected. The portal host is a single name, so the whole portal is either proxied or not; another route or redirect on the same hostname that leaves its own Cloudflare proxy off keeps the record DNS-only."
               configKey="proxy.auth.cloudflare_proxy"
               disabled={disabled}
@@ -198,7 +196,7 @@ export function ServiceLoginSection({ draft, setDraft, disabled }: SectionProps)
             label="Issuer URL"
             value={a.issuer}
             onChange={(issuer) => patch({ issuer })}
-            hint="Must start with https://."
+            hint="https://…"
             help="The base URL of the identity provider used to log your apps' visitors in. Must be https. Discovery is fetched from <issuer>/.well-known/openid-configuration."
             configKey="proxy.auth.issuer"
             disabled={disabled}
@@ -208,7 +206,6 @@ export function ServiceLoginSection({ draft, setDraft, disabled }: SectionProps)
             label="Client ID"
             value={a.client_id}
             onChange={(client_id) => patch({ client_id })}
-            hint="Required. Not the same client as the dashboard sign-in."
             help="The client/application ID registered for the service login, separate from the one used for the dashboard."
             configKey="proxy.auth.client_id"
             disabled={disabled}
@@ -219,14 +216,14 @@ export function ServiceLoginSection({ draft, setDraft, disabled }: SectionProps)
             load={() => api.proxyAuthClientSecret()}
             save={(v) => api.setProxyAuthClientSecret(v)}
             placeholder="Service login client secret"
-            hint="The client secret of the service login client. Stored separately from the dashboard sign-in secret."
+            help="The client secret of the service login client. Stored separately from the dashboard sign-in secret."
           />
           <TextField
             id="svclogin-scopes"
             label="Scopes"
             value={a.scopes.join(' ')}
             onChange={(v) => patch({ scopes: v.split(/[\s,]+/).filter(Boolean) })}
-            hint="Space separated. Must include openid."
+            hint="Space separated, e.g. openid profile groups"
             help="OIDC scopes requested at login. openid is required; groups is usually needed for the groups claim."
             configKey="proxy.auth.scopes"
             disabled={disabled}
@@ -241,7 +238,7 @@ export function ServiceLoginSection({ draft, setDraft, disabled }: SectionProps)
             label="Groups claim"
             value={a.groups_claim}
             onChange={(groups_claim) => patch({ groups_claim })}
-            hint="e.g. groups."
+            hint="e.g. groups"
             help="Name of the token claim listing the visitor's groups, used by a route's group restriction."
             configKey="proxy.auth.groups_claim"
             disabled={disabled}
@@ -251,7 +248,7 @@ export function ServiceLoginSection({ draft, setDraft, disabled }: SectionProps)
             label="Username claim"
             value={a.username_claim}
             onChange={(username_claim) => patch({ username_claim })}
-            hint="e.g. preferred_username."
+            hint="e.g. preferred_username"
             help="Name of the claim holding the visitor's username, passed to apps."
             configKey="proxy.auth.username_claim"
             disabled={disabled}
@@ -261,7 +258,7 @@ export function ServiceLoginSection({ draft, setDraft, disabled }: SectionProps)
             label="Stay signed in for"
             value={a.session_ttl}
             onChange={(session_ttl) => patch({ session_ttl })}
-            hint="e.g. 12h."
+            hint="e.g. 12h"
             help="How long a visitor stays logged in to your apps before logging in again."
             configKey="proxy.auth.session_ttl"
             disabled={disabled}
@@ -271,7 +268,6 @@ export function ServiceLoginSection({ draft, setDraft, disabled }: SectionProps)
             label="Portal title"
             value={a.title}
             onChange={(title) => patch({ title })}
-            hint="Headline on the login page."
             configKey="proxy.auth.title"
             disabled={disabled}
           />
@@ -284,7 +280,6 @@ export function ServiceLoginSection({ draft, setDraft, disabled }: SectionProps)
               value: k,
               label: PORTAL_PALETTES[k].label,
             }))}
-            hint="Colours of the login page."
             configKey="proxy.auth.palette"
             disabled={disabled}
           />
