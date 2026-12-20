@@ -861,6 +861,21 @@ pub enum HealthGate {
     Failed(&'static str),
 }
 
+const UNHEALTHY_REASON: &str = "the new container is unhealthy";
+const UNHEALTHY_TIMEOUT_REASON: &str = "the new container did not become healthy in time";
+/// What `roll_batch` appends to a failed update's error once it has put the previous image back.
+pub const ROLLED_BACK_NOTE: &str = "; rolled back to ";
+
+/// Whether a failed update only failed its health gate, was not rolled back, and its container
+/// has since turned healthy: a slow starter that came good after the deadline, so the update did
+/// succeed after all. After a rollback the healthy container is the old image, which is no success.
+pub fn failure_recovered(error: Option<&str>, health: Option<cl_docker::HealthState>) -> bool {
+    let Some(error) = error else { return false };
+    (error.starts_with(UNHEALTHY_REASON) || error.starts_with(UNHEALTHY_TIMEOUT_REASON))
+        && !error.contains(ROLLED_BACK_NOTE)
+        && health == Some(cl_docker::HealthState::Healthy)
+}
+
 /// Decides an update's fate from its new container's health and how long it
 /// has been `Starting`. `window_secs` is how long its healthcheck tolerates
 /// failing. A slow starter (Nextcloud upgrading itself) turns unhealthy while
@@ -875,10 +890,10 @@ pub fn health_gate(
     match health {
         Option::None | Some(H::None) | Some(H::Healthy) => HealthGate::Ready,
         Some(H::Unhealthy) if waited_secs >= deadline => {
-            HealthGate::Failed("the new container is unhealthy")
+            HealthGate::Failed(UNHEALTHY_REASON)
         }
         Some(H::Starting) if waited_secs >= deadline => {
-            HealthGate::Failed("the new container did not become healthy in time")
+            HealthGate::Failed(UNHEALTHY_TIMEOUT_REASON)
         }
         Some(H::Unhealthy | H::Starting) => HealthGate::Wait,
     }
@@ -986,6 +1001,18 @@ mod tests {
         assert!(tracker.read().await.is_empty());
         // A stray extra finish is harmless.
         pull_finished(&tracker, &id).await;
+    }
+
+    #[test]
+    fn a_health_failure_without_rollback_recovers_when_healthy() {
+        use cl_docker::HealthState as H;
+        let err = Some("the new container is unhealthy; nothing to roll back");
+        assert!(failure_recovered(err, Some(H::Healthy)));
+        assert!(!failure_recovered(err, Some(H::Unhealthy)));
+        assert!(!failure_recovered(err, None));
+        let rolled = Some("the new container is unhealthy; rolled back to sha256:abc");
+        assert!(!failure_recovered(rolled, Some(H::Healthy)));
+        assert!(!failure_recovered(Some("cancelled: x"), Some(H::Healthy)));
     }
 
     #[test]

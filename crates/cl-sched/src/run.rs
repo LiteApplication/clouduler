@@ -744,6 +744,17 @@ impl Scheduler {
             if update.node != self.node {
                 continue;
             }
+            if update.phase == UpdatePhase::Failed
+                && running.get(instance).is_some_and(|(health, _)| {
+                    reconcile::failure_recovered(update.error.as_deref(), *health)
+                })
+            {
+                // Recovered on its own and was never rolled back: the failure (and its alert) is stale.
+                UpdateReporter::new(self.cluster.clone(), self.node.clone())
+                    .report(instance, UpdatePhase::Started, None)
+                    .await;
+                continue;
+            }
             if update.phase == UpdatePhase::Starting {
                 if let Some((health, window)) = running.get(instance) {
                     // Up is not the same as working: with a healthcheck the
