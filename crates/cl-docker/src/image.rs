@@ -241,6 +241,21 @@ impl Docker {
         Ok(())
     }
 
+    /// `DELETE /images/{name}?force=true`: drops an image whose layers are damaged on disk,
+    /// which a plain removal may refuse or an in-use check may block.
+    pub async fn remove_image_forced(&self, name: &str) -> Result<()> {
+        let options = bollard::query_parameters::RemoveImageOptionsBuilder::new()
+            .force(true)
+            .noprune(false)
+            .build();
+        self.inner
+            .remove_image(name, Some(options), None)
+            .await
+            .map_err(classify)?;
+        self.clear_image_cache();
+        Ok(())
+    }
+
     /// `GET /images/{name}/get`: a `docker save` tar, streamed because images are large.
     pub fn save_image(
         &self,

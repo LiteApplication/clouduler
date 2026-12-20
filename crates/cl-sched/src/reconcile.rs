@@ -567,6 +567,27 @@ impl Reconciler {
         }
     }
 
+    /// `docker.create`, healing an image whose layers vanished from the node's storage.
+    ///
+    /// Docker keeps the image's metadata, so `image_exists` says yes and no pull happens, but
+    /// every create fails with a 500 naming a missing layer directory (a wiped or restored
+    /// graph-driver dir). Drop the image, pull it again and create once more.
+    async fn create_container(&self, id: &InstanceId, spec: &ContainerSpec) -> Result<String> {
+        match self.docker.create(spec).await {
+            Err(e) if is_missing_layer_error(&e) => {
+                warn!(instance = %id, image = %spec.image, error = %e, "image layers are missing on disk, removing the image and pulling it again");
+                if let Err(rm) = self.docker.remove_image_forced(&spec.image).await {
+                    if !rm.is_not_found() {
+                        warn!(instance = %id, image = %spec.image, error = %rm, "cannot remove the damaged image");
+                    }
+                }
+                self.ensure_image(id, &spec.image).await?;
+                Ok(self.docker.create(spec).await?)
+            }
+            other => Ok(other?),
+        }
+    }
+
     /// False once the cluster has moved `id` off this node. Without a way to look, true.
     async fn still_assigned(&self, id: &InstanceId) -> bool {
         match &self.progress {
@@ -592,7 +613,7 @@ impl Reconciler {
                     return Ok(());
                 }
                 info!(instance = %id, "creating");
-                let container_id = self.docker.create(&target.spec).await?;
+                let container_id = self.create_container(id, &target.spec).await?;
                 if let Some(egress) = &target.spec.egress_network {
                     self.docker
                         .connect_network(&container_id, egress, None)
@@ -679,7 +700,7 @@ impl Reconciler {
         self.docker.remove(name, true).await.ok();
 
         self.report(id, UpdatePhase::Starting, None).await;
-        let container_id = self.docker.create(&target.spec).await?;
+        let container_id = self.create_container(id, &target.spec).await?;
         if let Some(egress) = &target.spec.egress_network {
             self.docker
                 .connect_network(&container_id, egress, None)
@@ -885,6 +906,24 @@ fn is_stale_network_error(e: &DockerError) -> bool {
     e.to_string().contains("Could not attach to network")
 }
 
+/// Whether a create failed because a layer of the image is gone from the graph driver's
+/// directory, e.g. `stat /var/lib/docker/btrfs/subvolumes/<id>: no such file or directory`.
+/// Dockerd gives only a generic 500, so this matches the message.
+fn is_missing_layer_error(e: &DockerError) -> bool {
+    let msg = e.to_string();
+    msg.contains("no such file or directory")
+        && [
+            "/subvolumes/",
+            "/overlay2/",
+            "/diff/",
+            "/layerdb/",
+            "/aufs/",
+            "/zfs/",
+        ]
+        .iter()
+        .any(|dir| msg.contains(dir))
+}
+
 fn stop_timeout(target: Option<&Target>, fallback: Duration) -> Duration {
     target.map(|t| t.stop_grace).unwrap_or(fallback)
 }
@@ -992,6 +1031,18 @@ mod tests {
                 .to_string(),
         );
         assert!(is_stale_network_error(&e));
+    }
+
+    #[test]
+    fn recognises_a_missing_image_layer_on_create() {
+        let e = DockerError::Other(
+            "Docker responded with status code 500: stat \
+             /mnt/ssd/docker-data/btrfs/subvolumes/4cba96d1: no such file or directory"
+                .to_string(),
+        );
+        assert!(is_missing_layer_error(&e));
+        let e = DockerError::Other("no such file or directory: /etc/foo".to_string());
+        assert!(!is_missing_layer_error(&e));
     }
 
     #[test]
