@@ -80,8 +80,19 @@ pub fn nat66_fwd_chain(bridge: &str) -> String {
 /// `FORWARD` when docker has no such chain). It has to come first: docker's
 /// own rules accept forwarded traffic from its bridges, and a kill-switch
 /// evaluated after them would never see it.
-pub fn egress_iptables_plan(bridge: &str, subnet: Ipv4Net, iface: Option<&str>) -> IptablesPlan {
-    egress_plan(bridge, &subnet.to_string(), iface, Family::V4)
+///
+/// `peer_ports` are container ports that other containers on the same bridge
+/// may reach (a service's `x-clouduler.expose` ports). Docker filters traffic
+/// between two containers of one bridge through this chain too, so without them
+/// the final drop would cut a container off from a sibling it shares the
+/// bridge with, even though both are on it.
+pub fn egress_iptables_plan(
+    bridge: &str,
+    subnet: Ipv4Net,
+    iface: Option<&str>,
+    peer_ports: &[(Protocol, u16)],
+) -> IptablesPlan {
+    egress_plan(bridge, &subnet.to_string(), iface, Family::V4, peer_ports)
 }
 
 /// The IPv6 kill-switch of an egress bridge: [`egress_iptables_plan`] in
@@ -89,11 +100,22 @@ pub fn egress_iptables_plan(bridge: &str, subnet: Ipv4Net, iface: Option<&str>) 
 /// the same names as the v4 ones (the two families keep separate tables), and
 /// with no `iface` the bridge is locked down the same way, so a tunnel with no
 /// v6 route leaks nothing around it.
-pub fn egress_iptables_plan_v6(bridge: &str, subnet: Ipv6Net, iface: Option<&str>) -> IptablesPlan {
-    egress_plan(bridge, &subnet.to_string(), iface, Family::V6)
+pub fn egress_iptables_plan_v6(
+    bridge: &str,
+    subnet: Ipv6Net,
+    iface: Option<&str>,
+    peer_ports: &[(Protocol, u16)],
+) -> IptablesPlan {
+    egress_plan(bridge, &subnet.to_string(), iface, Family::V6, peer_ports)
 }
 
-fn egress_plan(bridge: &str, subnet: &str, iface: Option<&str>, family: Family) -> IptablesPlan {
+fn egress_plan(
+    bridge: &str,
+    subnet: &str,
+    iface: Option<&str>,
+    family: Family,
+    peer_ports: &[(Protocol, u16)],
+) -> IptablesPlan {
     let nat_name = egress_nat_chain(bridge);
     let fwd_name = egress_fwd_chain(bridge);
 
@@ -131,6 +153,26 @@ fn egress_plan(bridge: &str, subnet: &str, iface: Option<&str>, family: Family) 
             "conntrack",
             "--ctstate",
             "ESTABLISHED,RELATED",
+            "-j",
+            "ACCEPT",
+        ]);
+    }
+    // Container to container on this bridge, to the listed ports only. The
+    // packet leaves through the bridge it came in on, so it never touches `iface`.
+    let peer_ports: BTreeSet<(String, u16)> = peer_ports
+        .iter()
+        .map(|(protocol, port)| (protocol.to_string(), *port))
+        .collect();
+    for (protocol, port) in &peer_ports {
+        fwd.push(&[
+            "-i",
+            bridge,
+            "-o",
+            bridge,
+            "-p",
+            protocol,
+            "--dport",
+            &port.to_string(),
             "-j",
             "ACCEPT",
         ]);
@@ -526,7 +568,12 @@ mod tests {
 
     #[test]
     fn the_ruleset_only_accepts_traffic_out_the_named_interface() {
-        let plan = egress_iptables_plan("clex-vpn", "10.245.7.0/24".parse().unwrap(), Some("wg0"));
+        let plan = egress_iptables_plan(
+            "clex-vpn",
+            "10.245.7.0/24".parse().unwrap(),
+            Some("wg0"),
+            &[],
+        );
         let fwd = rules(&plan, &egress_fwd_chain("clex-vpn"));
         assert!(fwd
             .iter()
@@ -541,14 +588,19 @@ mod tests {
 
     #[test]
     fn replies_to_inbound_connections_are_let_out_but_only_in_the_reply_direction() {
-        let plan = egress_iptables_plan("clex-vpn", "10.245.7.0/24".parse().unwrap(), Some("wg0"));
+        let plan = egress_iptables_plan(
+            "clex-vpn",
+            "10.245.7.0/24".parse().unwrap(),
+            Some("wg0"),
+            &[],
+        );
         let fwd = rules(&plan, &egress_fwd_chain("clex-vpn"));
         assert!(fwd[0].contains("--ctdir REPLY") && fwd[0].contains("-i clex-vpn"));
     }
 
     #[test]
     fn without_an_interface_the_bridge_is_locked_down() {
-        let plan = egress_iptables_plan("clex-vpn", "10.245.7.0/24".parse().unwrap(), None);
+        let plan = egress_iptables_plan("clex-vpn", "10.245.7.0/24".parse().unwrap(), None, &[]);
         let fwd = rules(&plan, &egress_fwd_chain("clex-vpn"));
         assert_eq!(fwd.last().unwrap(), "-i clex-vpn -j DROP");
         assert!(!fwd.iter().any(|r| r.contains("-o ")));
@@ -557,7 +609,12 @@ mod tests {
 
     #[test]
     fn the_kill_switch_runs_before_dockers_own_forward_rules() {
-        let plan = egress_iptables_plan("clex-vpn", "10.245.7.0/24".parse().unwrap(), Some("wg0"));
+        let plan = egress_iptables_plan(
+            "clex-vpn",
+            "10.245.7.0/24".parse().unwrap(),
+            Some("wg0"),
+            &[],
+        );
         let jump = plan
             .jumps
             .iter()
@@ -568,8 +625,42 @@ mod tests {
     }
 
     #[test]
+    fn peer_ports_let_containers_of_one_bridge_reach_each_other_before_the_drop() {
+        let ports = [
+            (Protocol::Tcp, 993),
+            (Protocol::Udp, 53),
+            (Protocol::Tcp, 993),
+        ];
+        let plan = egress_iptables_plan(
+            "clex-vpn",
+            "10.245.7.0/24".parse().unwrap(),
+            Some("wg0"),
+            &ports,
+        );
+        let fwd = rules(&plan, &egress_fwd_chain("clex-vpn"));
+        let tcp = fwd
+            .iter()
+            .position(|r| r == "-i clex-vpn -o clex-vpn -p tcp --dport 993 -j ACCEPT")
+            .expect("tcp rule");
+        assert!(fwd
+            .iter()
+            .any(|r| r == "-i clex-vpn -o clex-vpn -p udp --dport 53 -j ACCEPT"));
+        // Listed twice, installed once.
+        assert_eq!(fwd.iter().filter(|r| r.contains("--dport 993")).count(), 1);
+        assert!(tcp < fwd.len() - 1);
+        assert_eq!(fwd.last().unwrap(), "-i clex-vpn -j DROP");
+        // Only the listed ports: nothing else between two containers.
+        assert!(!fwd.iter().any(|r| r == "-i clex-vpn -o clex-vpn -j ACCEPT"));
+    }
+
+    #[test]
     fn the_masquerade_rule_scopes_to_the_subnet_and_interface() {
-        let plan = egress_iptables_plan("clex-vpn", "10.245.7.0/24".parse().unwrap(), Some("wg0"));
+        let plan = egress_iptables_plan(
+            "clex-vpn",
+            "10.245.7.0/24".parse().unwrap(),
+            Some("wg0"),
+            &[],
+        );
         let nat = rules(&plan, &egress_nat_chain("clex-vpn"));
         assert_eq!(nat, vec!["-s 10.245.7.0/24 -o wg0 -j MASQUERADE"]);
     }
@@ -736,7 +827,7 @@ mod tests {
     #[test]
     fn the_v6_kill_switch_mirrors_the_v4_one_in_ip6tables() {
         let subnet: Ipv6Net = "fd63:6c64:7200:f507::/64".parse().unwrap();
-        let plan = egress_iptables_plan_v6("clex-vpn", subnet, Some("wg0"));
+        let plan = egress_iptables_plan_v6("clex-vpn", subnet, Some("wg0"), &[]);
         assert_eq!(plan.family, Family::V6);
         assert_eq!(
             rules(&plan, &egress_nat_chain("clex-vpn")),
@@ -758,7 +849,7 @@ mod tests {
     #[test]
     fn without_a_v6_route_the_v6_bridge_is_locked_down() {
         let subnet: Ipv6Net = "fd63:6c64:7200:f507::/64".parse().unwrap();
-        let plan = egress_iptables_plan_v6("clex-vpn", subnet, None);
+        let plan = egress_iptables_plan_v6("clex-vpn", subnet, None, &[]);
         let fwd = rules(&plan, &egress_fwd_chain("clex-vpn"));
         assert_eq!(fwd.last().unwrap(), "-i clex-vpn -j DROP");
         assert!(!fwd.iter().any(|r| r.contains("-o ")));

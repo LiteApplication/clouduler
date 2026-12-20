@@ -224,6 +224,37 @@ pub(crate) fn published_ports(
         .collect()
 }
 
+/// The container ports of the services this node runs on `network`, that the
+/// stack `expose`s: what a sibling container on the same node's egress bridge
+/// may reach directly. Docker also resolves a container's `hostname` for every
+/// container sharing a bridge, so a service that names itself after a public
+/// host (a mail server, say) is found there by anything else on the network.
+pub(crate) fn bridge_peer_ports(
+    state: &ClusterState,
+    local_node: &str,
+    network: &str,
+) -> Vec<(Protocol, u16)> {
+    let mut out = std::collections::BTreeSet::new();
+    for (stack, desired) in &state.stacks {
+        let Ok(file) = cl_config::StackFile::parse(&desired.spec) else {
+            continue;
+        };
+        for (service, spec) in &file.services {
+            let Some(extensions) = &spec.x_clouduler else {
+                continue;
+            };
+            if extensions.expose.is_empty()
+                || !spec.networks.iter().any(|n| n == network)
+                || !crate::placement::service_nodes(state, stack, service).contains(local_node)
+            {
+                continue;
+            }
+            out.extend(extensions.expose.iter().map(|e| (e.protocol, e.port)));
+        }
+    }
+    out.into_iter().collect()
+}
+
 /// The stack behind each published port on this node, for messages. The first claimant wins, as in `desired`.
 pub(crate) fn published_stacks(
     state: &ClusterState,
@@ -323,6 +354,19 @@ mod tests {
     use super::*;
     use crate::placement::fixtures::{cluster_config, state_with, SPEC};
     use cl_raft::ids::InstanceId;
+
+    #[test]
+    fn a_bridge_peer_may_reach_the_exposed_container_port_of_a_service_on_its_network() {
+        let state = state_with(SPEC, 1);
+        assert_eq!(
+            bridge_peer_ports(&state, "n1", "default"),
+            vec![(Protocol::Tcp, 22)]
+        );
+        // The container port, not the published one, and only on its own network
+        // and the node that runs it.
+        assert!(bridge_peer_ports(&state, "n1", "other").is_empty());
+        assert!(bridge_peer_ports(&state, "n2", "default").is_empty());
+    }
 
     #[test]
     fn an_exposed_port_forwards_to_the_container_port() {

@@ -337,7 +337,11 @@ they survive a docker restart), and chain contents are replaced with one atomic
   for TCP to the proxy ports of the *other* nodes' internal addresses.
 * `CLDR-FWD-<bridge>` (kill-switch) and `CLDR-NAT-<bridge>` per egress bridge.
   The kill-switch is jumped to from the top of `DOCKER-USER` (or of `FORWARD`
-  when docker has none), ahead of docker's own accept rules. A bridge whose
+  when docker has none), ahead of docker's own accept rules. Between two
+  containers of one bridge (`-i bridge -o bridge`) it accepts only the container
+  ports that services on that network `expose` on this node: docker answers a
+  container's `hostname` for every container sharing the bridge, so a sibling
+  has to be able to reach what it resolves. A bridge whose
   interface has no default route is locked down with a plain drop. The v6
   twin of both chains (NAT66 and kill-switch) lives in `ip6tables`; a nat
   network has `CLDR-NAT-v6-<bridge>` and `CLDR-FWD-v6-<bridge>` there.

@@ -334,6 +334,7 @@ pub fn start(
                 let v6_mode = v6.then(|| V6Mode {
                     tunnel_has_v6: tunnel_v6.get(network).is_some_and(Option::is_some),
                 });
+                let peer_ports = crate::expose::bridge_peer_ports(&state, &node_name, network);
                 if let Err(e) = ensure_one(
                     netlink.as_ref(),
                     &docker,
@@ -341,6 +342,7 @@ pub fn start(
                     &effective,
                     *kind,
                     v6_mode,
+                    &peer_ports,
                 )
                 .await
                 {
@@ -874,6 +876,7 @@ async fn ensure_v6_egress(
     iface: &str,
     kind: NetworkKind,
     mode: V6Mode,
+    peer_ports: &[(Protocol, u16)],
 ) -> Result<()> {
     let table_id = cl_config::egress_table_id(network);
     let subnet = egress_subnet_v6(network);
@@ -895,7 +898,7 @@ async fn ensure_v6_egress(
     if !routed {
         warn!(network = %network, iface = %iface, "no v6 route out of this interface, v6 egress is blocked until it has one");
     }
-    let plan = egress_iptables_plan_v6(bridge, subnet, routed.then_some(iface));
+    let plan = egress_iptables_plan_v6(bridge, subnet, routed.then_some(iface), peer_ports);
     let bridge = bridge.to_string();
     tokio::task::spawn_blocking(move || apply_plan(&plan))
         .await
@@ -987,6 +990,7 @@ async fn ensure_one(
     iface: &str,
     kind: NetworkKind,
     v6: Option<V6Mode>,
+    peer_ports: &[(Protocol, u16)],
 ) -> Result<()> {
     let Some(netlink) = netlink else {
         return Ok(());
@@ -1022,7 +1026,7 @@ async fn ensure_one(
     .context("writing rp_filter sysctls")?;
 
     if let Some(mode) = v6 {
-        ensure_v6_egress(network, &bridge, iface, kind, mode).await?;
+        ensure_v6_egress(network, &bridge, iface, kind, mode, peer_ports).await?;
     }
 
     // Shared with config validation, which refuses two networks that land on
@@ -1178,7 +1182,7 @@ async fn ensure_one(
 
     // With no route out the plan has no accept at all, only the bridge-wide
     // drop; see `egress_iptables_plan`.
-    let plan = egress_iptables_plan(&bridge, subnet, routed.then_some(iface));
+    let plan = egress_iptables_plan(&bridge, subnet, routed.then_some(iface), peer_ports);
     let bridge_for_blocking = bridge.clone();
     tokio::task::spawn_blocking(move || apply_plan(&plan))
         .await
