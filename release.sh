@@ -212,10 +212,11 @@ if [ "$DRY_RUN" = 1 ]; then
     exit 0
 fi
 
-read -r -p "Release v${VERSION} and push to origin? [y/N] " CONFIRM
+read -r -p "Release v${VERSION} and push to origin? [Y/n] " CONFIRM
 case "$CONFIRM" in
     y|Y|yes|YES) ;;
-    *) echo "Aborted." >&2; exit 1 ;;
+    n|N|no|NO|No) echo "Aborted." >&2; exit 1 ;;
+    *) ;;
 esac
 
 # Regenerate the schema files, and in a patch release abort if they differ from
