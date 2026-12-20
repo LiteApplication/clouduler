@@ -79,7 +79,7 @@ export function Stacks() {
                 updated={s.note}
                 onClick={() => navigate(`/stacks/${encodeURIComponent(s.name)}`)}
               />
-              <StackLinks links={s.links} />
+              <StackLinks links={s.links} attached />
             </div>
             ))}
           </div>

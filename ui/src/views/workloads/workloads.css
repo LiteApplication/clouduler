@@ -83,10 +83,20 @@
 .wl-meta { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: var(--space-4); }
 .wl-meta__icon { display: flex; align-items: center; gap: var(--space-3); }
 .wl-meta__icon .cl-input { flex: 1; min-width: 0; }
+.wl-meta .cl-hint { display: block; }
 .wl-meta__preview { width: 32px; height: 32px; object-fit: contain; flex: none; }
 .wl-meta__link { display: grid; grid-template-columns: minmax(120px, 1fr) minmax(160px, 2fr) auto; gap: var(--space-2); align-items: center; margin-top: var(--space-2); }
 .wl-stack-wrap { display: flex; flex-direction: column; gap: var(--space-2); min-width: 0; }
 .wl-stack-wrap > .cl-card { flex: 1; }
 .wl-stack-icon { width: 22px; height: 22px; object-fit: contain; flex: none; }
 .wl-stack-icon--lg { width: 32px; height: 32px; vertical-align: middle; margin-right: var(--space-2); }
-.wl-links { display: flex; flex-wrap: wrap; gap: var(--space-2) var(--space-4); margin: 0; padding: 0; list-style: none; }
+.wl-links { display: flex; align-items: flex-start; gap: var(--space-2); min-width: 0; }
+.wl-links__list { display: flex; flex-wrap: wrap; flex: 1; min-width: 0; gap: var(--space-2) var(--space-3); margin: 0; padding: 0; list-style: none; }
+.wl-link { display: inline-block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
+.wl-links__more { flex: none; border: 0; background: none; padding: 0; font: inherit; font-size: 13px; color: var(--ink-muted); cursor: pointer; }
+.wl-links__more:hover { color: var(--ink); text-decoration: underline; }
+/* On a card: a footer strip joined to the card above, so the links read as part of it. */
+.wl-stack-wrap:has(.wl-links--attached) { gap: 0; }
+.wl-stack-wrap:has(.wl-links--attached) > .cl-card { border-bottom-left-radius: 0; border-bottom-right-radius: 0; border-bottom-width: 1px; }
+.wl-stack-wrap:has(.wl-links--attached) > .cl-card--press:hover { transform: none; }
+.wl-links--attached { padding: var(--space-2) var(--space-4); background: var(--surface-2); border: 2px solid var(--line); border-top: 0; border-radius: 0 0 var(--radius-lg) var(--radius-lg); font-size: 13px; }

@@ -188,7 +188,7 @@ export function Deploy() {
 
   const configKeys = requirements ? allConfigKeys(requirements) : [];
   const secretKeys = requirements ? allSecretKeys(requirements) : [];
-  const need = (items: string[]) => (items.length ? items.map((x) => <Tag key={x}>{x}</Tag>) : 'None');
+  const need = (items: string[]) => (items.length ? <div className="chips">{items.map((x) => <Tag key={x}>{x}</Tag>)}</div> : 'None');
 
   return (
     <div className="sec wl-page">

@@ -104,6 +104,7 @@ a.cl-btn--ghost{color:var(--ink)}
 .steps i.on{background:var(--brand-fill)}
 .biglog .cl-log{max-height:560px}
 .split{display:flex;flex-wrap:wrap;gap:var(--space-4);align-items:flex-start}
+.split__side .tag{white-space:normal;overflow-wrap:anywhere;min-width:0}
 .split__side{flex:0 1 300px;min-width:min(100%,260px);display:flex;flex-direction:column;gap:var(--space-3)}
 .split__main{flex:1 1 480px;min-width:0;display:flex;flex-direction:column;gap:var(--space-3)}
 .li--btn{cursor:pointer}
