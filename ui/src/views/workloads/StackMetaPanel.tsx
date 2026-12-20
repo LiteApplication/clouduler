@@ -49,9 +49,6 @@ export function StackMetaPanel({ spec, onChange, configNames }: { spec: string; 
 
   return (
     <Panel title="Appearance">
-      <p className="sub">
-        Shown on the stack list and the stack page. Edits here rewrite the <code>x-clouduler</code> block of the spec below as you type.
-      </p>
       {broken && (
         <Banner tone="warn" title="The spec is not valid YAML yet">
           Fix it in the editor to edit these fields.
@@ -62,7 +59,7 @@ export function StackMetaPanel({ spec, onChange, configNames }: { spec: string; 
           <label className="cl-label" htmlFor="meta-pretty-name">
             Pretty name
           </label>
-          <input id="meta-pretty-name" className="cl-input" autoComplete="off" disabled={broken} value={meta.prettyName} placeholder="Shown instead of the stack name" onChange={(e) => update({ prettyName: e.target.value })} />
+          <input id="meta-pretty-name" className="cl-input" autoComplete="off" disabled={broken} value={meta.prettyName} onChange={(e) => update({ prettyName: e.target.value })} />
         </div>
         <div className="cl-field">
           <label className="cl-label" htmlFor="meta-icon">
@@ -76,7 +73,7 @@ export function StackMetaPanel({ spec, onChange, configNames }: { spec: string; 
               list="meta-icon-options"
               disabled={broken}
               value={meta.icon}
-              placeholder="https://… or /api/served/logo.svg"
+              placeholder="https://… or /api/served/…"
               onChange={(e) => update({ icon: e.target.value })}
             />
             <datalist id="meta-icon-options">
@@ -89,13 +86,10 @@ export function StackMetaPanel({ spec, onChange, configNames }: { spec: string; 
           <div>
             <input ref={fileInput} type="file" accept="image/*" hidden aria-label="Upload an icon" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void upload(f); }} />
             <Button icon="upload" loading={uploading} disabled={broken} onClick={() => fileInput.current?.click()}>
-              Upload an icon
+              Upload
             </Button>
           </div>
           {uploadError && <div className="cl-hint cl-hint--error">{uploadError}</div>}
-          <div className="cl-hint">
-            Upload an image, or start typing <code>/api/served/</code> or <code>_clouduler_serve_</code> to pick a config served by clouduler. A config named <code>_clouduler_serve_NAME</code> is served at <code>/api/served/NAME</code>.
-          </div>
         </div>
       </div>
       <div className="sec">

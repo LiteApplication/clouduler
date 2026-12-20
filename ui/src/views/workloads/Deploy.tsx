@@ -195,8 +195,7 @@ export function Deploy() {
       <PageHeader
         breadcrumb={[{ label: 'Stacks', to: '/stacks' }, ...(routeName ? [{ label: routeName, to: `/stacks/${encodeURIComponent(routeName)}` }] : []), { label: 'Deploy' }]}
         title={isNew ? 'Deploy stack' : `Redeploy ${routeName}`}
-        sub={isNew ? 'Paste or write a stack spec. It is checked as you type.' : `Edit the spec of ${routeName} and deploy a new revision.`}
-        actions={
+                actions={
           <>
             <Button variant="ghost" onClick={() => navigate(routeName ? `/stacks/${encodeURIComponent(routeName)}` : '/stacks')} disabled={busy}>
               Cancel
@@ -210,8 +209,7 @@ export function Deploy() {
 
       <div className="split">
         <div className="split__main">
-          <TextField label="Stack name" mono value={nameInput} disabled={!isNew} onChange={(e) => setNameInput(e.target.value)} hint={isNew ? 'Lowercase letters, numbers and dashes.' : undefined} />
-          <StackMetaPanel spec={spec} onChange={setSpec} configNames={known.configs} />
+          <TextField label="Stack name" mono value={nameInput} disabled={!isNew} onChange={(e) => setNameInput(e.target.value)} />
           <div className="sec">
             <div className="sec__h">
               <h2 className="h2">Spec</h2>
@@ -239,6 +237,7 @@ export function Deploy() {
         </div>
 
         <aside className="split__side">
+          <StackMetaPanel spec={spec} onChange={setSpec} configNames={known.configs} />
           <Panel title="What it needs">
             {requirements ? (
               <KV
@@ -251,7 +250,7 @@ export function Deploy() {
                 ]}
               />
             ) : (
-              <p className="sub">Add a valid spec to see what it needs from the cluster.</p>
+              <p className="sub">Add a valid spec first.</p>
             )}
           </Panel>
         </aside>
@@ -259,9 +258,7 @@ export function Deploy() {
 
       {(configKeys.length > 0 || secretKeys.length > 0) && requirements && (
         <Panel title="Bundled files">
-          <p className="sub">
-            Every config and secret this spec references, whether bundled with a <code>file:</code> or already stored in the cluster. Leave a field blank to keep what is stored.
-          </p>
+          <p className="sub">Leave a field blank to keep what is stored.</p>
           {configKeys.map((key) => (
             <div className="sec" key={`config-${key}`}>
               <div className="row">
