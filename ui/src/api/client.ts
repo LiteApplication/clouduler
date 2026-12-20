@@ -214,8 +214,8 @@ function del<T>(path: string): Promise<T> {
  * The api call behind an alert's action button (`AlertLink.method`). The path
  * comes from the server, so this is deliberately not part of `api`.
  */
-export function runAlertAction(method: 'DELETE' | 'POST' | 'PUT', path: string): Promise<void> {
-  return request<void>(path, { method, body: method === 'DELETE' ? undefined : '{}' });
+export function runAlertAction(method: 'DELETE' | 'POST' | 'PUT', path: string): Promise<unknown> {
+  return request<unknown>(path, { method, body: method === 'DELETE' ? undefined : '{}' });
 }
 
 export const api = {

@@ -179,7 +179,7 @@ export function DriveDetail() {
           ))}
         <VolumeBanners volumes={volumes} onCompare={setComparing} />
 
-        <div className="grid grid--2">
+        <div className="stack">
           <Panel title="Nodes" flush>
             <DataTable
               caption="Implementing nodes"

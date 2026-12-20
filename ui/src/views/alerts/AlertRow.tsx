@@ -30,7 +30,12 @@ export function AlertRow({ alert: a, isNew, active }: { alert: AlertView; isNew:
     setBusy(true);
     setActionError(null);
     try {
-      await runAlertAction(method, path);
+      const result = await runAlertAction(method, path);
+      // A recovery that verification refuses answers 200 with the reason.
+      if (result && typeof result === 'object' && 'recovered' in result && result.recovered === false) {
+        const reason = (result as { reason?: string | null }).reason;
+        setActionError(`Not recovered: ${reason ?? 'verification failed'}`);
+      }
       refresh();
     } catch (e) {
       setActionError(e instanceof ApiError ? e.message : 'The action failed.');

@@ -101,19 +101,27 @@ function VolumesTab() {
           {drives?.map((d) => {
             const fullest = fullestNode(d.name, metrics);
             const mine = volumes.filter((v) => v.id.startsWith(`${d.name}/`));
+            const ailing = d.nodes.filter((n) => n.state !== 'healthy');
+            const worst = ailing.some((n) => n.state === 'failed') ? 'failed' : ailing.length > 0 ? 'paused' : null;
             return (
-              <Panel key={d.name} title={d.name} actions={<Tag tone={d.mode === 'served' ? 'pop' : 'brand'}>{d.mode}</Tag>}>
+              <Panel
+                key={d.name}
+                title={d.name}
+                actions={
+                  <>
+                    {worst && <Tag tone={worst === 'failed' ? 'danger' : 'warn'}>{worst}</Tag>}
+                    <Tag tone={d.mode === 'served' ? 'pop' : 'brand'}>{d.mode}</Tag>
+                  </>
+                }
+              >
                 <dl className="kv">
                   <dt>Nodes</dt>
                   <dd>{d.nodes.map((n) => `${n.node}${n.reachable ? '' : ' (unreachable)'}`).join(', ') || 'none'}</dd>
-                  {d.nodes.some((n) => n.failed) && (
+                  {ailing.length > 0 && (
                     <>
-                      <dt>Failed</dt>
+                      <dt>Problems</dt>
                       <dd>
-                        {d.nodes
-                          .filter((n) => n.failed)
-                          .map((n) => `${n.node}: ${n.failed}`)
-                          .join('; ')}
+                        {ailing.map((n) => `${n.node} is ${n.state}${n.reason ? `: ${n.reason}` : ''}`).join('; ')}
                       </dd>
                     </>
                   )}

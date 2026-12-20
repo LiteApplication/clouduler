@@ -72,6 +72,22 @@ fn link(label: &str, path: String) -> AlertLink {
     }
 }
 
+/// The links of a drive alert (`subject` is `node/drive`): the drive's page, and the one-click
+/// recovery the drive page offers, which re-learns the device baseline and verifies the drive.
+fn drive_links(subject: &str) -> Vec<AlertLink> {
+    let Some((node, drive)) = subject.split_once('/') else {
+        return vec![link("Open storage", "/storage".into())];
+    };
+    vec![
+        link("Open drive", format!("/storage/drives/{drive}")),
+        AlertLink {
+            label: "Recover".to_string(),
+            path: format!("/api/drives/{drive}/nodes/{node}/recover"),
+            method: Some("POST".to_string()),
+        },
+    ]
+}
+
 fn instance_links(id: &str) -> Vec<AlertLink> {
     vec![
         link("Open instance", format!("/instances/{id}")),
@@ -288,7 +304,7 @@ fn from_problem(b: &mut Builder, state: &ClusterState, p: &Problem) {
                 p.detail.clone(),
             );
             o.node = p.subject.split('/').next().map(str::to_string);
-            o.links = vec![link("Open storage", "/storage".into())];
+            o.links = drive_links(&p.subject);
             o
         }
         "drive_paused" => {
@@ -299,7 +315,7 @@ fn from_problem(b: &mut Builder, state: &ClusterState, p: &Problem) {
                 p.detail.clone(),
             );
             o.node = p.subject.split('/').next().map(str::to_string);
-            o.links = vec![link("Open storage", "/storage".into())];
+            o.links = drive_links(&p.subject);
             o
         }
         "container_router_missing" | "container_router_down" => {
@@ -334,7 +350,7 @@ fn from_problem(b: &mut Builder, state: &ClusterState, p: &Problem) {
                 format!("Sync of {} refused", p.subject),
                 p.detail.clone(),
             );
-            o.links = vec![link("Open storage", "/storage".into())];
+            o.links = drive_links(&p.subject);
             o
         }
         "served_conflict" => {
@@ -344,7 +360,7 @@ fn from_problem(b: &mut Builder, state: &ClusterState, p: &Problem) {
                 format!("Served drive {} has diverged copies", p.subject),
                 p.detail.clone(),
             );
-            o.links = vec![link("Open storage", "/storage".into())];
+            o.links = drive_links(&p.subject);
             o
         }
         "served_failback_blocked" => {
@@ -354,7 +370,7 @@ fn from_problem(b: &mut Builder, state: &ClusterState, p: &Problem) {
                 format!("Served drive {} did not go back", p.subject),
                 p.detail.clone(),
             );
-            o.links = vec![link("Open storage", "/storage".into())];
+            o.links = drive_links(&p.subject);
             o
         }
         "volume_empty" => {
@@ -364,7 +380,7 @@ fn from_problem(b: &mut Builder, state: &ClusterState, p: &Problem) {
                 format!("Volume {} is empty", p.subject),
                 p.detail.clone(),
             );
-            o.links = vec![link("Open storage", "/storage".into())];
+            o.links = drive_links(&p.subject);
             o
         }
         "volume" => {
@@ -374,7 +390,7 @@ fn from_problem(b: &mut Builder, state: &ClusterState, p: &Problem) {
                 format!("Volume {} has a replica problem", p.subject),
                 p.detail.clone(),
             );
-            o.links = vec![link("Open storage", "/storage".into())];
+            o.links = drive_links(&p.subject);
             if p.detail.contains("behind the primary") {
                 b.min_age.insert(
                     format!("volume.replica_error:{}", p.subject),
@@ -659,6 +675,14 @@ mod tests {
         health(&mut st, DriveHealthState::Failed);
         assert_eq!(events(&st), vec!["node.drive_failed:n1/fast"]);
         assert!(is_derived("node.drive_failed"));
+        let failed = derive(&st, &[], 0, &AlertSettings::default())
+            .observed
+            .into_iter()
+            .find(|o| o.event == "node.drive_failed")
+            .unwrap();
+        let recover = failed.links.iter().find(|l| l.method.is_some()).unwrap();
+        assert_eq!(recover.method.as_deref(), Some("POST"));
+        assert_eq!(recover.path, "/api/drives/fast/nodes/n1/recover");
         // Recovered: nothing observed any more, so both resolve.
         health(&mut st, DriveHealthState::Healthy);
         assert!(events(&st).is_empty());
