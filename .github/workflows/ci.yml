@@ -11,10 +11,18 @@ on:
   schedule:
     - cron: "0 3 * * *"
 
+# A newer push to the same pull request supersedes the running one.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
   CARGO_TERM_COLOR: always
-  # sccache's GitHub backend.
+  # sccache's GitHub backend. .cargo/config.toml (which sets the wrapper
+  # locally) is untracked, so CI has to ask for it, or the sccache action
+  # installed in each job below would never be used.
   SCCACHE_GHA_ENABLED: "true"
+  RUSTC_WRAPPER: sccache
 
 jobs:
   rust:
@@ -37,22 +45,28 @@ jobs:
             echo "run scripts/gen-ts-bindings.sh and commit ui/src/api/generated"
             exit 1
           }
-      # Regenerate the fixture, then fail if it differs from the committed
-      # one. The ui typechecks against this file, so a backend shape change
-      # that was not committed alongside it (and so never reached
-      # ui/src/api/types.ts) is caught here rather than in production.
-      - run: UPDATE_API_FIXTURES=1 cargo test -p cl-api api_shapes
+      # Regenerate the fixture while running the whole suite once (rather than
+      # a separate api_shapes run first), then fail if it differs from the
+      # committed one. The ui typechecks against the committed file, so a
+      # backend shape change that was not committed alongside it (and so never
+      # reached ui/src/api/types.ts) is caught here rather than in production.
+      - run: UPDATE_API_FIXTURES=1 cargo test --workspace
       - name: fail on api-shapes.json drift
         run: |
           git diff --exit-code -- ui/src/api/__fixtures__/api-shapes.json || {
             echo "::error::api-shapes.json is stale: run UPDATE_API_FIXTURES=1 cargo test -p cl-api api_shapes, update ui/src/api/types.ts to match, and commit"
             exit 1
           }
-      - run: cargo test --workspace
-      - uses: actions/upload-artifact@v4
-        with:
-          name: api-shapes-fixture
-          path: ui/src/api/__fixtures__/api-shapes.json
+      # The shipped examples have to stay valid, or the first thing a new user
+      # copies is broken. Built here, on the cache the tests just warmed,
+      # instead of in a job of its own with a second copy of the debug build.
+      - run: cargo build -p clouduler
+      - name: check the example configs
+        run: |
+          for cfg in examples/*.yaml; do
+            echo "== $cfg"
+            ./target/debug/clouduler --config "$cfg" check
+          done
 
   deny:
     runs-on: ubuntu-26.04
@@ -65,7 +79,6 @@ jobs:
           command: check bans advisories
 
   ui:
-    needs: rust
     runs-on: ubuntu-26.04
     defaults:
       run:
@@ -77,33 +90,12 @@ jobs:
           node-version: 20
           cache: npm
           cache-dependency-path: ui/package-lock.json
-      # Overwrite the committed fixture with the one the rust job just
-      # generated from a live backend, so the ui always typechecks against
-      # what the backend actually returns on this commit.
-      - uses: actions/download-artifact@v4
-        with:
-          name: api-shapes-fixture
-          path: ui/src/api/__fixtures__
+      # The committed fixture is what the backend returns on this commit: the
+      # rust job fails when it drifts, so there is no need to wait for that
+      # job and hand the ui a copy of it.
       - run: npm ci
       - run: npm run build
       - run: npx vitest run
-
-  examples:
-    runs-on: ubuntu-26.04
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-      - uses: mozilla-actions/sccache-action@v0.0.7
-      - run: cargo build -p clouduler
-      # The shipped examples have to stay valid, or the first thing a new user
-      # copies is broken.
-      - name: check the example configs
-        run: |
-          for cfg in examples/*.yaml; do
-            echo "== $cfg"
-            ./target/debug/clouduler --config "$cfg" check
-          done
 
   # The qemu suite boots real VMs, so it is slower and kept off the pull
   # request and push paths entirely. It runs the full suite when triggered

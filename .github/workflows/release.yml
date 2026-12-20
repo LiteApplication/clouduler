@@ -29,10 +29,15 @@ env:
   CARGO_TERM_COLOR: always
   # sccache's GitHub backend.
   SCCACHE_GHA_ENABLED: "true"
+  RUSTC_WRAPPER: sccache
 
 jobs:
   # Decides which components need a build.
   plan:
+    # The release commit is pushed together with its tag, and the tag run
+    # publishes the real release; a debug pre-release of the same commit
+    # would only duplicate it.
+    if: "github.ref_type == 'tag' || !startsWith(github.event.head_commit.message, 'release: v')"
     runs-on: ubuntu-26.04
     permissions:
       contents: read
@@ -85,10 +90,11 @@ jobs:
           cat plan.txt >> "$GITHUB_OUTPUT"
 
   # A tag is pushed together with its release commit, which touches Cargo.lock
-  # and so starts warm-release-cache.yml on master for the same sha. Wait for
-  # that run to finish saving the release cache before the tag run restores it.
-  # Never fails the release: no run found, or a failed one, just means a cold
-  # build.
+  # and so starts warm-release-cache.yml on master for the same sha. That run
+  # builds exactly the release binaries the tag run needs, so wait for it and
+  # take its binaries (run_id) rather than compiling them again. Never fails
+  # the release: no run found, or a failed one, just means the build job
+  # compiles them itself.
   wait-cache:
     needs: plan
     if: github.ref_type == 'tag' && needs.plan.outputs.build_backend == 'true'
@@ -97,10 +103,13 @@ jobs:
     permissions:
       actions: read
       contents: read
+    outputs:
+      run_id: ${{ steps.wait.outputs.run_id }}
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
       - name: wait for the master cache warm-up
+        id: wait
         run: |
           id=""
           # the run can take a little while to appear after the push
@@ -113,13 +122,18 @@ jobs:
           if [ -z "$id" ]; then echo "no warm-up run for $GITHUB_SHA, building cold"; exit 0; fi
           echo "waiting for run $id"
           gh run watch "$id" --repo "$GITHUB_REPOSITORY" --interval 20 >/dev/null || true
-          gh run view "$id" --repo "$GITHUB_REPOSITORY" --json conclusion --jq .conclusion
+          conclusion=$(gh run view "$id" --repo "$GITHUB_REPOSITORY" --json conclusion --jq .conclusion)
+          echo "warm-up conclusion: $conclusion"
+          if [ "$conclusion" = success ]; then echo "run_id=$id" >> "$GITHUB_OUTPUT"; fi
 
   build:
     needs: [plan, wait-cache]
     # wait-cache is skipped on master runs
     if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.build_backend == 'true' }}
     runs-on: ${{ matrix.runner }}
+    permissions:
+      actions: read
+      contents: read
     strategy:
       matrix:
         include:
@@ -131,7 +145,24 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # A tag whose commit was already built in release mode by
+      # warm-release-cache.yml takes that binary as is.
+      - name: take the binary the warm-up built
+        id: warm
+        if: needs.wait-cache.outputs.run_id != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p dist
+          if gh run download "${{ needs.wait-cache.outputs.run_id }}" --repo "$GITHUB_REPOSITORY" \
+              --name "warm-clouduler-${{ matrix.target }}" --dir dist; then
+            echo "hit=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "no usable warm-up binary, building"
+          fi
+
       - uses: dtolnay/rust-toolchain@stable
+        if: steps.warm.outputs.hit != 'true'
         with:
           targets: ${{ matrix.target }}
 
@@ -139,14 +170,17 @@ jobs:
       # saves from master (tags cannot read each other's caches); master keeps
       # its own debug cache.
       - uses: Swatinem/rust-cache@v2
+        if: steps.warm.outputs.hit != 'true'
         with:
           shared-key: ${{ github.ref_type == 'tag' && 'release-' || 'debug-' }}${{ matrix.target }}
           save-if: ${{ github.ref_type == 'branch' }}
 
       - uses: mozilla-actions/sccache-action@v0.0.7
+        if: steps.warm.outputs.hit != 'true'
 
       # tags: release build; master: debug build
       - name: build
+        if: steps.warm.outputs.hit != 'true'
         run: |
           if [ "$GITHUB_REF_TYPE" = tag ]; then
             cargo build --release --target ${{ matrix.target }} -p clouduler
@@ -155,6 +189,7 @@ jobs:
           fi
 
       - name: package
+        if: steps.warm.outputs.hit != 'true'
         run: |
           mkdir -p dist
           if [ "$GITHUB_REF_TYPE" = tag ]; then

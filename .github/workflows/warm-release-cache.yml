@@ -4,7 +4,9 @@ name: warm-release-cache
 # caches to the tag itself), but they can restore ones saved from master. This
 # builds the release profile on master and saves it under the key release.yml's
 # tag runs restore. It reruns when dependencies change, weekly to stay inside
-# GitHub's 7-day cache eviction, and on demand.
+# GitHub's 7-day cache eviction, and on demand. It also uploads the binaries
+# it built, which release.yml's tag run for the same commit downloads instead
+# of compiling them a second time.
 on:
   push:
     branches: [master]
@@ -16,6 +18,7 @@ on:
 env:
   CARGO_TERM_COLOR: always
   SCCACHE_GHA_ENABLED: "true"
+  RUSTC_WRAPPER: sccache
 
 jobs:
   warm:
@@ -37,3 +40,13 @@ jobs:
           shared-key: release-${{ matrix.target }}
       - uses: mozilla-actions/sccache-action@v0.0.7
       - run: cargo build --release --target ${{ matrix.target }} -p clouduler
+      # This is the binary the tag run for the same commit would build, so
+      # hand it over instead of making the tag run compile it again.
+      - run: |
+          mkdir -p dist
+          cp target/${{ matrix.target }}/release/clouduler dist/clouduler-${{ matrix.target }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: warm-clouduler-${{ matrix.target }}
+          path: dist/clouduler-${{ matrix.target }}
+          retention-days: 7

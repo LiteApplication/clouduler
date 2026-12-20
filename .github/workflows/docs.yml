@@ -3,6 +3,9 @@ name: docs
 on:
   push:
     branches: [master]
+    # Nothing outside these feeds the site (the screenshots come from the ui's
+    # mock build), so a backend-only push has nothing to republish.
+    paths: [docs/**, ui/**, .github/workflows/docs.yml]
   workflow_dispatch:
 
 permissions:
@@ -16,6 +19,9 @@ concurrency:
 
 jobs:
   build:
+    # A release commit only bumps versions; the pushes that changed the docs or
+    # the ui were published already.
+    if: "github.event_name != 'push' || !startsWith(github.event.head_commit.message, 'release: v')"
     runs-on: ubuntu-26.04
     # Debian image: playwright's --with-deps apt install runs against deb.debian.org
     # instead of the ubuntu mirrors whose DNS keeps failing on the runners.
