@@ -158,6 +158,10 @@ impl<E: SyncEngine + 'static> SyncScheduler<E> {
         let mut ticker = tokio::time::interval(self.tick);
         // Volumes last seen frozen: pushed at once on unfreeze.
         let mut was_frozen: BTreeSet<VolumeId> = BTreeSet::new();
+        // Volumes last seen on a failed local drive: when the drive is back they are scanned at
+        // once, so a stale "looks empty" verdict (or any other) is re-checked against what the
+        // recovered drive really holds, not after the next sync interval.
+        let mut was_down: BTreeSet<VolumeId> = BTreeSet::new();
 
         loop {
             ticker.tick().await;
@@ -182,7 +186,11 @@ impl<E: SyncEngine + 'static> SyncScheduler<E> {
                 }
                 // A dead local drive holds nothing worth pushing (it may be empty or corrupt).
                 if !state.drive_ok(self.registry.node(), &id.drive) {
+                    was_down.insert(id.clone());
                     continue;
+                }
+                if was_down.remove(id) {
+                    next_due.insert(id.clone(), now);
                 }
                 // Frozen for hand edits: nothing syncs out of or over it.
                 if volume.frozen.is_some() {
