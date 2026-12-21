@@ -8,6 +8,8 @@ license.workspace = true
 parking_lot.workspace = true
 cl-config.workspace = true
 
+base64.workspace = true
+hickory-proto = { workspace = true, features = ["dnssec-ring"] }
 hickory-resolver.workspace = true
 reqwest.workspace = true
 serde.workspace = true

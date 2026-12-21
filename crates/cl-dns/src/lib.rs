@@ -9,6 +9,7 @@ mod error;
 mod http;
 mod ownership;
 mod reconcile;
+mod rfc2136;
 mod txt;
 mod webhook;
 

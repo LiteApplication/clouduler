@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use crate::api::{Cloudflare, Record, RecordInput, RecordType};
 use crate::desec::Desec;
 use crate::error::{DnsError, Result};
+use crate::rfc2136::Rfc2136;
 use crate::txt::txt_plain;
 use crate::webhook::Webhook;
 
@@ -29,6 +30,7 @@ pub struct ZoneInfo {
 enum Provider {
     Desec(Desec),
     Webhook(Webhook),
+    Rfc2136(Rfc2136),
 }
 
 impl Provider {
@@ -36,6 +38,7 @@ impl Provider {
         match self {
             Provider::Desec(_) => "desec",
             Provider::Webhook(_) => "webhook",
+            Provider::Rfc2136(_) => "rfc2136",
         }
     }
 }
@@ -69,6 +72,22 @@ impl DnsClient {
         self
     }
 
+    /// Serves `zone` with RFC 2136 dynamic updates to `server`, signed with a base64 TSIG key.
+    pub fn with_rfc2136(
+        mut self,
+        zone: &str,
+        server: &str,
+        key_name: &str,
+        algorithm: &str,
+        secret: &str,
+    ) -> Result<Self> {
+        self.zones.insert(
+            zone.to_ascii_lowercase(),
+            Provider::Rfc2136(Rfc2136::new(server, key_name, algorithm, secret)?),
+        );
+        Ok(self)
+    }
+
     /// Serves `zone` through a webhook, with an optional bearer secret.
     pub fn with_webhook(mut self, zone: &str, url: &str, secret: Option<String>) -> Self {
         self.zones.insert(
@@ -99,6 +118,7 @@ impl DnsClient {
         };
         match provider {
             Provider::Desec(desec) => desec.check_zone(&key).await?,
+            Provider::Rfc2136(rfc) => rfc.check_zone(&key).await?,
             Provider::Webhook(_) => {}
         }
         Ok(format!("{}:{}", provider.kind(), key))
@@ -119,6 +139,13 @@ impl DnsClient {
                 name: zone.to_string(),
                 ..ZoneInfo::default()
             },
+            // The zone's public NS records say where the CA looks; a private zone has none, and its
+            // own primary is the only server there is to ask.
+            Provider::Rfc2136(rfc) => ZoneInfo {
+                name: zone.to_string(),
+                name_servers: Vec::new(),
+                fallback_servers: vec![rfc.server_host()],
+            },
         })
     }
 
@@ -135,6 +162,7 @@ impl DnsClient {
         let mut records = match provider {
             Provider::Desec(desec) => desec.list_records(zone, name, kind).await?,
             Provider::Webhook(hook) => hook.list_records(zone, name, kind).await?,
+            Provider::Rfc2136(rfc) => rfc.list_records(zone, name, kind).await?,
         };
         for record in &mut records {
             record.zone_id = Some(zone_id.to_string());
@@ -150,6 +178,7 @@ impl DnsClient {
         let mut created = match provider {
             Provider::Desec(desec) => desec.create_record(zone, &input).await?,
             Provider::Webhook(hook) => hook.create_record(zone, &input).await?,
+            Provider::Rfc2136(rfc) => rfc.create_record(zone, &input).await?,
         };
         created.zone_id = Some(zone_id.to_string());
         Ok(created)
@@ -171,6 +200,7 @@ impl DnsClient {
         let mut updated = match provider {
             Provider::Desec(desec) => desec.update_record(zone, record_id, &input).await?,
             Provider::Webhook(hook) => hook.update_record(zone, record_id, &input).await?,
+            Provider::Rfc2136(rfc) => rfc.update_record(zone, record_id, &input).await?,
         };
         updated.zone_id = Some(zone_id.to_string());
         Ok(updated)
@@ -183,6 +213,7 @@ impl DnsClient {
         match provider {
             Provider::Desec(desec) => desec.delete_record(zone, record_id).await,
             Provider::Webhook(hook) => hook.delete_record(zone, record_id).await,
+            Provider::Rfc2136(rfc) => rfc.delete_record(zone, record_id).await,
         }
     }
 }
