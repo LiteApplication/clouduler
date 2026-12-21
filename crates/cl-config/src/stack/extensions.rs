@@ -636,6 +636,9 @@ pub struct ServiceExtensions {
     /// this block adds secrets, configs and plain variables.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub terraform: Option<TerraformService>,
+    /// Run this service on a cron schedule: a job, or one of its actions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub schedule: Option<super::Schedule>,
 }
 
 /// `x-clouduler.terraform`: what a service's module is handed as variables.

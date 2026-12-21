@@ -103,6 +103,63 @@ impl StackFile {
         Ok(())
     }
 
+    /// `x-clouduler.schedule`: the expression and zone parse, an `action` exists, and a job
+    /// is one container that is not kept up between runs.
+    pub(super) fn validate_schedules(&self) -> Result<()> {
+        for (name, svc) in &self.services {
+            let Some(schedule) = svc.schedule() else {
+                continue;
+            };
+            let at = format!("services.{name}.x-clouduler.schedule");
+            schedule
+                .check()
+                .map_err(|e| ConfigError::invalid(at.clone(), e))?;
+            let ext = svc.x_clouduler.as_ref();
+            if let Some(action) = &schedule.action {
+                let found = ext.and_then(|e| e.actions.get(action));
+                match found {
+                    None => {
+                        return Err(ConfigError::invalid(
+                            format!("{at}.action"),
+                            format!("{name} has no action named {action:?}"),
+                        ))
+                    }
+                    Some(a) if a.standalone => {
+                        return Err(ConfigError::invalid(
+                            format!("{at}.action"),
+                            "a standalone action cannot be scheduled",
+                        ))
+                    }
+                    Some(_) => {}
+                }
+                continue;
+            }
+            let deploy = svc.deploy.as_ref();
+            let global = deploy.and_then(|d| d.mode) == Some(crate::stack::DeployMode::Global);
+            if global || deploy.and_then(|d| d.replicas).unwrap_or(1) > 1 {
+                return Err(ConfigError::invalid(
+                    format!("services.{name}.deploy"),
+                    "a scheduled job runs one container (no global mode, replicas at most 1)",
+                ));
+            }
+            if !matches!(svc.restart, None | Some(crate::stack::RestartPolicy::No)) {
+                return Err(ConfigError::invalid(
+                    format!("services.{name}.restart"),
+                    "a scheduled job runs once per tick and is not restarted: remove restart or use \"no\"",
+                ));
+            }
+            if !svc.ports.is_empty()
+                || ext.is_some_and(|e| !e.proxy.is_empty() || !e.expose.is_empty())
+            {
+                return Err(ConfigError::invalid(
+                    format!("services.{name}"),
+                    "a scheduled job is not reachable: remove ports, proxy and expose",
+                ));
+            }
+        }
+        Ok(())
+    }
+
     /// `env_file` is parsed but never injected, so a service relying on it would
     /// start without its variables. The web UI rewrites it into `environment`
     /// and secrets before the spec is sent.

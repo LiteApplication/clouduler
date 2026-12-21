@@ -37,6 +37,7 @@ impl StackFile {
         self.validate_docker_sockets()?;
         self.validate_alerts()?;
         self.validate_terraform()?;
+        self.validate_schedules()?;
         Ok(())
     }
 

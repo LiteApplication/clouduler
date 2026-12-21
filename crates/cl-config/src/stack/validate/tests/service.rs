@@ -92,3 +92,69 @@ fn expose_ports_may_be_shared_only_when_all_nodes_is_false() {
         assert!(err.to_string().contains("already published by"), "{err}");
     }
 }
+
+fn job(extra: &str) -> String {
+    format!(
+        "services:\n  j:\n    image: x\n    x-clouduler:\n      schedule:\n        cron: \"0 3 * * *\"\n{extra}"
+    )
+}
+
+#[test]
+fn a_schedule_makes_a_job_and_an_action_schedule_does_not() {
+    let f = StackFile::parse(&job("")).unwrap();
+    assert!(f.services["j"].is_job());
+    let raw = "services:\n  a:\n    image: x\n    x-clouduler:\n      actions:\n        Ping:\n          cmd: echo hi\n      schedule:\n        cron: \"@daily\"\n        action: Ping\n        timezone: Europe/Paris\n        timeout: 5m\n        catchup: 1h\n";
+    let f = StackFile::parse(raw).unwrap();
+    assert!(!f.services["a"].is_job());
+    assert!(f.services["a"].schedule().is_some());
+}
+
+#[test]
+fn a_bad_schedule_is_refused_with_its_path() {
+    let err = StackFile::parse(&job("        timezone: Mars/Base\n")).unwrap_err();
+    assert!(err.to_string().contains("services.j.x-clouduler.schedule"));
+    let err = StackFile::parse(&job("        catchup: 1s\n")).unwrap_err();
+    assert!(err.to_string().contains("catchup"));
+    let raw = "services:\n  a:\n    image: x\n    x-clouduler:\n      schedule:\n        cron: \"* * * *\"\n";
+    assert!(StackFile::parse(raw).is_err());
+    let err = StackFile::parse(&job("        bogus: 1\n")).unwrap_err();
+    assert!(err.to_string().contains("bogus"));
+}
+
+#[test]
+fn a_scheduled_action_must_exist_and_not_be_standalone() {
+    let raw = "services:\n  a:\n    image: x\n    x-clouduler:\n      schedule:\n        cron: \"@daily\"\n        action: Nope\n";
+    assert!(StackFile::parse(raw)
+        .unwrap_err()
+        .to_string()
+        .contains("no action named"));
+    let raw = "services:\n  a:\n    image: x\n    x-clouduler:\n      actions:\n        Run:\n          cmd: echo\n          standalone: true\n      schedule:\n        cron: \"@daily\"\n        action: Run\n";
+    assert!(StackFile::parse(raw)
+        .unwrap_err()
+        .to_string()
+        .contains("standalone"));
+}
+
+#[test]
+fn a_job_runs_one_unrestarted_unreachable_container() {
+    let err = StackFile::parse(
+        "services:\n  j:\n    image: x\n    deploy:\n      replicas: 2\n    x-clouduler:\n      schedule:\n        cron: \"@daily\"\n",
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("services.j.deploy"));
+    let err = StackFile::parse(
+        "services:\n  j:\n    image: x\n    restart: always\n    x-clouduler:\n      schedule:\n        cron: \"@daily\"\n",
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("services.j.restart"));
+    let err = StackFile::parse(
+        "services:\n  j:\n    image: x\n    ports: [\"80:80\"]\n    x-clouduler:\n      schedule:\n        cron: \"@daily\"\n",
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("not reachable"));
+    assert!(StackFile::parse(&job("")).is_ok());
+    assert!(StackFile::parse(
+        "services:\n  j:\n    image: x\n    restart: \"no\"\n    x-clouduler:\n      schedule:\n        cron: \"@daily\"\n"
+    )
+    .is_ok());
+}

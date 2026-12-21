@@ -13,6 +13,7 @@ mod healthcheck;
 mod objects;
 mod port;
 mod requirements;
+mod schedule;
 mod validate;
 mod volume;
 
@@ -36,6 +37,9 @@ pub use healthcheck::{Healthcheck, HealthcheckTest};
 pub use objects::{ObjectRef, SECRET_DIR};
 pub use port::{PortMapping, PortRange, Protocol, PublishMode};
 pub use requirements::{BoundPort, GpuRequirement, StackRequirements};
+pub use schedule::{
+    Compiled as CompiledSchedule, Schedule, DEFAULT_JOB_CATCHUP, DEFAULT_JOB_TIMEOUT,
+};
 pub use validate::validate_stack_name;
 pub use volume::{TmpfsOptions, VolumeMount};
 
