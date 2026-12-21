@@ -190,6 +190,20 @@
     {
       "category": "workloads",
       "effective_severity": "warning",
+      "key": "job.failed",
+      "note": "",
+      "override": null,
+      "routes": [
+        "in-app"
+      ],
+      "severity": "warning",
+      "stack_scoped": true,
+      "stateful": true,
+      "title": "A scheduled job failed"
+    },
+    {
+      "category": "workloads",
+      "effective_severity": "warning",
       "key": "instance.unhealthy",
       "note": "",
       "override": null,
@@ -1288,6 +1302,7 @@
     "image_checks": {},
     "image_checks_at": 0,
     "instance_updates": {},
+    "jobs": {},
     "nodes": {
       "n0": {
         "arch": "",

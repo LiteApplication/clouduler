@@ -86,6 +86,8 @@ pub(super) const STATE_PULLING: &str = "pulling";
 pub(super) const STATE_WAITING: &str = "waiting";
 pub(super) const STATE_PENDING_PLACEMENT: &str = "pending_placement";
 pub(super) const STATE_UNKNOWN: &str = "unknown";
+/// A scheduled job between runs: nothing is meant to be running.
+pub(super) const STATE_IDLE: &str = "idle";
 
 pub(super) fn internal_summary_path(instance: &InstanceId) -> String {
     format!("/api/instances/internal/{instance}/summary")
@@ -187,6 +189,16 @@ pub(super) async fn summarize_local(
         }
     };
 
+    // A job's container is only there for its runs; between them it is idle, not stopped or crashed.
+    let instance_state = if local
+        && matches!(instance_state, STATE_STOPPED | STATE_EXITED)
+        && is_job(cluster_state, &assignment.instance)
+    {
+        STATE_IDLE
+    } else {
+        instance_state
+    };
+
     let migration_sync = assignment.migration.as_ref().and_then(|_| {
         state
             .migration_sync
@@ -263,6 +275,17 @@ pub(super) async fn summarize_local(
             .get(&assignment.instance)
             .map_or(0, |m| m.len() as u32),
     }
+}
+
+fn is_job(state: &cl_raft::ClusterState, instance: &InstanceId) -> bool {
+    state
+        .stacks
+        .get(&instance.stack)
+        // Parsing every stack for every summary would be wasteful: most have no schedule.
+        .filter(|s| s.spec.contains("schedule"))
+        .and_then(|s| cl_config::StackFile::parse(&s.spec).ok())
+        .and_then(|f| f.services.get(&instance.service).map(|s| s.is_job()))
+        .unwrap_or(false)
 }
 
 /// Keyed `stack.service`: one route load balances all replicas of a service.

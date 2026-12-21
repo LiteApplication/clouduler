@@ -98,6 +98,8 @@ pub const EVENTS: &[EventDef] = events! {
         "Container killed for using too much memory", "Critical if it happens 3 times within an hour";
     "instance.exited", Workloads, Warning, stateful, stack,
         "Container not in its desired state", "";
+    "job.failed", Workloads, Warning, stateful, stack,
+        "A scheduled job failed", "";
     "instance.unhealthy", Workloads, Warning, stateful, stack,
         "Container failing its healthcheck", "";
     "instance.unplaceable", Workloads, Warning, stateful, stack,

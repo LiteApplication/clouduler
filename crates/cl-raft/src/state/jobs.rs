@@ -207,6 +207,14 @@ impl ClusterState {
             .ok_or_else(|| format!("{stack}.{service} has no run {id}"))
     }
 
+    /// The instance that runs a scheduled service: its lowest numbered one.
+    pub fn job_runner(&self, stack: &str, service: &str) -> Option<&Assignment> {
+        self.assignments
+            .values()
+            .filter(|a| a.instance.stack == stack && a.instance.service == service)
+            .min_by_key(|a| a.instance.index)
+    }
+
     /// The scheduled job of an instance, when it has run before.
     pub fn job_of(&self, instance: &InstanceId) -> Option<&JobState> {
         self.jobs.get(&job_key(&instance.stack, &instance.service))

@@ -37,6 +37,7 @@ const DERIVED: &[&str] = &[
     "restore.failed",
     "backup.failed",
     "backup.overdue",
+    "job.failed",
     "cert.expiring",
     "cert.issuance_failed",
     "dns.reconcile_failed",
@@ -163,6 +164,7 @@ pub(crate) fn derive(
         from_problem(&mut b, state, &p);
     }
     backups(&mut b, state, now);
+    jobs(&mut b, state);
     restores(&mut b, state, now);
     certs(&mut b, state, now, settings);
     for stack in &state.prioritized {
@@ -488,6 +490,34 @@ fn backups(b: &mut Builder, state: &ClusterState, now: i64) {
     }
 }
 
+/// A scheduled job whose latest finished run failed stays open until a run succeeds.
+fn jobs(b: &mut Builder, state: &ClusterState) {
+    for (key, job) in &state.jobs {
+        let Some(latest) = job.latest_finished() else {
+            continue;
+        };
+        if latest.status != cl_raft::state::JobRunStatus::Failed {
+            continue;
+        }
+        let Some((stack, _)) = key.split_once('.') else {
+            continue;
+        };
+        let mut o = base(
+            "job.failed",
+            key,
+            format!("Scheduled job {key} failed"),
+            if latest.message.is_empty() {
+                "the run failed".to_string()
+            } else {
+                latest.message.clone()
+            },
+        );
+        o.stack = Some(stack.to_string());
+        o.links = vec![link("Open stack", format!("/stacks/{stack}"))];
+        b.add(o);
+    }
+}
+
 fn restores(b: &mut Builder, state: &ClusterState, now: i64) {
     for r in state.restore_requests.values() {
         if let RestoreStatus::Failed { error } = &r.status {
@@ -791,6 +821,41 @@ mod tests {
             get("critical.example.com").unwrap().severity,
             AlertSeverity::Critical
         );
+    }
+
+    #[test]
+    fn a_failed_scheduled_job_alerts_until_a_run_succeeds() {
+        use cl_raft::state::{JobRunStatus, JobState};
+        let run = |id: u64, status: JobRunStatus| cl_raft::state::JobRun {
+            id,
+            trigger: cl_raft::state::JobTrigger::Schedule,
+            scheduled_at: 0,
+            node: "n1".into(),
+            status,
+            queued_at: 0,
+            started_at: None,
+            finished_at: Some(10),
+            exit_code: Some(1),
+            message: "exit 1".into(),
+        };
+        let mut st = ClusterState::default();
+        st.jobs.insert(
+            "s.j".into(),
+            JobState {
+                runs: vec![run(1, JobRunStatus::Failed)],
+                ..Default::default()
+            },
+        );
+        let s = AlertSettings::default();
+        let d = derive(&st, &[], 100, &s);
+        assert_eq!(d.observed.len(), 1);
+        assert_eq!(d.observed[0].event, "job.failed");
+        st.jobs
+            .get_mut("s.j")
+            .unwrap()
+            .runs
+            .insert(0, run(2, JobRunStatus::Succeeded));
+        assert!(derive(&st, &[], 100, &s).observed.is_empty());
     }
 
     #[test]

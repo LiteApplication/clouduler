@@ -9,6 +9,7 @@ pub mod drives;
 pub mod git_backup;
 pub mod images;
 pub mod instances;
+pub mod jobs;
 pub mod key_distribution;
 pub mod links;
 pub mod nodes;
@@ -77,6 +78,7 @@ pub fn router() -> Router<AppState> {
         .merge(links::router())
         .merge(nodes::router())
         .merge(stacks::router())
+        .merge(jobs::router())
         .merge(terraform::router())
         .merge(instances::router())
         .merge(objects::router())

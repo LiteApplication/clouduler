@@ -53,19 +53,6 @@ fn scheduled(state: &ClusterState) -> Vec<(String, String, cl_config::Schedule)>
     out
 }
 
-/// The instance a scheduled service runs on: its lowest numbered one that the cluster wants up.
-fn runner_of<'a>(
-    state: &'a ClusterState,
-    stack: &str,
-    service: &str,
-) -> Option<&'a cl_raft::Assignment> {
-    state
-        .assignments
-        .values()
-        .filter(|a| a.instance.stack == stack && a.instance.service == service)
-        .min_by_key(|a| a.instance.index)
-}
-
 /// What the leader submits now: claims for due ticks, failures for runs nobody is minding, and
 /// cleanup for jobs whose schedule is gone.
 pub(crate) fn leader_requests(state: &ClusterState, now: i64) -> Vec<Request> {
@@ -75,7 +62,7 @@ pub(crate) fn leader_requests(state: &ClusterState, now: i64) -> Vec<Request> {
         let Ok(compiled) = schedule.compile() else {
             continue;
         };
-        let Some(assignment) = runner_of(state, stack, service) else {
+        let Some(assignment) = state.job_runner(stack, service) else {
             continue;
         };
         // A stopped stack does not run its schedule; it resumes with the next tick.
@@ -255,7 +242,7 @@ async fn run_actions(
                 .await;
             continue;
         };
-        let Some(instance) = runner_of(state, stack, service).map(|a| a.instance.clone()) else {
+        let Some(instance) = state.job_runner(stack, service).map(|a| a.instance.clone()) else {
             continue;
         };
         in_flight.lock().insert(flight.clone());
