@@ -4,7 +4,7 @@ import { CheckOption } from '../../../ds';
 import { Icon } from '../../../components/Icon';
 import { RememberedIps } from '../RememberedIps';
 import { CheckboxField, DurationField, SelectField, TextField } from '../../../components/FormFields';
-import { addressedNodesOn, isManaged, managedPortalError } from '../../../lib/managedNetwork';
+import { managedPortalError } from '../../../lib/managedNetwork';
 import type { SectionProps } from './types';
 import { ClientSecretForm } from './Auth';
 
@@ -75,7 +75,6 @@ export function ServiceLoginSection({ draft, setDraft, disabled }: SectionProps)
         label="Enable service login"
         value={a != null}
         onChange={(enabled) => setAuth(enabled ? { ...DEFAULT_SERVICE_LOGIN } : null)}
-        help="Registers a login portal on each listed network. Apps with the authenticated route middleware send visitors there, and only let in people in an allowed group."
         configKey="proxy.auth"
         disabled={disabled}
       />
@@ -89,7 +88,6 @@ export function ServiceLoginSection({ draft, setDraft, disabled }: SectionProps)
               value={a.remember_ip_ttl ?? '30d'}
               onChange={(remember_ip_ttl) => patch({ remember_ip_ttl })}
               hint="e.g. 30d"
-              help="On the networks ticked above, a visitor can save their IP address after logging in; that address then skips the login until this long has passed. Only offered to visitors whose address is inside the network, and anyone behind a shared address (a router doing NAT) is let in too."
               configKey="proxy.auth.remember_ip_ttl"
               disabled={disabled}
             />
@@ -100,7 +98,6 @@ export function ServiceLoginSection({ draft, setDraft, disabled }: SectionProps)
             value={a.host}
             onChange={(host) => patch({ host })}
             hint="e.g. login"
-            help="The hostname label of the login portal. It is combined with the DNS domain of every network listed below."
             configKey="proxy.auth.host"
             disabled={disabled}
           />
@@ -110,31 +107,22 @@ export function ServiceLoginSection({ draft, setDraft, disabled }: SectionProps)
               label="Proxy the portal through Cloudflare"
               value={!!a.cloudflare_proxy}
               onChange={(cloudflare_proxy) => patch({ cloudflare_proxy })}
-              help="Only public networks are affected. The portal host is a single name, so the whole portal is either proxied or not; another route or redirect on the same hostname that leaves its own Cloudflare proxy off keeps the record DNS-only."
               configKey="proxy.auth.cloudflare_proxy"
               disabled={disabled}
             />
           )}
           <div className="field">
             <label>Networks</label>
-            <span className="field-hint">
-              Networks that offer the login. Visitors log in once per network. An app can only require login on a listed
-              network.
-            </span>
             {nets.length === 0 && <p className="muted">No networks are defined yet.</p>}
             {nets.map(([name, net]) => {
               const hasDomain = !!net.domain;
               const checked = a.networks.includes(name);
               const portalErr = managedPortalError(draft, name, 'the login page');
-              const managedNote = isManaged(net) && !portalErr
-                ? `served from the nodes that list it (${addressedNodesOn(draft, name).join(', ')}); only the client DNS server resolves it, never public DNS`
-                : null;
               return (
                 <div key={name}>
                   <CheckOption
                     checked={checked}
                     disabled={disabled || (!hasDomain && !checked) || (!!portalErr && !checked)}
-                    hint={(!hasDomain && '(no DNS domain, set one on the Networks page)') || (portalErr && '(managed network: no node lists it)') || (managedNote && `(${managedNote})`)}
                     onChange={(on) =>
                       patch({
                         networks: on ? [...a.networks, name] : a.networks.filter((n) => n !== name),
@@ -197,7 +185,6 @@ export function ServiceLoginSection({ draft, setDraft, disabled }: SectionProps)
             value={a.issuer}
             onChange={(issuer) => patch({ issuer })}
             hint="https://…"
-            help="The base URL of the identity provider used to log your apps' visitors in. Must be https. Discovery is fetched from <issuer>/.well-known/openid-configuration."
             configKey="proxy.auth.issuer"
             disabled={disabled}
           />
@@ -206,7 +193,6 @@ export function ServiceLoginSection({ draft, setDraft, disabled }: SectionProps)
             label="Client ID"
             value={a.client_id}
             onChange={(client_id) => patch({ client_id })}
-            help="The client/application ID registered for the service login, separate from the one used for the dashboard."
             configKey="proxy.auth.client_id"
             disabled={disabled}
           />
@@ -216,7 +202,6 @@ export function ServiceLoginSection({ draft, setDraft, disabled }: SectionProps)
             load={() => api.proxyAuthClientSecret()}
             save={(v) => api.setProxyAuthClientSecret(v)}
             placeholder="Service login client secret"
-            help="The client secret of the service login client. Stored separately from the dashboard sign-in secret."
           />
           <TextField
             id="svclogin-scopes"
@@ -224,7 +209,6 @@ export function ServiceLoginSection({ draft, setDraft, disabled }: SectionProps)
             value={a.scopes.join(' ')}
             onChange={(v) => patch({ scopes: v.split(/[\s,]+/).filter(Boolean) })}
             hint="Space separated, e.g. openid profile groups"
-            help="OIDC scopes requested at login. openid is required; groups is usually needed for the groups claim."
             configKey="proxy.auth.scopes"
             disabled={disabled}
           />
@@ -239,7 +223,6 @@ export function ServiceLoginSection({ draft, setDraft, disabled }: SectionProps)
             value={a.groups_claim}
             onChange={(groups_claim) => patch({ groups_claim })}
             hint="e.g. groups"
-            help="Name of the token claim listing the visitor's groups, used by a route's group restriction."
             configKey="proxy.auth.groups_claim"
             disabled={disabled}
           />
@@ -249,7 +232,6 @@ export function ServiceLoginSection({ draft, setDraft, disabled }: SectionProps)
             value={a.username_claim}
             onChange={(username_claim) => patch({ username_claim })}
             hint="e.g. preferred_username"
-            help="Name of the claim holding the visitor's username, passed to apps."
             configKey="proxy.auth.username_claim"
             disabled={disabled}
           />
@@ -259,7 +241,6 @@ export function ServiceLoginSection({ draft, setDraft, disabled }: SectionProps)
             value={a.session_ttl}
             onChange={(session_ttl) => patch({ session_ttl })}
             hint="e.g. 12h"
-            help="How long a visitor stays logged in to your apps before logging in again."
             configKey="proxy.auth.session_ttl"
             disabled={disabled}
           />

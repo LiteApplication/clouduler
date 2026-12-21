@@ -91,8 +91,7 @@ export function SettingsUpdate() {
 
       <Panel title="Release source" actions={githubToken?.configured && <Tag tone="ok">GitHub token set</Tag>}>
         <p className="cl-sm cl-muted">
-          Point Clouduler at a GitHub repo to track its latest release, or at one release to pin it. Each node downloads
-          its own binary directly.
+          Track a GitHub repo's latest release, or pin one release.
         </p>
         <TextField
           label="Repository"
@@ -136,14 +135,10 @@ export function SettingsUpdate() {
       {repo && (
         <Panel title="Release signing keys" actions={<Tag tone={repo.release_public_key || repo.prerelease_public_key ? 'warn' : 'ok'}>{repo.release_public_key || repo.prerelease_public_key ? 'custom key' : 'built-in keys'}</Tag>}>
           <p className="cl-sm cl-muted">
-            Every release is verified against a minisign signature of its manifest, and unsigned releases are refused. Stable releases
-            are checked with the release key, pre-releases with a separate pre-release key. Leave a field empty to trust the key built
-            into this binary, or paste another minisign public key (for example your fork's).
+            Releases must carry a valid minisign signature. Leave a field empty to use the key built into this binary.
           </p>
           <p className="cl-sm cl-muted">
-            To print a public key, run <code>cat ~/.minisign/clouduler.pub</code> on the signing machine, or{' '}
-            <code>minisign -R -s ~/.minisign/clouduler.key -p /dev/stdout</code> to derive it from the secret key; paste the line
-            starting with <code>RWQ</code>.
+            Paste the public key line starting with <code>RWQ</code>.
           </p>
           <TextField
             label="Release public key"
@@ -193,9 +188,7 @@ export function SettingsUpdate() {
             </Banner>
           )}
           <p className="cl-sm cl-muted">
-            Insecure. When on, a missing or invalid signature is logged and shown on the Updates page as a warning, and the update
-            goes ahead using the hashes in the manifest (or, for a release without a manifest, only checking that nodes downloaded
-            the same bytes). Leave it off unless you know why a release is unsigned.
+            Insecure. Installs releases even when the signature is missing or invalid, with a warning on the Updates page.
           </p>
           {isAdmin && (
             <Button
@@ -224,8 +217,7 @@ export function SettingsUpdate() {
       {repo && (
         <Panel title="Automatic checks" actions={<Tag tone={checking ? 'ok' : undefined}>{checking ? 'on' : 'off'}</Tag>}>
           <p className="cl-sm cl-muted">
-            The leader looks up the latest release every {repo.check_interval ?? '24h'} and records it, so a new
-            version shows up here without anyone asking. Nothing is installed automatically.
+            Checks for a new release every {repo.check_interval ?? '24h'}. Nothing is installed automatically.
           </p>
           {check && (
             <p className="cl-sm cl-muted">
@@ -270,9 +262,7 @@ export function SettingsUpdate() {
       {repo && (
         <Panel title="Pre-releases" actions={<Tag tone={repo.prereleases ? 'warn' : undefined}>{repo.prereleases ? 'on' : 'off'}</Tag>}>
           <p className="cl-sm cl-muted">
-            Discouraged. When on, Clouduler follows every push to master instead of the latest stable release: unoptimised
-            debug builds that may be broken, and that cannot be told apart from the release they are based on by version
-            number. Pre-releases are also listed as rollback targets. A release source pinned to one tag is not affected.
+            Discouraged. Follows every push to master (unoptimised builds that may be broken) instead of the latest stable release.
           </p>
           {isAdmin && (
             <Button
@@ -310,7 +300,7 @@ function UpdateModeChoice({ steps, onChange }: { steps: string[]; onChange: (m: 
   return (
     <div className="stack">
       <p className="cl-sm cl-muted">
-        Updates go through the last patch of each minor series first. Nodes download each release, then restart one at a time.
+        Updates go through the last patch of each minor series first.
       </p>
       <label className="li">
         <input type="radio" name="update-mode" checked={mode === 'all'} onChange={() => pick('all')} />

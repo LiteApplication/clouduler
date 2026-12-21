@@ -58,26 +58,24 @@ export function TimingPanel({ settings, reload }: { settings: AlertSettingsRespo
     <Panel title="Timing and limits" actions={<Button variant="primary" icon="check" loading={saving} disabled={!dirty} onClick={save}>Save</Button>}>
       <Toggle
         label="Send notifications"
-        help="Off keeps the in-app feed but sends nothing to any destination."
         checked={d.enabled}
         onChange={(enabled) => set({ enabled })}
       />
       <div className="grid grid--3" style={{ gap: 12 }}>
         <TextField label="Warning debounce" mono value={d.warning_debounce} error={e.debounce} hint="e.g. 5m"
-          help="A warning is sent once it has lasted this long." onChange={(x) => set({ warning_debounce: x.target.value })} />
+ onChange={(x) => set({ warning_debounce: x.target.value })} />
         <TextField label="Daily digest at" mono value={d.digest_at} error={e.digest} hint="HH:MM"
-          help="Info alerts are bundled into one message sent at this time." onChange={(x) => set({ digest_at: x.target.value })} />
-        <TextField label="Time zone" mono value={d.timezone ?? ''} placeholder="Europe/Paris" help="Digest time is read in this zone. Empty uses the leader's." onChange={(x) => set({ timezone: x.target.value })} />
+ onChange={(x) => set({ digest_at: x.target.value })} />
+        <TextField label="Time zone" mono value={d.timezone ?? ''} placeholder="Europe/Paris" onChange={(x) => set({ timezone: x.target.value })} />
         <TextField label="Keep history for" mono value={d.retention} error={e.retention} hint="e.g. 7d"
-          help="Resolved and one-shot alerts stay in the feed this long." onChange={(x) => set({ retention: x.target.value })} />
-        <TextField label="Public URL" mono value={d.public_url ?? ''} error={e.url} placeholder="https://clouduler.example.com" help="Base of the links in messages. Empty uses the cluster's web address." onChange={(x) => set({ public_url: x.target.value })} />
+ onChange={(x) => set({ retention: x.target.value })} />
+        <TextField label="Public URL" mono value={d.public_url ?? ''} error={e.url} placeholder="https://clouduler.example.com" onChange={(x) => set({ public_url: x.target.value })} />
       </div>
       <div className="grid" style={{ gap: 12 }}>
-        <Toggle label="Notify again when an alert gets worse" help="A warning that turns critical sends a new message." checked={d.renotify_on_escalation} onChange={(v) => set({ renotify_on_escalation: v })} />
-        <Toggle label="Tell me when it is resolved" help="Sent to the destinations that heard about it opening." checked={d.notify_resolved} onChange={(v) => set({ notify_resolved: v })} />
+        <Toggle label="Notify again when an alert gets worse" checked={d.renotify_on_escalation} onChange={(v) => set({ renotify_on_escalation: v })} />
+        <Toggle label="Tell me when it is resolved" checked={d.notify_resolved} onChange={(v) => set({ notify_resolved: v })} />
         <Toggle
           label="Display warnings during debounce"
-          help="Show warnings immediately in the in-app feed, but delete them if they resolve before the debounce expires."
           checked={d.display_pending_warnings ?? false}
           onChange={(v) => set({ display_pending_warnings: v })}
         />

@@ -17,7 +17,6 @@ export function SecretsSection({ draft, setDraft, disabled }: SectionProps) {
         label="Create the cluster key if missing"
         value={s.generate_if_missing}
         onChange={(generate_if_missing) => set({ generate_if_missing })}
-        help="Cluster-wide default for whether a node may create the secret-sealing key if it doesn't have one yet. Each node can override this under its own Nodes page card, e.g. to forbid it on a node joining an existing cluster."
         configKey="secrets.generate_if_missing"
         disabled={disabled}
       />

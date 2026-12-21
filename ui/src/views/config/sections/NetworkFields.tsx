@@ -3,7 +3,7 @@ import { parseDocument } from 'yaml';
 import { useClusterState } from '../../../state/store';
 import { api, ApiError, encodeText } from '../../../api/client';
 import type { ClusterConfig, ContainerDns, ContainerNetwork, ContainerOpenPort, ManagedOpenPort, EgressFallback, InterfaceAddress, OpenPort, PortProtocol } from '../../../api/types';
-import { CheckOption, HelpTip, useConfirm } from '../../../ds';
+import { CheckOption, useConfirm } from '../../../ds';
 import { Icon } from '../../../components/Icon';
 import { CheckboxField, IpField, PortField, SelectField, TextField } from '../../../components/FormFields';
 
@@ -71,7 +71,6 @@ function ListField({
   items,
   onChange,
   placeholder,
-  help,
   configKey,
   disabled,
 }: {
@@ -80,7 +79,6 @@ function ListField({
   items: string[];
   onChange: (items: string[]) => void;
   placeholder?: string;
-  help?: string;
   configKey?: string;
   disabled: boolean;
 }) {
@@ -95,7 +93,6 @@ function ListField({
         onChange(splitList(t));
       }}
       hint={placeholder}
-      help={help}
       configKey={configKey}
       disabled={disabled}
     />
@@ -125,7 +122,6 @@ export function ContainerDnsEditor({
         items={servers}
         onChange={(s) => commit({ servers: s, domains })}
         placeholder="Comma separated, e.g. 192.168.102.2, 192.168.76.2"
-        help="Resolvers behind the router that answer for the domains below, asked in order. They are queried from the cluster's nodes, so a node of the hosts above must reach them. Leave both fields empty to use the host resolvers for everything."
         configKey={`networks.${name}.container.dns.servers`}
         disabled={disabled}
       />
@@ -135,7 +131,6 @@ export function ContainerDnsEditor({
         items={domains}
         onChange={(d) => commit({ servers, domains: d })}
         placeholder="Comma separated, e.g. priv.example.net"
-        help="Names under these domains (and the domains themselves) are resolved through the DNS servers instead of the host resolvers, for every container. Lowercase, no trailing dot; a domain can belong to one network only. Setting servers needs at least one domain, and the other way round."
         configKey={`networks.${name}.container.dns.domains`}
         disabled={disabled}
       />
@@ -174,7 +169,6 @@ export function ContainerNetworkForm({
           { value: '', label: '(choose a stack)' },
           ...Array.from(new Set([...stackNames, ...(value.stack ? [value.stack] : [])])).map((s) => ({ value: s, label: s })),
         ]}
-        help="The stack containing the router service. It may be deployed after the network; until then the network just reports the router as missing."
         configKey={`networks.${name}.container.stack`}
         disabled={disabled}
       />
@@ -188,7 +182,6 @@ export function ContainerNetworkForm({
             { value: '', label: '(choose a service)' },
             ...Array.from(new Set([...services, ...(value.service ? [value.service] : [])])).map((s) => ({ value: s, label: s })),
           ]}
-          help="The service inside the router stack that forwards the traffic. It must run a single replica."
           configKey={`networks.${name}.container.service`}
           disabled={disabled}
         />
@@ -198,7 +191,6 @@ export function ContainerNetworkForm({
           label="Router service"
           value={value.service}
           onChange={(service) => set({ service })}
-          help="The service inside the router stack that forwards the traffic. It must run a single replica."
           configKey={`networks.${name}.container.service`}
           disabled={disabled}
         />
@@ -213,7 +205,6 @@ export function ContainerNetworkForm({
       />
       <OpenPortsEditor
         idPrefix={`net-${name}-container`}
-        hint="Host ports the router side may connect to. The target port is where the traffic is forwarded (default: the same port)."
         ports={value.open_ports ?? []}
         onChange={(open_ports) => set({ open_ports })}
         disabled={disabled}
@@ -224,7 +215,6 @@ export function ContainerNetworkForm({
         label="Let the router reach the reverse proxy (80/443)"
         value={value.proxy ?? false}
         onChange={(proxy) => set({ proxy })}
-        help="When on, the router side can reach the reverse proxy on ports 80 and 443 of the node it connects through."
         configKey={`networks.${name}.container.proxy`}
         disabled={disabled}
       />
@@ -281,11 +271,6 @@ export function ManagedOpenPortsEditor({
     <div className="field">
       <div className="fld__head">
         <label>Open ports</label>
-        <HelpTip label="Open ports">
-          Ports exposed on the node address of the node that holds the container of the named stack and service, forwarded to the
-          container (to the target port when set). Raw ports are reached through DNS pointing at that node, so a client's network
-          must reach it. Nothing else of the network is reachable from outside; stopped containers expose nothing.
-        </HelpTip>
       </div>
       {ports.length === 0 && <p className="field-hint">No open ports.</p>}
       {ports.map((p) => (
@@ -341,7 +326,6 @@ export function ManagedOpenPortsEditor({
  *  in (public) or a VPN tunnel's far end forwarding them back (wireguard). */
 export function OpenPortsEditor({
   idPrefix,
-  hint,
   ports,
   onChange,
   disabled,
@@ -350,7 +334,6 @@ export function OpenPortsEditor({
   onOpenAllChange,
 }: {
   idPrefix: string;
-  hint: string;
   ports: ContainerOpenPort[];
   onChange: (ports: ContainerOpenPort[]) => void;
   disabled: boolean;
@@ -387,7 +370,6 @@ export function OpenPortsEditor({
           label="All ports open"
           value
           onChange={onOpenAllChange}
-          help="Every port and protocol counts as open on this node, so a raw port a stack exposes on this network can be placed here regardless of the list. Turn it off to list ports individually."
           disabled={disabled}
         />
       </div>
@@ -402,13 +384,11 @@ export function OpenPortsEditor({
           label="All ports open"
           value={false}
           onChange={onOpenAllChange}
-          help="Every port and protocol counts as open on this node, so a raw port a stack exposes on this network can be placed here regardless of the list. Turn it off to list ports individually."
           disabled={disabled}
         />
       )}
       <div className="fld__head">
         <label>Open ports</label>
-        <HelpTip label="Open ports">{hint}</HelpTip>
       </div>
       {ports.map((p) => (
         <div key={`${p.protocol}-${p.port}`} className="flex-row" style={{ gap: 8, marginBottom: 4 }}>
@@ -544,10 +524,6 @@ export function EgressInterfaceField({
       <div className="field">
         <div className="fld__head">
           <label htmlFor={`node-${nodeName}-${netName}-iface`}>Interface</label>
-          <HelpTip label="Interface">
-            The host interface this node's outbound traffic on this network leaves through, e.g. a VPN tunnel or the
-            node's WAN interface. Must already exist on the node; clouduler does not bring it up.
-          </HelpTip>
         </div>
         <input
           id={`node-${nodeName}-${netName}-iface`}
@@ -569,7 +545,6 @@ export function EgressInterfaceField({
         label="Use a backup interface"
         value={fallbackEnabled}
         onChange={toggleFallback}
-        help="If this node cannot reach an IP through the interface above for one reconcile tick, route this network out a second interface instead until the first one answers again."
         disabled={disabled}
       />
       {fallbackEnabled && (
@@ -592,7 +567,6 @@ export function EgressInterfaceField({
             value={addr.fallback?.health_check_ip ?? ''}
             onChange={(v) => updateFallback({ health_check_ip: v })}
             hint="e.g. 1.1.1.1"
-            help="Checked by pinging it out the primary interface, once per reconcile tick. Pick something reliably up, e.g. 1.1.1.1."
             disabled={disabled}
           />
         </>
@@ -682,7 +656,6 @@ export function WireguardAddressField({
         )}
         <OpenPortsEditor
           idPrefix={`node-${nodeName}-${netName}`}
-          hint="Ports the tunnel's far end forwards back to this node, e.g. a VPN provider's port forwarding feature. A raw port a stack exposes on this network only ever schedules onto a node that lists it."
           ports={addr.open_ports}
           onChange={(open_ports) => onChange({ ...addr, open_ports })}
           openAll={!!addr.open_all}

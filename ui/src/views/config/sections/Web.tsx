@@ -12,7 +12,6 @@ export function WebSection({ draft, setDraft, disabled }: SectionProps) {
         value={draft.web.address}
         onChange={(address) => setDraft({ ...draft, web: { ...draft.web, address } })}
         hint="Bare label or full hostname."
-        help="A bare label gets the network's domain appended."
         configKey="web.address"
         disabled={disabled}
       />
@@ -25,7 +24,6 @@ export function WebSection({ draft, setDraft, disabled }: SectionProps) {
           value: n,
           label: n,
         }))}
-        help="Picks which node address the dashboard's DNS record points at, and whose domain the Address label is qualified with. Doesn't restrict which hostname you can use. A managed network works when at least one node lists it: only those nodes answer, using their node address there, so it opens from clients whose network may reach the managed network."
         configKey="web.network"
         disabled={disabled}
       />
@@ -39,7 +37,6 @@ export function WebSection({ draft, setDraft, disabled }: SectionProps) {
         label="Direct HTTPS port"
         value={draft.web.port}
         onChange={(port) => setDraft({ ...draft, web: { ...draft.web, port } })}
-        help="Always listening, even when the dashboard is also published through the proxy. This is the way back in if the proxy cannot bind its ports."
         configKey="web.port"
         disabled={disabled}
       />
@@ -48,7 +45,6 @@ export function WebSection({ draft, setDraft, disabled }: SectionProps) {
         label="Also publish through the proxy"
         value={draft.web.through_proxy}
         onChange={(through_proxy) => setDraft({ ...draft, web: { ...draft.web, through_proxy } })}
-        help="Serves it on the standard HTTPS port with the same Let's Encrypt certificate and Cloudflare record as any other route."
         configKey="web.through_proxy"
         disabled={disabled || !draft.proxy.enabled}
       />
@@ -58,7 +54,6 @@ export function WebSection({ draft, setDraft, disabled }: SectionProps) {
           label="Proxy backend port"
           value={draft.web.backend_port}
           onChange={(backend_port) => setDraft({ ...draft, web: { ...draft.web, backend_port } })}
-          help="Loopback only, plain HTTP, reachable only by this node's proxy. Must differ from every other port here."
           configKey="web.backend_port"
           disabled={disabled}
         />

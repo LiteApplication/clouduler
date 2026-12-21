@@ -195,7 +195,7 @@ export function Deploy() {
       <PageHeader
         breadcrumb={[{ label: 'Stacks', to: '/stacks' }, ...(routeName ? [{ label: routeName, to: `/stacks/${encodeURIComponent(routeName)}` }] : []), { label: 'Deploy' }]}
         title={isNew ? 'Deploy stack' : `Redeploy ${routeName}`}
-                actions={
+        actions={
           <>
             <Button variant="ghost" onClick={() => navigate(routeName ? `/stacks/${encodeURIComponent(routeName)}` : '/stacks')} disabled={busy}>
               Cancel

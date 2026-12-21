@@ -14,7 +14,6 @@ export function CloudflareSection({ draft, setDraft, disabled }: SectionProps) {
         label="Manage DNS with Cloudflare"
         value={cf != null}
         onChange={(enabled) => setDraft({ ...draft, cloudflare: enabled ? { zones: [] } : null })}
-        help="Lets clouduler write DNS records for network and route domains, and is required if ACME certificate issuance is turned on above (DNS-01 challenges go through Cloudflare)."
         configKey="cloudflare"
         disabled={disabled}
       />
@@ -36,7 +35,6 @@ export function CloudflareSection({ draft, setDraft, disabled }: SectionProps) {
             })
           }
           hint="e.g. example.com, example.org"
-          help="Zone names clouduler may write records to, e.g. example.com, other-example.com. Every network domain and the dashboard's own address must fall under one of these zones."
           configKey="cloudflare.zones"
           disabled={disabled}
         />
@@ -97,10 +95,6 @@ function CloudflareToken({ disabled }: { disabled: boolean }) {
   return (
     <div className="field">
       <label htmlFor="cf-token">API token</label>
-      <span className="field-hint">
-        Create one at the Cloudflare dashboard under My Profile &gt; API Tokens, scoped to Zone / DNS / Edit for the
-        zones listed above.
-      </span>
       <input
         id="cf-token"
         type="password"
@@ -110,12 +104,6 @@ function CloudflareToken({ disabled }: { disabled: boolean }) {
         autoComplete="new-password"
         disabled={disabled || busy}
       />
-      {!status.configured && (
-        <span className="field-hint">
-          Sealed and stored as soon as you press Save, separately from the rest of this page. You will not be able to
-          read it back.
-        </span>
-      )}
       {error && (
         <span className="field-error">
           <Icon name="alert-circle" /> {error}

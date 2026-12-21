@@ -74,7 +74,6 @@ export function Login() {
               mono
               value={key}
               placeholder="clk_..."
-              hint="Create one under Settings, Access."
               onChange={(e) => setKey(e.target.value)}
             />
             <Button type="submit" className="wl-block" loading={busy} disabled={key.trim().length === 0}>

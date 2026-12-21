@@ -524,7 +524,7 @@ function MoveSheet({
   return (
     <BottomSheet open={open} title={`Move ${instance.id}`} onClose={onClose}>
       <div className="sec">
-        <p className="sub">{`Currently on ${instance.node}. Its data syncs to the new node before the container starts there.`}</p>
+        <p className="sub">{`Currently on ${instance.node}.`}</p>
         {eligible.length === 0 && <p className="sub">No other node can run this container right now.</p>}
         {eligible.map((n) => (
           <Button key={n.name} icon="move" onClick={() => onMove(n.name)}>

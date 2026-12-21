@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react';
 import { api, ApiError } from '../../../api/client';
 import type { ClusterConfig, OidcClientSecretStatus } from '../../../api/types';
 import { Icon } from '../../../components/Icon';
-import { HelpTip } from '../../../ds';
 import { CheckboxField, DurationField, TextField } from '../../../components/FormFields';
 import type { SectionProps } from './types';
 
@@ -20,7 +19,6 @@ export function AuthSection({ draft, setDraft, disabled }: SectionProps) {
         value={a.api_keys}
         onChange={(api_keys) => set({ api_keys })}
         disabled={disabled}
-        help="Only turn off once OIDC is confirmed working."
         configKey="auth.api_keys"
       />
       <DurationField
@@ -29,7 +27,6 @@ export function AuthSection({ draft, setDraft, disabled }: SectionProps) {
         value={a.session_ttl}
         onChange={(session_ttl) => set({ session_ttl })}
         hint="e.g. 12h"
-        help="How long a browser session stays signed in before it has to log in again, e.g. 12h."
         configKey="auth.session_ttl"
         disabled={disabled}
       />
@@ -51,7 +48,6 @@ export function AuthSection({ draft, setDraft, disabled }: SectionProps) {
               : null,
           })
         }
-        help="Register clouduler as an app with your identity provider (Authentik, Keycloak, Google, Okta, etc.) first, with its redirect/callback URL set to https://<the dashboard's address>/auth/oidc/callback, which is the address configured on the Web page."
         configKey="auth.oidc"
         disabled={disabled}
       />
@@ -63,7 +59,6 @@ export function AuthSection({ draft, setDraft, disabled }: SectionProps) {
             value={a.oidc.issuer}
             onChange={(issuer) => set({ oidc: { ...a.oidc!, issuer } })}
             hint="https://…"
-            help="Your provider's base URL. Must start with https://. Discovery is fetched from <issuer>/.well-known/openid-configuration, e.g. https://accounts.google.com or https://your-tenant.eu.auth0.com."
             configKey="auth.oidc.issuer"
             disabled={disabled}
           />
@@ -72,7 +67,6 @@ export function AuthSection({ draft, setDraft, disabled }: SectionProps) {
             label="Client ID"
             value={a.oidc.client_id}
             onChange={(client_id) => set({ oidc: { ...a.oidc!, client_id } })}
-            help="The client/application ID your provider issued when you registered clouduler as an app."
             configKey="auth.oidc.client_id"
             disabled={disabled}
           />
@@ -87,7 +81,6 @@ export function AuthSection({ draft, setDraft, disabled }: SectionProps) {
             value={a.oidc.username_claim}
             onChange={(username_claim) => set({ oidc: { ...a.oidc!, username_claim } })}
             hint="e.g. preferred_username"
-            help="Name of the claim shown in the web ui as the signed-in user's name, e.g. preferred_username, email, or name. Falls back to the opaque subject id when this claim is absent."
             configKey="auth.oidc.username_claim"
             disabled={disabled}
           />
@@ -97,7 +90,6 @@ export function AuthSection({ draft, setDraft, disabled }: SectionProps) {
             value={a.oidc.admin_claim}
             onChange={(admin_claim) => set({ oidc: { ...a.oidc!, admin_claim } })}
             hint="e.g. groups"
-            help="Name of the claim in the ID token that lists the user's groups or roles, e.g. groups. Check what your provider actually sends, as it varies (roles, groups, https://your-app/roles, ...)."
             configKey="auth.oidc.admin_claim"
             disabled={disabled}
           />
@@ -106,8 +98,6 @@ export function AuthSection({ draft, setDraft, disabled }: SectionProps) {
             label="Admin group value"
             value={a.oidc.admin_value ?? ''}
             onChange={(v) => set({ oidc: { ...a.oidc!, admin_value: v || null } })}
-            hint="Blank: nobody is admin."
-            help="A user whose admin claim contains this value gets the admin role; everyone else who signs in successfully gets read-only viewer access. Leave blank and nobody gets admin through OIDC."
             configKey="auth.oidc.admin_value"
             disabled={disabled}
           />
@@ -136,7 +126,6 @@ function OidcClientSecret({ disabled }: { disabled: boolean }) {
       load={() => api.oidcClientSecret()}
       save={(v) => api.setOidcClientSecret(v)}
       placeholder="OIDC client secret"
-      help="The client secret your provider issued alongside the client ID. Leave unset only if your provider supports a public/secretless client."
     />
   );
 }
@@ -149,14 +138,12 @@ export function ClientSecretForm({
   load,
   save: saveSecret,
   placeholder,
-  help,
 }: {
   id: string;
   disabled: boolean;
   load: () => Promise<OidcClientSecretStatus>;
   save: (secret: string) => Promise<void>;
   placeholder: string;
-  help: string;
 }) {
   const [status, setStatus] = useState<OidcClientSecretStatus | null>(null);
   const [secret, setSecret] = useState('');
@@ -196,12 +183,9 @@ export function ClientSecretForm({
     <div className="field">
       <div className="fld__head">
         <label htmlFor={id}>Client secret</label>
-        <HelpTip>{help}</HelpTip>
       </div>
       {status.configured && (
-        <p className="muted">
-          A secret is stored, replicated to every node. It cannot be shown again; enter a new one below to rotate it.
-        </p>
+        <p className="muted">A secret is stored.</p>
       )}
       <input
         id={id}
@@ -212,12 +196,6 @@ export function ClientSecretForm({
         autoComplete="new-password"
         disabled={disabled || busy}
       />
-      {!status.configured && (
-        <span className="field-hint">
-          Sealed and stored as soon as you press Save, separately from the rest of this page. You will not be able to
-          read it back.
-        </span>
-      )}
       {error && (
         <span className="field-error">
           <Icon name="alert-circle" /> {error}

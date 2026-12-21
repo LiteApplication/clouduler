@@ -150,7 +150,6 @@ export function DrivesSection({ draft, setDraft, disabled, original }: SectionPr
               { value: 'replicated', label: 'Replicated' },
               { value: 'served', label: 'Served' },
             ]}
-            help="Replicated keeps a synced copy on every node that implements this drive, resynced on the interval below. Served keeps one active copy on a single node, with the rest as standby backups (pick the candidate order below)."
             configKey={`drives.${name}.mode`}
             disabled={disabled}
           />
@@ -161,7 +160,6 @@ export function DrivesSection({ draft, setDraft, disabled, original }: SectionPr
               value={drive.sync_interval}
               onChange={(sync_interval) => update(name, { sync_interval })}
               hint="e.g. 15m"
-              help="How often each replica resyncs against the primary copy, e.g. 15m. A stack can override this per volume."
               configKey={`drives.${name}.sync_interval`}
               disabled={disabled}
             />
@@ -183,7 +181,6 @@ export function DrivesSection({ draft, setDraft, disabled, original }: SectionPr
                   { value: 'auto', label: 'Auto' },
                   { value: 'manual', label: 'Manual' },
                 ]}
-                help="Auto hands the drive back to the first node in Served by once it is back and has caught up. Manual keeps serving from the standby until you ask."
                 configKey={`drives.${name}.failback`}
                 disabled={disabled}
               />
@@ -194,7 +191,6 @@ export function DrivesSection({ draft, setDraft, disabled, original }: SectionPr
             label="Parallel syncs"
             value={drive.max_parallel_syncs ?? 1}
             onChange={(n) => update(name, { max_parallel_syncs: Number.isInteger(n) && n > 1 ? n : undefined })}
-            help="When several volumes of this drive are due together, this many are replicated at the same time from a node; the rest wait their turn, most important stack first. 1 (the default) syncs them one by one."
             configKey={`drives.${name}.max_parallel_syncs`}
             disabled={disabled}
           />
@@ -203,8 +199,6 @@ export function DrivesSection({ draft, setDraft, disabled, original }: SectionPr
             label="Slow probe above"
             value={drive.latency_threshold ?? '1s'}
             onChange={(v) => update(name, { latency_threshold: v === '1s' ? undefined : v })}
-            hint="e.g. 1s. 0s: off."
-            help="The node probes each drive every 10 seconds by writing, syncing and reading back a small file. Probes slower than this, several in a row, pause the drive: what runs on it keeps running, nothing new starts or lands there. 0s turns latency detection off."
             configKey={`drives.${name}.latency_threshold`}
             disabled={disabled}
           />
@@ -213,8 +207,6 @@ export function DrivesSection({ draft, setDraft, disabled, original }: SectionPr
             label="Escalate pause after"
             value={drive.pause_escalate_after ?? '10m'}
             onChange={(v) => update(name, { pause_escalate_after: v === '10m' ? undefined : v })}
-            hint="e.g. 10m. 0s: never."
-            help="A paused drive that has not recovered after this long is marked failed and its instances move to another node. 0s keeps it paused until it recovers or you act. An operator override on the drive wins."
             configKey={`drives.${name}.pause_escalate_after`}
             disabled={disabled}
           />
@@ -260,9 +252,6 @@ function ServedByField({
   return (
     <div className="field">
       <label id={`${id}-label`}>Served by</label>
-      <span className="field-hint">
-        The active server is the first reachable candidate; the rest keep a synced backup copy.
-      </span>
       {nodeNames.map((node) => (
         <CheckOption key={node} checked={servedBy.includes(node)} onChange={() => toggle(node)} disabled={disabled}>
           {node}

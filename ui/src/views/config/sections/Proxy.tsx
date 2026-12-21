@@ -12,7 +12,6 @@ export function ProxySection({ draft, setDraft, disabled }: SectionProps) {
         label="Run the reverse proxy"
         value={p.enabled}
         onChange={(enabled) => set({ enabled })}
-        help="Terminates HTTP/HTTPS for every service route declared under a stack's x-clouduler.proxy and forwards to its container. Both ports below are bound on every node, on every address, since a route follows its container as it moves."
         configKey="proxy.enabled"
         disabled={disabled}
       />
@@ -22,7 +21,6 @@ export function ProxySection({ draft, setDraft, disabled }: SectionProps) {
         value={p.http_port}
         onChange={(http_port) => set({ http_port })}
         hint="e.g. 80"
-        help="Usually 80. Below 1024, so the daemon needs root to bind it."
         configKey="proxy.http_port"
         disabled={disabled || !p.enabled}
       />
@@ -32,7 +30,6 @@ export function ProxySection({ draft, setDraft, disabled }: SectionProps) {
         value={p.https_port}
         onChange={(https_port) => set({ https_port })}
         hint="e.g. 443"
-        help="Must differ from the web ui's port, which listens on the same addresses."
         configKey="proxy.https_port"
         disabled={disabled || !p.enabled}
       />
@@ -41,7 +38,6 @@ export function ProxySection({ draft, setDraft, disabled }: SectionProps) {
         label="Issue certificates automatically"
         value={p.acme.enabled}
         onChange={(enabled) => set({ acme: { ...p.acme, enabled } })}
-        help="Automatically obtains and renews TLS certificates via ACME DNS-01 for every published route's hostname. Requires Cloudflare DNS management to be configured below, as DNS-01 is the only challenge type supported."
         configKey="proxy.acme.enabled"
         disabled={disabled || !p.enabled}
       />
@@ -53,7 +49,6 @@ export function ProxySection({ draft, setDraft, disabled }: SectionProps) {
             value={p.acme.directory_url ?? ''}
             onChange={(v) => set({ acme: { ...p.acme, directory_url: v || null } })}
             hint="https://…/directory"
-            help="Leave blank for Let's Encrypt production."
             configKey="proxy.acme.directory_url"
             disabled={disabled}
           />
@@ -63,7 +58,6 @@ export function ProxySection({ draft, setDraft, disabled }: SectionProps) {
             value={p.acme.contact_email ?? ''}
             onChange={(v) => set({ acme: { ...p.acme, contact_email: v || null } })}
             hint="you@example.com"
-            help="Where the CA sends expiry warnings."
             configKey="proxy.acme.contact_email"
             disabled={disabled}
           />

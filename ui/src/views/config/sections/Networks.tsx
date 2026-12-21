@@ -158,7 +158,6 @@ export function NetworksSection({ draft, setDraft, disabled, original }: Section
                       label={`Shortcut to ${t}`}
                       value={shortcutOn(draft.networks, sheetName, t)}
                       onChange={(v) => setShortcut(sheetName, t, v)}
-                      help={`On (default): the cluster DNS answers clients on ${sheetName} with the node's address on ${sheetName} for routes on ${t}, so traffic stays on ${sheetName}. Off: they get ${t}'s own address. A route's private_shortcut: false also turns it off.`}
                       configKey={`networks.${sheetName}.shortcut`}
                       disabled={disabled}
                     />
@@ -322,7 +321,6 @@ function NetworkForm({
               { value: 'nat', label: 'NAT' },
               { value: 'container', label: 'Container' },
             ]}
-            help="Internal carries raft, drive sync and the container overlay, and is required exactly once. Private is a subnetted network for other trusted traffic. Public has no subnet; nodes get an IPv4/IPv6/domain address block instead. Egress routes a service's outbound traffic out a named host interface instead of the node's normal route; pick that interface per node below. WireGuard is configured per node by importing a wg-quick config below. NAT routes a service's outbound traffic through the node's own routing table, masqueraded like ordinary NAT, instead of a named interface — no per-node setup needed. Container routes an address space through a router container in a stack (a VPN or tunnel client, for example); stacks listing the network and the chosen hosts send traffic for that range through it."
             configKey={`networks.${name}.type`}
             disabled={disabled}
           />
@@ -336,7 +334,6 @@ function NetworkForm({
                 updateNetwork(name, { subnet: first ?? null, subnets: rest.length > 0 ? rest : undefined });
               }}
               hint="Comma separated, e.g. 100.64.0.0/10, 192.168.1.100/32"
-              help="The address space behind the router. Stacks listing this network, and the hosts below, send traffic for every range through the router container. A more specific range wins over a wider one, including one inside a private network's subnet."
               configKey={`networks.${name}.subnet`}
               disabled={disabled}
             />
@@ -348,7 +345,6 @@ function NetworkForm({
               value={net.subnet ?? ''}
               onChange={(subnet) => updateNetwork(name, { subnet: subnet || null })}
               hint="e.g. 10.10.0.0/24"
-              help="The address range nodes on this network get their addresses from."
               configKey={`networks.${name}.subnet`}
               disabled={disabled}
             />
@@ -360,8 +356,6 @@ function NetworkForm({
                 label="Managed (VXLAN)"
                 value={net.managed === true}
                 onChange={(v) => updateNetwork(name, { managed: v ? true : undefined })}
-                hint="Needs an IPv4 subnet."
-                help="Clouduler builds one cluster-wide VXLAN overlay over the address range, between the nodes that list this network. Containers talk to each other over it and keep their addresses from the bottom of the range; the first host address is the shared gateway. Every node that lists the network gets a node address on it (automatic from the top of the range, or set explicitly on the node). Outside clients never reach container addresses and those are never published in DNS: they reach the services through the node addresses, via the open ports below or the reverse proxy. Your router must route the subnet to the nodes; clouduler admits a source only when its own network lists this one in 'Can reach'. Internet access for the containers needs a separate nat, egress or wireguard network. The flag and the subnet cannot be changed while a deployed stack uses the network."
                 configKey={`networks.${name}.managed`}
                 disabled={disabled}
               />
@@ -380,7 +374,6 @@ function NetworkForm({
                     label="Reverse proxy"
                     value={net.proxy === true}
                     onChange={(v) => updateNetwork(name, { proxy: v ? true : undefined })}
-                    help="The reverse proxy answers 80 and 443 for the hostnames of stacks on this network on every node that lists it, relaying to the node holding the container (preferring that node). DNS for those hostnames is published for this network instead of following the global proxy DNS publish mode. Without it, only the open ports below are reachable, on the owning node's address."
                     configKey={`networks.${name}.proxy`}
                     disabled={disabled}
                   />
@@ -401,7 +394,6 @@ function NetworkForm({
               label="DNS domain"
               value={net.domain ?? ''}
               onChange={(domain) => updateNetwork(name, { domain: domain || null })}
-              help="Records under this domain resolve to node addresses on this network."
               configKey={`networks.${name}.domain`}
               disabled={disabled}
             />
@@ -412,7 +404,6 @@ function NetworkForm({
               label="Publish to DNS provider (Cloudflare)"
               value={net.publish_dns ?? true}
               onChange={(v) => updateNetwork(name, { publish_dns: v ? undefined : false })}
-              help="Turn off to keep this network's hostnames out of Cloudflare; they are then answered only by the cluster DNS server."
               configKey={`networks.${name}.publish_dns`}
               disabled={disabled}
             />
@@ -442,23 +433,11 @@ function NetworkForm({
                   setDraft({ ...draft, proxy: { ...draft.proxy, dns_server: { ...dns, networks: next } } });
                 }}
                 hint={hint}
-                help="The cluster DNS server listens on the node's address on this network and answers cluster hostnames. Leaving every network at its default serves all internal and private networks (and container networks with proxy: true); a public network is served only when switched on."
                 configKey="proxy.dns_server.networks"
                 disabled={disabled || off || noRouter || last}
               />
             );
           })()}
-          {net.type === 'wireguard' && (
-            <p className="field-hint">
-              Not addressable: import each node's WireGuard config below, under its own card.
-            </p>
-          )}
-          {net.type === 'egress' && (
-            <p className="field-hint">
-              Not addressable by subnet: pick a host interface per node below. Clouduler does not manage the interface
-              itself — it must already exist and be up.
-            </p>
-          )}
           {net.type === 'container' && (
             <ContainerNetworkForm
               name={name}
@@ -467,13 +446,6 @@ function NetworkForm({
               draft={draft}
               disabled={disabled}
             />
-          )}
-          {net.type === 'nat' && (
-            <p className="field-hint">
-              Not addressable, and nothing to configure per node: every node implements it the same way, NAT-ing a
-              service's outbound traffic out whatever interface its own routing table picks, instead of a single fixed
-              interface.
-            </p>
           )}
         </div>
   );

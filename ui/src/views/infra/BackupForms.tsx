@@ -87,23 +87,23 @@ export function ScheduleSheet({ open, editing, drives, destinations, onClose, on
     }
   };
 
-  const num = (label: string, key: 'frequency_hours' | 'keep_last' | 'keep_within_days' | 'keep_daily' | 'keep_weekly' | 'keep_monthly' | 'keep_yearly', hint?: string, help?: string) => (
-    <TextField label={label} type="number" inputMode="numeric" mono value={String(draft[key])} onChange={(e) => setDraft({ ...draft, [key]: Number(e.target.value) })} hint={hint} help={help} />
+  const num = (label: string, key: 'frequency_hours' | 'keep_last' | 'keep_within_days' | 'keep_daily' | 'keep_weekly' | 'keep_monthly' | 'keep_yearly', hint?: string) => (
+    <TextField label={label} type="number" inputMode="numeric" mono value={String(draft[key])} onChange={(e) => setDraft({ ...draft, [key]: Number(e.target.value) })} hint={hint} />
   );
 
   return (
     <BottomSheet open={open} title={editing ? 'Edit schedule' : 'New schedule'} onClose={onClose} footer={<Button variant="primary" icon="check" onClick={() => void save()}>{editing ? 'Save schedule' : 'Create schedule'}</Button>}>
       <SelectField id="sched-drive" label="Drive" value={draft.drive} onChange={(drive) => setDraft({ ...draft, drive })} options={drives.map((d) => ({ value: d.name, label: d.name }))} />
       <SelectField id="sched-dest" label="Destination" value={draft.destination_id} onChange={(destination_id) => setDraft({ ...draft, destination_id })} options={destinations.map((d) => ({ value: d.id, label: d.name }))} />
-      {num('Frequency (hours)', 'frequency_hours', 'e.g. 24', 'Minimum time between runs.')}
+      {num('Frequency (hours)', 'frequency_hours')}
       <TextField label="Time of day (UTC)" type="time" mono value={draft.time_of_day} onChange={(e) => setDraft({ ...draft, time_of_day: e.target.value })} hint="Optional."
-        help="Blank runs as soon as the frequency has elapsed." />
-      {num('Keep last N snapshots', 'keep_last', '0 = no limit', 'How many of the newest snapshots to keep.')}
-      {num('Keep snapshots within (days)', 'keep_within_days', '0 = no limit', 'Snapshots newer than this many days are kept.')}
-      {num('Keep daily', 'keep_daily', '0 = off', 'Keeps the newest snapshot of each of the last N days.')}
-      {num('Keep weekly', 'keep_weekly', '0 = off', 'Keeps the newest snapshot of each of the last N weeks.')}
-      {num('Keep monthly', 'keep_monthly', '0 = off', 'Keeps the newest snapshot of each of the last N months.')}
-      {num('Keep yearly', 'keep_yearly', '0 = off', 'Keeps the newest snapshot of each of the last N years.')}
+ />
+      {num('Keep last N snapshots', 'keep_last', '0 = no limit')}
+      {num('Keep snapshots within (days)', 'keep_within_days', '0 = no limit')}
+      {num('Keep daily', 'keep_daily', '0 = off')}
+      {num('Keep weekly', 'keep_weekly', '0 = off')}
+      {num('Keep monthly', 'keep_monthly', '0 = off')}
+      {num('Keep yearly', 'keep_yearly', '0 = off')}
       <SelectField
         id="sched-stop"
         label="Stop containers before backup"
@@ -211,7 +211,7 @@ export function DestinationSheet({ open, editing, nodeNames, onClose, onSaved }:
     }
   };
 
-  const f = (label: string, key: keyof DestDraft, extra?: { hint?: string; help?: string; type?: string; multiline?: boolean }) => (
+  const f = (label: string, key: keyof DestDraft, extra?: { hint?: string; type?: string; multiline?: boolean }) => (
     <TextField
       label={label}
       mono
@@ -220,13 +220,12 @@ export function DestinationSheet({ open, editing, nodeNames, onClose, onSaved }:
       value={String(draft[key])}
       onChange={(e) => setDraft({ ...draft, [key]: extra?.type === 'number' ? Number(e.target.value) : e.target.value })}
       hint={extra?.hint}
-      help={extra?.help}
     />
   );
 
   return (
     <BottomSheet open={open} title={editing ? 'Edit destination' : 'New destination'} onClose={onClose} footer={<Button variant="primary" icon="check" onClick={() => void save()}>{editing ? 'Save destination' : 'Create destination'}</Button>}>
-      {f('Name', 'name', { help: 'Shown in schedules and history.' })}
+      {f('Name', 'name', )}
       <div className="chips" role="group" aria-label="Destination kind">
         {(Object.keys(KIND_LABEL) as Kind[]).map((k) => (
           <Chip key={k} label={KIND_LABEL[k]} selected={draft.kind === k} onClick={() => setDraft({ ...draft, kind: k })} />
@@ -234,8 +233,8 @@ export function DestinationSheet({ open, editing, nodeNames, onClose, onSaved }:
       </div>
       {draft.kind === 'nodelocal' && (
         <>
-          <SelectField id="dest-node" label="Node" value={draft.node} onChange={(node) => setDraft({ ...draft, node })} options={nodeNames.map((n) => ({ value: n, label: n }))} help="If this node doesn't hold the drive, it is synced there once before each backup." />
-          {f('Path', 'path', { hint: '/srv/backups/restic', help: 'Directory on that node for the restic repository.' })}
+          <SelectField id="dest-node" label="Node" value={draft.node} onChange={(node) => setDraft({ ...draft, node })} options={nodeNames.map((n) => ({ value: n, label: n }))} />
+          {f('Path', 'path', { hint: '/srv/backups/restic' })}
         </>
       )}
       {draft.kind === 'ssh' && (
@@ -243,21 +242,21 @@ export function DestinationSheet({ open, editing, nodeNames, onClose, onSaved }:
           {f('Host', 'host')}
           {f('Port', 'port', { type: 'number' })}
           {f('User', 'user')}
-          {f('Path', 'path', { hint: '/srv/backups/restic', help: 'Directory on the remote host for the restic repository.' })}
-          {f('Private key', 'ssh_private_key', { multiline: true, hint: editing ? 'Blank keeps the current key.' : undefined, help: 'Sealed and stored. Never shown again.' })}
+          {f('Path', 'path', { hint: '/srv/backups/restic' })}
+          {f('Private key', 'ssh_private_key', { multiline: true, hint: editing ? 'Blank keeps the current key.' : undefined })}
         </>
       )}
       {draft.kind === 's3' && (
         <>
           {f('Bucket', 'bucket')}
-          {f('Endpoint', 'endpoint', { hint: 's3.amazonaws.com', help: 'Amazon S3 or any compatible provider.' })}
+          {f('Endpoint', 'endpoint', { hint: 's3.amazonaws.com' })}
           {f('Region', 'region')}
           {f('Prefix', 'prefix')}
           {f('Access key ID', 's3_access_key_id', { hint: editing ? 'Blank keeps the current credentials.' : undefined })}
           <TextField label="Secret access key" type="password" mono value={draft.s3_secret_access_key} onChange={(e) => setDraft({ ...draft, s3_secret_access_key: e.target.value })} />
         </>
       )}
-      <TextField label="Repository password" type="password" mono value={draft.password} onChange={(e) => setDraft({ ...draft, password: e.target.value })} hint={editing ? 'Blank keeps the current password.' : 'Blank generates one.'} />
+      <TextField label="Repository password" type="password" mono value={draft.password} onChange={(e) => setDraft({ ...draft, password: e.target.value })} />
       {error && <Banner tone="danger">{error}</Banner>}
     </BottomSheet>
   );

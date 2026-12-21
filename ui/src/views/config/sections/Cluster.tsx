@@ -9,7 +9,6 @@ export function ClusterSection({ draft, setDraft, disabled }: SectionProps) {
         label="Cluster name"
         value={draft.cluster.name}
         onChange={(name) => setDraft({ ...draft, cluster: { ...draft.cluster, name } })}
-        help="Shown in the UI and used as the default suffix for internal DNS names."
         configKey="cluster.name"
         disabled={disabled}
       />

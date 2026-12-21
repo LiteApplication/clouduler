@@ -238,7 +238,7 @@ export function Backups() {
       <StorageSection
         id="restore-h"
         title="Restores"
-        sub="A restore stops containers that use the data, replaces it on every node, then starts them again."
+        sub="Restoring stops the containers that use the data."
         actions={isAdmin && <Button size="sm" icon="archive" onClick={() => setRestore({ open: true, preset: {} })}>Restore from backup</Button>}
       >
         <Panel flush>

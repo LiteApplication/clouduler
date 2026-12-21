@@ -20,7 +20,6 @@ export function TerraformSection({ draft, setDraft, disabled }: SectionProps) {
         label="Run OpenTofu modules"
         value={t != null}
         onChange={(enabled) => setDraft({ ...draft, terraform: enabled ? { ...DEFAULT_TERRAFORM } : null })}
-        help="Lets stacks keep an OpenTofu module per service that configures the running service through its API, e.g. creating monitors or users. The leader runs it in a one-off container inside the service's network namespace, and keeps the state itself. Off by default; applies live."
         configKey="terraform"
         disabled={disabled}
       />
@@ -31,7 +30,6 @@ export function TerraformSection({ draft, setDraft, disabled }: SectionProps) {
             label="OpenTofu image"
             value={t.image}
             onChange={(image) => set({ image })}
-            help="The container image every terraform run uses. The default is the official OpenTofu image; pin a tag you have tested."
             configKey="terraform.image"
             disabled={disabled}
           />
@@ -41,7 +39,6 @@ export function TerraformSection({ draft, setDraft, disabled }: SectionProps) {
             value={t.timeout}
             onChange={(timeout) => set({ timeout })}
             hint="e.g. 10m"
-            help="A run that takes longer than this is stopped and reported as failed."
             configKey="terraform.timeout"
             disabled={disabled}
           />
@@ -50,7 +47,6 @@ export function TerraformSection({ draft, setDraft, disabled }: SectionProps) {
             label="Init network"
             value={t.init_network}
             onChange={(init_network) => set({ init_network })}
-            help="Docker network the tofu init container runs on, so it can reach the provider registry. Plan and apply run inside the service's own network namespace instead."
             configKey="terraform.init_network"
             disabled={disabled}
           />

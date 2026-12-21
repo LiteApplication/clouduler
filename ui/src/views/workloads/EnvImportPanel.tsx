@@ -217,7 +217,7 @@ function EnvImportService({
             </Button>
           </div>
           <p className="sub">
-            Plain variables go under <code>environment</code>. Secrets are added as bundled <code>file: ./secrets/NAME</code> entries exposed with <code>env:</code>, and their values appear under Bundled files. A variable the service already sets in <code>environment</code> keeps its value in the spec.
+            Secrets are added to the spec, and their values appear under Bundled files. Variables the service already sets keep their value.
           </p>
         </>
       )}

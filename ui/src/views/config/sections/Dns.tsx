@@ -37,7 +37,6 @@ function DnsUpstreamField({
         onChange(parseUpstreamList(next));
       }}
       hint="Comma separated, e.g. 1.1.1.1, 1.0.0.1"
-      help="Resolvers that names the cluster does not own are forwarded to, tried in order on port 53. Leave blank to use the host's own resolvers except Tailscale MagicDNS (100.100.100.100), which split DNS can route straight back to this server and loop; if MagicDNS is the host's only resolver, 1.1.1.1 and 1.0.0.1 are used. Applies live."
       disabled={disabled}
     />
   );
@@ -57,7 +56,6 @@ export function DnsServerFields({ draft, setDraft, disabled }: Pick<SectionProps
         label="Run a cluster DNS server"
         value={d.enabled}
         onChange={(enabled) => set({ enabled })}
-        help="Answers cluster hostnames by the network the client is on: a client gets the node's address on its own network; hostnames on networks it can't reach are refused; other names are forwarded upstream for private-network clients only."
         configKey="proxy.dns_server.enabled"
         disabled={disabled}
       />
@@ -69,7 +67,6 @@ export function DnsServerFields({ draft, setDraft, disabled }: Pick<SectionProps
             value={d.port}
             onChange={(port) => set({ port })}
             hint="e.g. 53"
-            help="UDP/TCP port the cluster DNS server listens on. Below 1024, so the daemon needs root to bind it."
             configKey="proxy.dns_server.port"
             disabled={disabled}
           />

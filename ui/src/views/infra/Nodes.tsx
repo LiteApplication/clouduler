@@ -239,7 +239,7 @@ export function Nodes() {
         {sorted.length > 0 && (
           <Panel title="Who can reach whom" flush>
             <p className="cl-sm cl-muted" style={{ padding: '0 var(--space-4)' }}>
-              Authenticated raft ping, API and drive-sync port, round trip in milliseconds. Rows report, columns are peers. Every ten seconds each node probes its peers; the failed probes among the last thirty are shown under a cell, and a link whose probes keep failing and recovering reads as flapping. A slow disk means the node answers but cannot fsync fast enough to follow raft.
+              Round trip in milliseconds. Rows report, columns are peers. Failed probes among the last thirty show under a cell.
             </p>
             {sorted.length === 1 && (
               <p className="cl-sm cl-muted" style={{ padding: '0 var(--space-4)' }}>
@@ -373,7 +373,7 @@ function AddNodeSheet({ open, onClose }: { open: boolean; onClose: () => void })
             <Chip label="Manager" selected={role === 'manager'} onClick={() => setRole('manager')} />
           </div>
           <TextField label="Address" mono value={address} onChange={(e) => setAddress(e.target.value)} hint="Optional."
-            help="How the other nodes reach this one." error={error ?? undefined} />
+ error={error ?? undefined} />
         </>
       )}
     </BottomSheet>

@@ -599,7 +599,7 @@ function SettingsTab({
       {isAdmin && <UpdateWebhook name={name} />}
       {isAdmin && (
         <Panel title="Remove stack">
-          <p className="sub">Stops every container of {name} and deletes the stack. You will be asked to type its name first.</p>
+          <p className="sub">Stops and deletes {name}.</p>
           <div className="acts">
             <Button variant="danger" icon="trash" onClick={remove}>
               {`Remove ${name}`}
@@ -653,7 +653,7 @@ function UpdateWebhook({ name }: { name: string }) {
       }
     >
       <p className="sub">
-        POST to this URL from a CI job to pull and restart every container of this stack. Anyone holding the URL can trigger an update, so keep it secret and regenerate it if it leaks.
+        POST to this URL to pull and restart every container of this stack. Keep it secret.
       </p>
       <TextField label="Webhook URL" mono readOnly value={url} />
       <pre className="codeblock">{`curl -fsS -X POST '${url}'`}</pre>

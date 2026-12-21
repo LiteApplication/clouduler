@@ -59,7 +59,7 @@ export function Storage() {
       <PageHeader
         eyebrow="Network & data"
         title="Storage"
-        sub="Drives are places on your nodes. Volumes are the folders your containers keep their data in. Backups are restic snapshots of your drives."
+        sub="Drives, volumes and backups."
       />
       <Tabs
         label="Storage sections"
@@ -92,7 +92,7 @@ function VolumesTab() {
       <StorageSection
         id="drives-h"
         title="Drives"
-        sub="Space left is the smallest free space among a drive's nodes. Its folder on the fullest node sets the limit."
+        sub="Space left is the smallest free space among a drive's nodes."
       >
         {drives && drives.length === 0 && (
           <EmptyState icon="archive" title="No drives yet">Declare a drive under Settings, Storage to get volumes.</EmptyState>

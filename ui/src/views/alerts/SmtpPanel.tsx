@@ -175,7 +175,6 @@ export function SmtpPanel({ settings, reload }: { settings: AlertSettingsRespons
           value={d.password}
           disabled={d.clearPassword}
           placeholder={settings.smtp_password ? 'Saved. Blank keeps it.' : 'optional'}
-          help="Stored sealed and never shown again."
           onChange={(x) => set({ password: x.target.value })}
         />
         <TextField

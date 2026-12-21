@@ -89,7 +89,6 @@ export function GitBackupSection({ draft, setDraft, disabled }: SectionProps) {
         label="Back up cluster state to git"
         value={b != null}
         onChange={(enabled) => setDraft({ ...draft, backup: enabled ? DEFAULT_GIT_BACKUP : null })}
-        help="The leader pushes cluster.yaml, stack specs, configs and secrets to this repo as soon as they change, so it can be rebuilt from git after a total loss. Secrets are re-encrypted for the age key below - the cluster's own key never leaves it."
         configKey="backup"
         disabled={disabled}
       />
@@ -101,7 +100,6 @@ export function GitBackupSection({ draft, setDraft, disabled }: SectionProps) {
             value={b.repo_url}
             onChange={(repo_url) => set({ repo_url })}
             hint="git@github.com:org/repo.git"
-            help="An SSH url, e.g. git@github.com:org/repo.git. Push auth uses a deploy key clouduler generates itself - add its public half as a write-capable deploy key on the repo once it appears below."
             configKey="backup.repo_url"
             disabled={disabled}
           />
@@ -111,7 +109,6 @@ export function GitBackupSection({ draft, setDraft, disabled }: SectionProps) {
             value={b.age_recipient}
             onChange={(age_recipient) => set({ age_recipient })}
             hint="age1…"
-            help="The admin's age (X25519) public key, e.g. age1.... Secrets are encrypted for this key before being committed; only whoever holds the matching private key, generated and kept outside clouduler entirely, can read them back."
             configKey="backup.age_recipient"
             disabled={disabled}
           />
@@ -143,7 +140,6 @@ export function GitBackupSection({ draft, setDraft, disabled }: SectionProps) {
             label="Require signed commits on pull"
             value={b.require_signed_commits}
             onChange={(require_signed_commits) => set({ require_signed_commits })}
-            help="When on, a pull applies nothing unless every new commit since the last applied one is signed by one of the keys below. The cluster signs its own exports with its deploy key and trusts that key automatically. Needs gpg installed on the nodes only for OpenPGP signatures; ssh signatures are checked in-process."
             configKey="backup.require_signed_commits"
             disabled={disabled}
           />
@@ -159,7 +155,6 @@ export function GitBackupSection({ draft, setDraft, disabled }: SectionProps) {
                 placeholder="ssh-ed25519 AAAA... you@laptop"
                 disabled={disabled}
                 hint="One key per line."
-                help="SSH public keys and/or armored GPG public key blocks (backup.allowed_signers)."
               />
               <div className="field">
                 <span className="field-hint">

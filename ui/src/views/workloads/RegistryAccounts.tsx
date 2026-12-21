@@ -74,7 +74,7 @@ export function RegistryAccounts({
   return (
     <BottomSheet open={open} title="Registry accounts" onClose={onClose}>
       <div className="sec">
-        <p className="sub">Credentials used to pull private images and check for newer ones. Passwords are sealed with the cluster key and never sent back.</p>
+        <p className="sub">Used to pull private images. Passwords are never shown again.</p>
 
         {accounts.length > 0 ? (
           <div className="list">
@@ -106,7 +106,6 @@ export function RegistryAccounts({
           autoComplete="new-password"
           value={password}
           onChange={(e) => setPassword(e.target.value)}
-          help="Checked against the registry before it is stored."
         />
 
         {error && <Banner tone="danger" title="That did not work">{error}</Banner>}

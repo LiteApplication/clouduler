@@ -181,7 +181,6 @@ export function NodeCard({
               label="Public IPv4"
               value={pub.ipv4 ?? ''}
               onChange={(v) => update({ ipv4: v || null })}
-              help="This node's public IPv4 address on this network. Publishes an A record if the network has a domain."
               disabled={disabled}
             />
             <TextField
@@ -189,7 +188,6 @@ export function NodeCard({
               label="Public IPv6"
               value={pub.ipv6 ?? ''}
               onChange={(v) => update({ ipv6: v || null })}
-              help="This node's public IPv6 address on this network. Publishes an AAAA record if the network has a domain."
               disabled={disabled}
             />
             <TextField
@@ -197,12 +195,10 @@ export function NodeCard({
               label="Alias hostname"
               value={pub.domain ?? ''}
               onChange={(v) => update({ domain: v || null })}
-              help="Points this node's DNS record at another hostname instead of a fixed IP, e.g. for a dynamic-DNS address."
               disabled={disabled}
             />
             <OpenPortsEditor
               idPrefix={`node-${name}-${netName}`}
-              hint="Ports this node's router forwards to it here. A raw port a stack exposes on this network only ever schedules onto a node that lists it."
               ports={pub.open_ports ?? []}
               onChange={(open_ports) => update({ open_ports })}
               openAll={!!pub.open_all}
@@ -251,8 +247,6 @@ export function NodeCard({
                 label="Automatic address"
                 value={addr === null}
                 onChange={(v) => onChange({ network: { ...node.network, [netName]: v ? null : '' } })}
-                hint={autoAddr ? `Currently ${autoAddr}.` : undefined}
-                help="Every node that lists a managed network holds a node address on it: this is where outside clients reach the services of containers running on this node (open ports, and the reverse proxy when enabled), and where DNS points for them. Automatic picks a stable address from the top of the subnet (containers use the bottom, the first host address is the gateway). Untick it to choose the address yourself."
                 configKey={`nodes.${name}.network.${netName}`}
                 disabled={disabled}
               />
@@ -263,7 +257,6 @@ export function NodeCard({
                 label="Access only (no address)"
                 value={accessOnly}
                 onChange={(v) => onChange({ network: { ...node.network, [netName]: v ? null : '' } })}
-                help="The node implements the network (it routes and NATs traffic into it) but holds no address on it and never hosts containers on it. Use it for a node that only gives clients access to the network."
                 configKey={`nodes.${name}.network.${netName}`}
                 disabled={disabled}
               />
@@ -271,20 +264,6 @@ export function NodeCard({
             {!accessOnly && !autoAddr && !(managedNet && addr === null) && <IpField
               id={`node-${name}-${netName}-ip`}
               label={`Address on ${netName}`}
-              hint={
-                net.type === 'internal'
-                  ? 'Required, inside the subnet.'
-                  : isManaged(net)
-                    ? 'Inside the subnet, not the gateway.'
-                    : 'Inside the subnet.'
-              }
-              help={
-                net.type === 'internal'
-                  ? "This node's fixed address on the internal network, inside its subnet. Required for every node because raft, drive sync and the container overlay all use it."
-                  : isManaged(net)
-                    ? "This node's fixed address on the managed network, inside its subnet. It is where outside clients reach the services of containers on this node and where DNS for them points. Must not be the network, broadcast or gateway address."
-                    : "This node's fixed address on this network, inside its subnet."
-              }
               configKey={`nodes.${name}.network.${netName}`}
               value={ip}
               onChange={(v) =>
@@ -295,7 +274,6 @@ export function NodeCard({
             {net.type === 'private' && !managedNet && !accessOnly && (
               <OpenPortsEditor
                 idPrefix={`node-${name}-${netName}`}
-                hint="Ports this node answers on its address here. A raw port a stack exposes on this network only schedules onto a node that lists it, once any node lists a port; a network where no node lists one is not gated."
                 ports={privatePorts}
                 onChange={(open_ports) => setAddress(netName, open_ports.length > 0 && ip ? { ip, open_ports } : ip)}
                 disabled={disabled || !ip}
@@ -348,7 +326,6 @@ export function NodeCard({
           { value: 'manager', label: 'Manager' },
           { value: 'worker', label: 'Worker' },
         ]}
-        help="Managers take part in raft consensus and can become leader; workers only run stacks. A cluster needs at least one manager, and an odd number of managers to keep quorum decisive."
         disabled={disabled}
       />
       <PortField
@@ -357,7 +334,6 @@ export function NodeCard({
         configKey={`nodes.${name}.rpc_port`}
         value={node.rpc_port}
         onChange={(rpc_port) => onChange({ rpc_port })}
-        help="The port other nodes dial, on this node's internal-network address, to reach its cluster RPC service."
         disabled={disabled}
       />
       <TextField
@@ -366,7 +342,6 @@ export function NodeCard({
         configKey={`nodes.${name}.data_dir`}
         value={node.data_dir ?? ''}
         onChange={(data_dir) => onChange({ data_dir: data_dir || null })}
-        help="Overrides the cluster-wide data directory for this node only. Leave blank to use the cluster default."
         disabled={disabled}
       />
       <TextField
@@ -375,7 +350,6 @@ export function NodeCard({
         configKey={`nodes.${name}.docker_data_dir`}
         value={node.docker_data_dir ?? ''}
         onChange={(docker_data_dir) => onChange({ docker_data_dir: docker_data_dir || null })}
-        help="Where this node's docker daemon stores images and containers. Leave blank for docker's own default (/var/lib/docker). Changing this only takes effect once docker is restarted, and existing data under the old location is not moved."
         disabled={disabled}
       />
       {/* A node that joined an existing cluster is set to "never", because a
@@ -399,7 +373,6 @@ export function NodeCard({
           { value: 'true', label: 'Yes, this node may create it' },
           { value: 'false', label: 'Never, it can only be given the key' },
         ]}
-        help="Only the first node bootstrapping a brand new cluster should be allowed to generate the key. A node joining an existing cluster should be set to 'Never', since a second key could not open secrets the rest of the cluster already sealed."
         disabled={disabled}
       />
       <CheckboxField
@@ -408,7 +381,6 @@ export function NodeCard({
         configKey={`nodes.${name}.last_resort`}
         value={node.last_resort}
         onChange={(last_resort) => onChange({ last_resort })}
-        help="Only place a stack here when no other eligible node can take it. Useful for a node whose one virtue is a large drive but whose cpu/ram are weak, so the scheduler doesn't pile general workload onto it just because it sorts first."
         disabled={disabled}
       />
       <CheckboxField
@@ -417,7 +389,6 @@ export function NodeCard({
         configKey={`nodes.${name}.disk_probe`}
         value={node.disk_probe !== false}
         onChange={(disk_probe) => onChange({ disk_probe })}
-        help="When the connectivity table asks this node for a report, it times a small write plus fsync in its data dir. Turn it off for a disk you do not want touched, such as an SD card. The node then reports no disk figure and is never shown as 'Slow disk'."
         disabled={disabled}
       />
 
