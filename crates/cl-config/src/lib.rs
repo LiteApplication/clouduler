@@ -66,7 +66,7 @@ pub use stack::{
     Reservations, ResourceSpec, Resources, RestartPolicy, Schedule, Service, ServiceAction,
     ServiceExtensions, StackAlerts, StackConfig, StackDefaults, StackFile, StackLink, StackNetwork,
     StackRequirements, StackSecret, StackVolume, TerraformService, TfConfigBinding,
-    TfOutputBinding, TfOutputTarget, TfSecretBinding, TmpfsOptions, UpdateConfig, VolumeMount,
+    TfOutputBinding, TfOutputTarget, TfSecretBinding, TmpfsOptions, UpdateConfig, VolumeMount, VolumeSeed,
     VolumeSyncOverride, DEFAULT_JOB_CATCHUP, DEFAULT_JOB_TIMEOUT, DEFAULT_SYNC_INTERVAL,
     MAX_REPLICAS, MIN_VOLUME_SYNC_INTERVAL, NVIDIA_DRIVER, SECRET_DIR, SERVED_PREFIX,
     SERVED_URL_PREFIX,

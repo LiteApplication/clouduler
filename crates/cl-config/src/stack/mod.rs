@@ -41,7 +41,7 @@ pub use schedule::{
     Compiled as CompiledSchedule, Schedule, DEFAULT_JOB_CATCHUP, DEFAULT_JOB_TIMEOUT,
 };
 pub use validate::validate_stack_name;
-pub use volume::{TmpfsOptions, VolumeMount};
+pub use volume::{TmpfsOptions, VolumeMount, VolumeSeed};
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

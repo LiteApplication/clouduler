@@ -20,6 +20,21 @@ pub struct VolumeMount {
     /// Set for an in-memory volume with no backing drive. Mutually exclusive
     /// with `drive`/`volume`.
     pub tmpfs: Option<TmpfsOptions>,
+    /// Fill the volume from the image's content at `target`. Only on a drive
+    /// volume that is not read-only.
+    pub seed: Option<VolumeSeed>,
+}
+
+/// When a drive volume is filled from the content of the image directory it is
+/// mounted over, the way a docker named volume is.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum VolumeSeed {
+    /// Once, while the volume is empty.
+    Image,
+    /// Like `image`, and again (replacing the volume's content) whenever the
+    /// image changes.
+    OnImageChange,
 }
 
 /// Settings for a `type: tmpfs` volume.
@@ -96,6 +111,8 @@ struct LongVolume {
     read_only: bool,
     #[serde(default)]
     tmpfs: Option<RawTmpfsOptions>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    seed: Option<VolumeSeed>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -131,6 +148,9 @@ impl TryFrom<RawVolume> for VolumeMount {
                                 .to_string(),
                         );
                     }
+                    if long.seed.is_some() {
+                        return Err("a tmpfs volume cannot have a seed".to_string());
+                    }
                     return Ok(VolumeMount {
                         drive: None,
                         volume: None,
@@ -144,24 +164,49 @@ impl TryFrom<RawVolume> for VolumeMount {
                                 gid: t.gid,
                             }
                         })),
+                        seed: None,
                     });
                 }
                 match long.source {
-                    None => Ok(VolumeMount {
-                        drive: None,
-                        volume: None,
-                        target: PathBuf::from(long.target),
-                        read_only: long.read_only,
-                        tmpfs: None,
-                    }),
+                    None => {
+                        if long.seed.is_some() {
+                            return Err(
+                                "seed needs a drive volume as the source, an anonymous volume has nothing to fill"
+                                    .to_string(),
+                            );
+                        }
+                        Ok(VolumeMount {
+                            drive: None,
+                            volume: None,
+                            target: PathBuf::from(long.target),
+                            read_only: long.read_only,
+                            tmpfs: None,
+                            seed: None,
+                        })
+                    }
                     Some(source) => {
                         let (drive, volume) = split_source(&source)?;
+                        if long.seed.is_some() {
+                            if long.read_only {
+                                return Err(
+                                    "a seeded volume cannot be read_only, the seed has to write to it"
+                                        .to_string(),
+                                );
+                            }
+                            if volume == "." {
+                                return Err(
+                                    "seed needs a volume of its own, not the whole drive"
+                                        .to_string(),
+                                );
+                            }
+                        }
                         Ok(VolumeMount {
                             drive: Some(drive),
                             volume: Some(volume),
                             target: PathBuf::from(long.target),
                             read_only: long.read_only,
                             tmpfs: None,
+                            seed: long.seed,
                         })
                     }
                 }
@@ -187,6 +232,17 @@ impl From<VolumeMount> for RawVolume {
                     uid: tmpfs.uid,
                     gid: tmpfs.gid,
                 }),
+                seed: None,
+            });
+        }
+        if let (Some(d), Some(vol), Some(seed)) = (&v.drive, &v.volume, v.seed) {
+            return RawVolume::Long(LongVolume {
+                kind: Some("volume".to_string()),
+                source: Some(format!("{d}/{vol}")),
+                target: target.to_string(),
+                read_only: v.read_only,
+                tmpfs: None,
+                seed: Some(seed),
             });
         }
         match (&v.drive, &v.volume) {
@@ -202,6 +258,7 @@ impl From<VolumeMount> for RawVolume {
                 target: target.to_string(),
                 read_only: v.read_only,
                 tmpfs: None,
+                seed: None,
             }),
         }
     }
@@ -247,6 +304,7 @@ fn parse_short(raw: &str) -> Result<VolumeMount, String> {
             target: PathBuf::from(target),
             read_only: false,
             tmpfs: None,
+            seed: None,
         }),
         [source, target] => {
             if source.starts_with('/') {
@@ -261,6 +319,7 @@ fn parse_short(raw: &str) -> Result<VolumeMount, String> {
                 target: PathBuf::from(target),
                 read_only: false,
                 tmpfs: None,
+                seed: None,
             })
         }
         [source, target, mode] => {
@@ -285,6 +344,7 @@ fn parse_short(raw: &str) -> Result<VolumeMount, String> {
                 target: PathBuf::from(target),
                 read_only,
                 tmpfs: None,
+                seed: None,
             })
         }
         _ => Err(format!("invalid volume syntax \"{raw}\"")),
@@ -457,6 +517,37 @@ mod tests {
         let encoded = serde_yaml::to_string(&v).unwrap();
         let reparsed: VolumeMount = serde_yaml::from_str(&encoded).unwrap();
         assert_eq!(reparsed, v);
+    }
+
+    #[test]
+    fn seed_parses_and_round_trips_in_the_long_form() {
+        for (word, seed) in [
+            ("image", VolumeSeed::Image),
+            ("on_image_change", VolumeSeed::OnImageChange),
+        ] {
+            let v: VolumeMount = serde_yaml::from_str(&format!(
+                "{{ type: volume, source: fast/app, target: /opt/app, seed: {word} }}"
+            ))
+            .unwrap();
+            assert_eq!(v.seed, Some(seed));
+            let back: VolumeMount =
+                serde_yaml::from_str(&serde_yaml::to_string(&v).unwrap()).unwrap();
+            assert_eq!(back, v);
+        }
+        assert_eq!(parse("fast/app:/opt/app").unwrap().seed, None);
+    }
+
+    #[test]
+    fn seed_is_refused_where_it_cannot_work() {
+        for bad in [
+            "{ target: /opt/app, seed: image }",
+            "{ type: volume, source: fast/app, target: /opt/app, read_only: true, seed: image }",
+            "{ type: volume, source: fast/., target: /opt/app, seed: image }",
+            "{ type: tmpfs, target: /opt/app, seed: image }",
+            "{ type: volume, source: fast/app, target: /opt/app, seed: sometimes }",
+        ] {
+            assert!(serde_yaml::from_str::<VolumeMount>(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]
