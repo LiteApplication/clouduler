@@ -361,6 +361,7 @@ export class ScenarioBuilder {
       served: {},
       proxy_sessions: {},
       proxy_tokens: {},
+      jobs: {},
       version: 100,
       alert_destinations: {},
       alert_inbox: {},
@@ -515,6 +516,7 @@ export function defaultAlertCatalog(): AlertCatalogEntry[] {
     e('instance.crash_loop', 'stacks', 'Container crash loop', 'critical'),
     e('cert.expiring', 'certificates', 'Certificate expiring', 'warning'),
     e('backup.failed', 'backups', 'Backup failed', 'warning', false),
+    e('job.failed', 'stacks', 'A scheduled job failed', 'warning'),
   ];
 }
 

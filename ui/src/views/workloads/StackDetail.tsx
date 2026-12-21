@@ -36,6 +36,7 @@ import { logStreamOptions, toLogViewLine, type StreamLine } from './logLines';
 import { copyText, useKnownNames } from './specTools';
 import { TerraformTab } from './TerraformTab';
 import { MigrationProblem } from './MigrationProblem';
+import { JobsPanel, hasSchedule } from './JobsPanel';
 import { CancelMoveButton } from './CancelMoveButton';
 import { SkipVerifyButton } from './SkipVerifyButton';
 import './workloads.css';
@@ -180,7 +181,12 @@ export function StackDetail() {
         ]}
       />
 
-      {tab === 'containers' && <ContainersTab name={name} assignments={assignments} live={live} isAdmin={isAdmin} />}
+      {tab === 'containers' && (
+        <>
+          {hasSchedule(stack.spec) && <JobsPanel stack={name} isAdmin={isAdmin} />}
+          <ContainersTab name={name} assignments={assignments} live={live} isAdmin={isAdmin} />
+        </>
+      )}
       {tab === 'placement' && <PlacementTab name={name} spec={stack.spec} />}
       {tab === 'spec' && <SpecTab spec={stack.spec} previous={stack.previous_spec ?? null} known={known} />}
       {tab === 'terraform' && <TerraformTab name={name} spec={stack.spec} isAdmin={isAdmin} />}
@@ -199,7 +205,7 @@ export function StackDetail() {
 
 function hasIssue(a: Assignment, i: InstanceState | undefined) {
   if (!i) return false;
-  return (a.desired === 'running' && i.state !== 'running') || i.health === 'unhealthy';
+  return (a.desired === 'running' && i.state !== 'running' && i.state !== 'idle') || i.health === 'unhealthy';
 }
 
 // ---- containers ----

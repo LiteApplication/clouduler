@@ -43,6 +43,17 @@ import type { TerraformStatus } from '../api/types';
 import { commit, HttpError, listInstances, newId, type MockDb } from './db';
 import { fakeDigest } from './builders';
 import { requirementsFor } from './spec';
+import { parse as parseYaml } from 'yaml';
+import type { JobRun, JobSummary } from '../api/types';
+
+/** The services of a stack file that carry `x-clouduler.schedule`. */
+function scheduledServices(spec: string): { service: string; schedule: Record<string, unknown> }[] {
+  const doc = parseYaml(spec) as { services?: Record<string, { 'x-clouduler'?: { schedule?: Record<string, unknown> } }> } | null;
+  return Object.entries(doc?.services ?? {}).flatMap(([service, svc]) => {
+    const schedule = svc?.['x-clouduler']?.schedule;
+    return schedule ? [{ service, schedule }] : [];
+  });
+}
 
 export interface RouteCtx {
   db: MockDb;
@@ -751,6 +762,28 @@ export function buildHttpRoutes(): HttpRoute[] {
     route('GET', '/api/stacks/:name', ({ db, params }): StackDetailResponse => {
       const s = need(db.state.stacks[params.name], `stack ${params.name}`);
       return { ...s, requirements: requirementsFor(s.spec, domainsOf(db)).requirements };
+    }),
+    route('GET', '/api/stacks/:name/jobs', ({ db, params }): JobSummary[] => {
+      const s = need(db.state.stacks[params.name], `stack ${params.name}`);
+      return scheduledServices(s.spec).map(({ service, schedule }) => ({
+        service,
+        cron: String(schedule.cron ?? ''),
+        timezone: schedule.timezone ? String(schedule.timezone) : null,
+        action: schedule.action ? String(schedule.action) : null,
+        next_run: Math.floor(Date.now() / 1000) + 300,
+        runs: (db.state.jobs?.[`${params.name}.${service}`] as { runs: JobRun[] } | undefined)?.runs ?? [],
+      }));
+    }),
+    route('POST', '/api/stacks/:name/jobs/:service/run', ({ db, params }) => {
+      const s = need(db.state.stacks[params.name], `stack ${params.name}`);
+      if (!scheduledServices(s.spec).some((j) => j.service === params.service)) throw new HttpError(404, `${params.service} has no schedule`);
+      const key = `${params.name}.${params.service}`;
+      const jobs = (db.state.jobs ??= {}) as Record<string, { runs: JobRun[] }>;
+      const entry = (jobs[key] ??= { runs: [] });
+      const now = Math.floor(Date.now() / 1000);
+      entry.runs.unshift({ id: (entry.runs[0]?.id ?? 0) + 1, trigger: 'manual', scheduled_at: now, node: Object.keys(db.state.nodes)[0] ?? '', status: 'succeeded', queued_at: now, started_at: now, finished_at: now, exit_code: 0, message: '' });
+      entry.runs.length = Math.min(entry.runs.length, 10);
+      commit(db);
     }),
     route('PUT', '/api/stacks/:name', ({ db, params, body }) => {
       deployStack(db, params.name, body);

@@ -136,7 +136,7 @@ const OPTIONS: Record<string, ShapeOptions> = {
       '.alert_destinations', '.alerts', '.alert_inbox', '.container_status', '.crash_moves', '.failed_over_from',
       '.previous_image_digests', '.volume_removals', '.terraform_modules', '.terraform_states', '.terraform_runs', '.terraform_requests', '.terraform_applied', '.terraform_last_apply', '.terraform_outputs', '.instance_updates', '.auto_updates', '.image_checks',
       '.restic_destinations', '.restic_targets', '.restic_runs', '.restore_requests',
-      '.sessions', '.served', '.proxy_sessions', '.proxy_tokens', '.stacks.*.requirements.allowed',
+      '.sessions', '.served', '.jobs', '.proxy_sessions', '.proxy_tokens', '.stacks.*.requirements.allowed',
     ],
     optional: [
       '.nodes.*.version', '.stacks.*.deployed_at', '.stacks.*.previous_spec', '.cluster_config',

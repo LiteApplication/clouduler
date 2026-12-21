@@ -333,7 +333,7 @@ export interface InstanceState {
   id: InstanceId;
   node: string;
   desired: DesiredState;
-  state: 'running' | 'stopped' | 'stopping' | 'restarting' | 'exited' | 'pulling' | 'pending_placement' | 'unknown';
+  state: 'running' | 'idle' | 'stopped' | 'stopping' | 'restarting' | 'exited' | 'pulling' | 'pending_placement' | 'unknown';
   running: boolean | null;
   health: 'healthy' | 'unhealthy' | 'starting' | 'none';
   image: string | null;
@@ -506,6 +506,32 @@ export interface TerraformStatus {
 }
 
 /** GET /api/stacks/:name. */
+export type JobRunStatus = 'pending' | 'running' | 'succeeded' | 'failed' | 'skipped';
+
+export interface JobRun {
+  id: number;
+  trigger: 'schedule' | 'manual';
+  scheduled_at: number;
+  node: string;
+  status: JobRunStatus;
+  queued_at: number;
+  started_at: number | null;
+  finished_at: number | null;
+  exit_code: number | null;
+  /** Why it failed or was skipped; empty otherwise. */
+  message: string;
+}
+
+/** A scheduled service of a stack, newest run first. */
+export interface JobSummary {
+  service: string;
+  cron: string;
+  timezone: string | null;
+  action: string | null;
+  next_run: number | null;
+  runs: JobRun[];
+}
+
 export interface StackDetailResponse extends StackState {
   requirements: StackRequirements;
 }
@@ -590,6 +616,8 @@ export interface ClusterState {
   /** Reverse proxy login sessions and one-time tokens; the ui never needs them. */
   proxy_sessions?: Record<string, unknown>;
   proxy_tokens?: Record<string, unknown>;
+  /** Scheduled job runs by `stack.service`; the stack view reads them through `/api/stacks/:name/jobs`. */
+  jobs?: Record<string, unknown>;
   /** Served-drive authority (holder, handover, conflict) for drives that have
    *  failed over; the drive list carries the same facts, the ui does not read this. */
   served?: Record<string, ServedAuthority>;

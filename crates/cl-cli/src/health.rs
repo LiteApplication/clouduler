@@ -175,7 +175,8 @@ pub(crate) struct InstanceStatus {
 
 impl InstanceStatus {
     pub fn is_up(&self) -> bool {
-        self.state == "running" && !matches!(self.health.as_str(), "starting" | "unhealthy")
+        matches!(self.state.as_str(), "running" | "idle")
+            && !matches!(self.health.as_str(), "starting" | "unhealthy")
     }
 }
 

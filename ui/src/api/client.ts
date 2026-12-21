@@ -63,6 +63,7 @@ import type {
   SelfUpdateRunState,
   SnapshotInfo,
   StackDetailResponse,
+  JobSummary,
   TerraformRunMode,
   TerraformStatus,
   StackValidationResult,
@@ -301,6 +302,9 @@ export const api = {
   // instances
   listInstances: () => get<InstanceState[]>('/api/instances'),
   getInstance: (id: string) => get<InstanceState>(`/api/instances/${encodeURIComponent(id)}`),
+  listJobs: (stack: string) => get<JobSummary[]>(`/api/stacks/${encodeURIComponent(stack)}/jobs`),
+  runJob: (stack: string, service: string) =>
+    post<void>(`/api/stacks/${encodeURIComponent(stack)}/jobs/${encodeURIComponent(service)}/run`),
   restartInstance: (id: string) => post<void>(`/api/instances/${encodeURIComponent(id)}/restart`),
   listActions: (id: string) => get<{ name: string; confirm: boolean }[]>(`/api/instances/${encodeURIComponent(id)}/actions`),
   runAction: (id: string, name: string) =>

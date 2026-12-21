@@ -25,6 +25,9 @@ export function instanceStatus(i: Pick<InstanceState, 'state' | 'health'>): Stat
       return { status: 'failed', label: 'Failed' };
     case 'pending_placement':
       return { status: 'failed', label: 'Unplaced' };
+    case 'idle':
+      // A scheduled job between runs.
+      return { status: 'healthy', label: 'Idle' };
     case 'stopped':
       return { status: 'stopped', label: 'Stopped' };
     case 'unknown':
