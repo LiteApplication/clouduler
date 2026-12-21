@@ -259,6 +259,7 @@ mod tests {
             trigger: cl_raft::state::JobTrigger::Schedule,
             scheduled_at: 0,
             node: "n1".into(),
+            queued_at: 0,
             status,
             started_at,
             finished_at: None,

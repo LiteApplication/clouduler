@@ -10,7 +10,11 @@ scheduled_at: number,
 /**
  * The node that runs it: where the job's instance is placed.
  */
-node: string, status: JobRunStatus, started_at: number | null, finished_at: number | null, exit_code: number | null, 
+node: string, status: JobRunStatus, 
+/**
+ * When the run was claimed. A catch-up run's `scheduled_at` can be much older.
+ */
+queued_at: number, started_at: number | null, finished_at: number | null, exit_code: number | null, 
 /**
  * Why it failed or was skipped; empty otherwise.
  */

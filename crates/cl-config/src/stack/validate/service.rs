@@ -132,6 +132,12 @@ impl StackFile {
                     }
                     Some(_) => {}
                 }
+                if schedule.timeout.is_some() {
+                    return Err(ConfigError::invalid(
+                        format!("{at}.timeout"),
+                        "an action has its own timeout; set it on the action",
+                    ));
+                }
                 continue;
             }
             let deploy = svc.deploy.as_ref();

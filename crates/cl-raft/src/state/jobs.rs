@@ -52,6 +52,9 @@ pub struct JobRun {
     /// The node that runs it: where the job's instance is placed.
     pub node: String,
     pub status: JobRunStatus,
+    /// When the run was claimed. A catch-up run's `scheduled_at` can be much older.
+    #[serde(default)]
+    pub queued_at: i64,
     pub started_at: Option<i64>,
     pub finished_at: Option<i64>,
     pub exit_code: Option<i64>,
@@ -121,6 +124,7 @@ impl ClusterState {
                     scheduled_at: *scheduled_at,
                     node: node.clone(),
                     status: JobRunStatus::Pending,
+                    queued_at: *at,
                     started_at: None,
                     finished_at: None,
                     exit_code: None,

@@ -519,6 +519,10 @@ pub async fn run(
     }
     let backup_due_checker = crate::backup_runner::start_due_checker(cluster.clone());
     background.spawn(
+        "job-runner",
+        crate::job_runner::run(cluster.clone(), docker.clone(), node_name.clone()),
+    );
+    background.spawn(
         "log-alerts",
         crate::log_alerts::run(cluster.clone(), docker.clone(), node_name.clone()),
     );

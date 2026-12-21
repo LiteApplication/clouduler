@@ -103,7 +103,7 @@ fn job(extra: &str) -> String {
 fn a_schedule_makes_a_job_and_an_action_schedule_does_not() {
     let f = StackFile::parse(&job("")).unwrap();
     assert!(f.services["j"].is_job());
-    let raw = "services:\n  a:\n    image: x\n    x-clouduler:\n      actions:\n        Ping:\n          cmd: echo hi\n      schedule:\n        cron: \"@daily\"\n        action: Ping\n        timezone: Europe/Paris\n        timeout: 5m\n        catchup: 1h\n";
+    let raw = "services:\n  a:\n    image: x\n    x-clouduler:\n      actions:\n        Ping:\n          cmd: echo hi\n      schedule:\n        cron: \"@daily\"\n        action: Ping\n        timezone: Europe/Paris\n        catchup: 1h\n";
     let f = StackFile::parse(raw).unwrap();
     assert!(!f.services["a"].is_job());
     assert!(f.services["a"].schedule().is_some());
