@@ -22,7 +22,7 @@ use cl_api::cloudflare::CLOUDFLARE_TOKEN_SECRET;
 use cl_api::redirects::RedirectStore;
 use cl_api::static_routes::StaticRouteStore;
 use cl_config::{qualify, ClusterConfig, NetworkKind, StackFile};
-use cl_dns::{Cloudflare, DesiredRecord};
+use cl_dns::{Cloudflare, DesiredRecord, DnsClient};
 use cl_net::egress::nat_subnet;
 use cl_net::relay::Dialer;
 use cl_net::Allocations;
@@ -1028,7 +1028,7 @@ async fn cloudflare_setup(
     cluster: &ClusterNode,
     key: Option<&ClusterKey>,
     context: &str,
-) -> Option<(Cloudflare, Vec<String>)> {
+) -> Option<(DnsClient, Vec<String>)> {
     let cloudflare = cfg.cloudflare.as_ref()?;
     let token = match cloudflare_token(cluster, key).await {
         Some(token) => token,
@@ -1037,7 +1037,7 @@ async fn cloudflare_setup(
             return None;
         }
     };
-    Some((Cloudflare::new(token), cloudflare.zones.clone()))
+    Some((DnsClient::from(Cloudflare::new(token)), cloudflare.zones.clone()))
 }
 
 /// Read the ACME setup out of the config, or say why there is none. The
@@ -1137,7 +1137,7 @@ async fn issue_missing(
     cfg: &ClusterConfig,
     cluster: &Arc<ClusterNode>,
     account: &instant_acme::Account,
-    cloudflare: &Cloudflare,
+    cloudflare: &DnsClient,
     zones: &Zones,
     http01: &Http01Store,
 ) {
@@ -1248,7 +1248,7 @@ struct Zones {
 }
 
 impl Zones {
-    async fn resolve(cf: &Cloudflare, names: &[String]) -> cl_dns::Result<Self> {
+    async fn resolve(cf: &DnsClient, names: &[String]) -> cl_dns::Result<Self> {
         let mut zones = Vec::new();
         for name in names {
             zones.push((name.clone(), cf.zone_id(name).await?));
@@ -1758,7 +1758,7 @@ fn push_new(
 async fn reconcile_dns(
     cfg: &ClusterConfig,
     cluster: &Arc<ClusterNode>,
-    cf: &Cloudflare,
+    cf: &DnsClient,
     zones: &Zones,
     state: &ClusterState,
 ) {
@@ -1932,7 +1932,7 @@ async fn prune_stale_status(
 async fn reconcile_zone(
     cluster: &Arc<ClusterNode>,
     cluster_name: &str,
-    cf: &Cloudflare,
+    cf: &DnsClient,
     zone_id: &str,
     zone_name: &str,
     desired: Vec<DesiredRecord>,

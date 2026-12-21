@@ -1,10 +1,11 @@
-//! Diffs desired state against live Cloudflare records and applies the
+//! Diffs desired state against live provider records and applies the
 //! difference. Planning is a pure function so it can be tested without a
 //! network; `apply` is the only part that talks to the API.
 
 use std::collections::{HashMap, HashSet};
 
-use crate::api::{Cloudflare, Record, RecordInput, RecordType};
+use crate::api::{Record, RecordInput, RecordType};
+use crate::client::DnsClient;
 use crate::desired::DesiredRecord;
 use crate::error::{DnsError, Result};
 use crate::ownership::{parse_tag, record_key, tag_content, tag_name};
@@ -184,7 +185,10 @@ pub fn plan_with_known(
 
 fn has_identical_live(live: &[Record], want: &DesiredRecord) -> bool {
     live.iter().any(|r| {
-        !is_tag_record(r) && r.kind == want.kind && r.name == want.fqdn && r.content == want.content
+        !is_tag_record(r)
+            && r.kind == want.kind
+            && r.name == want.fqdn
+            && same_content(want.kind, &r.content, &want.content)
     })
 }
 
@@ -294,7 +298,7 @@ fn delete_conflicting_live_records(desired: &[DesiredRecord], live: &[Record], o
 /// One failing record does not stop the rest, so one hostname's bad state
 /// cannot block the zone from converging; all failures are collected so the
 /// caller can attribute each to its own record.
-pub async fn apply(cf: &Cloudflare, zone_id: &str, plan: &Plan) -> Result<()> {
+pub async fn apply(cf: &DnsClient, zone_id: &str, plan: &Plan) -> Result<()> {
     let mut errors = Vec::new();
 
     for id in &plan.delete {
@@ -362,7 +366,18 @@ fn owned_keys(cluster: &str, live: &[Record]) -> HashSet<String> {
 }
 
 fn unchanged(have: &Record, want: &DesiredRecord) -> bool {
-    have.content == want.content && have.ttl == want.ttl && have.proxied == want.proxied
+    same_content(want.kind, &have.content, &want.content)
+        && have.ttl == want.ttl
+        && have.proxied == want.proxied
+}
+
+/// TXT content compares by value: a provider may hand it back quoted or unquoted.
+fn same_content(kind: RecordType, a: &str, b: &str) -> bool {
+    if kind == RecordType::TXT {
+        crate::txt::txt_plain(a) == crate::txt::txt_plain(b)
+    } else {
+        a == b
+    }
 }
 
 fn to_input(cluster: &str, want: &DesiredRecord) -> RecordInput {
@@ -771,7 +786,7 @@ mod tests {
             .mount(&server)
             .await;
 
-        let cf = Cloudflare::with_base_url("tok", server.uri());
+        let cf = DnsClient::from(crate::api::Cloudflare::with_base_url("tok", server.uri()));
         let plan = Plan {
             create: vec![to_input(
                 CLUSTER,

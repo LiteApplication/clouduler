@@ -1,5 +1,5 @@
-//! DNS-01 hooks for ACME certificate issuance. Purely Cloudflare record
-//! plumbing: the ACME protocol itself lives elsewhere.
+//! DNS-01 hooks for ACME certificate issuance. Purely DNS record plumbing
+//! (any provider): the ACME protocol itself lives elsewhere.
 
 use std::net::IpAddr;
 use std::time::{Duration, Instant};
@@ -9,18 +9,20 @@ use hickory_resolver::net::runtime::TokioRuntimeProvider;
 use hickory_resolver::proto::rr::{RData, RecordType as ResolveRecordType};
 use hickory_resolver::Resolver;
 
-use crate::api::{Cloudflare, Record, RecordInput, RecordType};
+use crate::api::{Record, RecordInput, RecordType};
+use crate::client::{DnsClient, ZoneInfo};
+use crate::txt::txt_plain;
 use crate::error::{DnsError, Result};
 
 fn challenge_name(domain: &str) -> String {
     format!("_acme-challenge.{domain}")
 }
 
-/// Creates the `_acme-challenge.<domain>` TXT record. Cloudflare allows several
+/// Creates the `_acme-challenge.<domain>` TXT record. Providers allow several
 /// TXT records at one name, so no existing-record check is needed; renewals
 /// should `clear_challenge` the old one when done.
 pub async fn set_challenge(
-    cf: &Cloudflare,
+    cf: &DnsClient,
     zone_id: &str,
     domain: &str,
     token_value: &str,
@@ -36,7 +38,7 @@ pub async fn set_challenge(
     cf.create_record(zone_id, &input).await
 }
 
-pub async fn clear_challenge(cf: &Cloudflare, zone_id: &str, record: &Record) -> Result<()> {
+pub async fn clear_challenge(cf: &DnsClient, zone_id: &str, record: &Record) -> Result<()> {
     let id = record
         .id
         .as_deref()
@@ -47,13 +49,13 @@ pub async fn clear_challenge(cf: &Cloudflare, zone_id: &str, record: &Record) ->
 /// Confirms `_acme-challenge.<domain>` resolves to `expected_value` before the
 /// CA is told to validate it.
 ///
-/// The Cloudflare API only proves the record exists in their control plane,
-/// which can lag the authoritative edge by tens of seconds. Asking it first
+/// The provider API only proves the record exists in its control plane,
+/// which can lag the authoritative servers by tens of seconds. Asking it first
 /// still fails fast when the record was never created, but only an answer from
 /// the zone's own authoritative nameservers (not a recursive resolver holding a
 /// cached negative) tells what the CA will see.
 pub async fn await_propagation(
-    cf: &Cloudflare,
+    cf: &DnsClient,
     zone_id: &str,
     domain: &str,
     expected_value: &str,
@@ -67,7 +69,7 @@ pub async fn await_propagation(
         let records = cf
             .list_records(zone_id, Some(&name), Some(RecordType::TXT))
             .await?;
-        if records.iter().any(|r| r.content == expected_value) {
+        if records.iter().any(|r| txt_plain(&r.content) == expected_value) {
             break;
         }
         if Instant::now() >= deadline {
@@ -76,18 +78,17 @@ pub async fn await_propagation(
         tokio::time::sleep(poll_interval).await;
     }
 
-    let (zone, name_servers) = cf.zone_info(zone_id).await?;
-    await_authoritative(&zone, &name_servers, &name, expected_value, deadline).await
+    let info = cf.zone_info(zone_id).await?;
+    await_authoritative(&info, &name, expected_value, deadline).await
 }
 
 async fn await_authoritative(
-    zone: &str,
-    name_servers: &[String],
+    info: &ZoneInfo,
     name: &str,
     expected_value: &str,
     deadline: Instant,
 ) -> Result<()> {
-    let servers = authoritative_servers(zone, name_servers).await?;
+    let servers = authoritative_servers(&info.name, &info.name_servers, &info.fallback_servers).await?;
     let resolver = direct_resolver(&servers)?;
     let poll_interval = Duration::from_secs(2);
 
@@ -205,20 +206,34 @@ impl NameserverSource for PublicDns {
 /// from the Cloudflare API (`api_names`, the zone's own `name_servers`) and
 /// only when that is empty from an NS lookup against public resolvers; their
 /// addresses are resolved the same way. The system resolver is never used.
-async fn authoritative_servers(zone: &str, api_names: &[String]) -> Result<Vec<IpAddr>> {
-    resolve_servers(zone, api_names, &PublicDns::new()?).await
+async fn authoritative_servers(
+    zone: &str,
+    api_names: &[String],
+    fallback: &[String],
+) -> Result<Vec<IpAddr>> {
+    resolve_servers(zone, api_names, fallback, &PublicDns::new()?).await
 }
 
 async fn resolve_servers(
     zone: &str,
     api_names: &[String],
+    fallback: &[String],
     source: &impl NameserverSource,
 ) -> Result<Vec<IpAddr>> {
-    let names = if api_names.is_empty() {
-        source.ns_hostnames(zone).await?
+    let mut names = if api_names.is_empty() {
+        match source.ns_hostnames(zone).await {
+            Ok(names) => names,
+            Err(e) if fallback.is_empty() => return Err(e),
+            Err(_) => Vec::new(),
+        }
     } else {
         api_names.to_vec()
     };
+    // A private zone has no public NS records: its own primary is what the CA's resolvers are
+    // pointed at too, so that is the one to ask.
+    if names.is_empty() {
+        names = fallback.to_vec();
+    }
     if names.is_empty() {
         return Err(DnsError::Resolve(format!(
             "no nameservers found for {zone}"
@@ -226,7 +241,10 @@ async fn resolve_servers(
     }
     let mut ips = Vec::new();
     for name in &names {
-        ips.extend(source.addresses(name).await);
+        match name.parse::<IpAddr>() {
+            Ok(ip) => ips.push(ip),
+            Err(_) => ips.extend(source.addresses(name).await),
+        }
     }
     if ips.is_empty() {
         return Err(DnsError::Resolve(format!(
@@ -286,7 +304,7 @@ mod tests {
             ns: vec![],
             ips: vec![],
         };
-        let err = resolve_servers("liteapp.fr", &[], &fake).await.unwrap_err();
+        let err = resolve_servers("liteapp.fr", &[], &[], &fake).await.unwrap_err();
         assert!(
             err.to_string()
                 .contains("no nameservers found for liteapp.fr"),
@@ -301,7 +319,7 @@ mod tests {
             ips: vec![("apollo.ns.cloudflare.com", ip("108.162.1.1"))],
         };
         let api = vec!["apollo.ns.cloudflare.com".to_string()];
-        let got = resolve_servers("liteapp.fr", &api, &fake).await.unwrap();
+        let got = resolve_servers("liteapp.fr", &api, &[], &fake).await.unwrap();
         assert_eq!(got, vec![ip("108.162.1.1")]);
     }
 
@@ -311,8 +329,21 @@ mod tests {
             ns: vec!["dara.ns.cloudflare.com".to_string()],
             ips: vec![("dara.ns.cloudflare.com", ip("108.162.2.2"))],
         };
-        let got = resolve_servers("liteapp.fr", &[], &fake).await.unwrap();
+        let got = resolve_servers("liteapp.fr", &[], &[], &fake).await.unwrap();
         assert_eq!(got, vec![ip("108.162.2.2")]);
+    }
+
+    #[tokio::test]
+    async fn a_private_zone_falls_back_to_its_own_primary() {
+        let fake = Fake {
+            ns: vec![],
+            ips: vec![("ns1.corp.example", ip("10.0.0.53"))],
+        };
+        let fallback = vec!["ns1.corp.example".to_string(), "10.0.0.54".to_string()];
+        let got = resolve_servers("corp.example", &[], &fallback, &fake)
+            .await
+            .unwrap();
+        assert_eq!(got, vec![ip("10.0.0.53"), ip("10.0.0.54")]);
     }
 
     #[tokio::test]
@@ -322,7 +353,7 @@ mod tests {
             ips: vec![],
         };
         let api = vec!["apollo.ns.cloudflare.com".to_string()];
-        let err = resolve_servers("liteapp.fr", &api, &fake)
+        let err = resolve_servers("liteapp.fr", &api, &[], &fake)
             .await
             .unwrap_err();
         assert!(

@@ -1,11 +1,11 @@
 //! ACME certificate issuance and renewal over DNS-01, using `cl_dns` for the
-//! Cloudflare side of the challenge.
+//! DNS side of the challenge.
 
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use cl_dns::Cloudflare;
+use cl_dns::DnsClient;
 use cl_raft::{CertificateState, ClusterNode, ReconcileStatus, Request};
 use instant_acme::{
     Account, AccountCredentials, AuthorizationStatus, ChallengeType, Identifier, NewAccount,
@@ -145,7 +145,7 @@ async fn finish_order(mut order: instant_acme::Order) -> Result<IssuedCertificat
 /// failed order never leaves stray TXT records behind.
 pub async fn issue_certificate(
     account: &Account,
-    cf: &Cloudflare,
+    cf: &DnsClient,
     zone_id: &str,
     names: &[String],
     propagation_timeout: Duration,
@@ -172,7 +172,7 @@ pub async fn issue_certificate(
 
 async fn complete_authorizations(
     order: &mut instant_acme::Order,
-    cf: &Cloudflare,
+    cf: &DnsClient,
     zone_id: &str,
     propagation_timeout: Duration,
     created: &mut Vec<cl_dns::Record>,
@@ -205,7 +205,7 @@ async fn complete_authorizations(
         cl_dns::await_propagation(cf, zone_id, &domain, &value, propagation_timeout)
             .await
             .map_err(|e| match e {
-                // Only a real timeout is a timeout; a resolver or Cloudflare
+                // Only a real timeout is a timeout; a resolver or DNS provider
                 // API failure keeps its own message.
                 cl_dns::DnsError::PropagationTimeout(_) => ProxyError::ChallengeTimeout,
                 other => ProxyError::Dns(other),
@@ -314,7 +314,7 @@ fn now_unix() -> i64 {
 pub async fn renewal_tick(
     node: &ClusterNode,
     account: &Account,
-    cf: &Cloudflare,
+    cf: &DnsClient,
     zones: &dyn ZoneResolver,
     allow_http01: &(dyn Fn(&str) -> bool + Send + Sync),
     http01_store: &Http01Store,
@@ -395,7 +395,7 @@ pub async fn renewal_tick(
 pub struct RenewalLoop {
     pub node: Arc<ClusterNode>,
     pub account: Account,
-    pub cf: Cloudflare,
+    pub cf: DnsClient,
     pub zones: Arc<dyn ZoneResolver>,
     pub allow_http01: Arc<dyn Fn(&str) -> bool + Send + Sync>,
     pub http01_store: Arc<Http01Store>,
