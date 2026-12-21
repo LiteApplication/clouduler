@@ -160,6 +160,7 @@ Volumes come from drives, from tmpfs, or are anonymous container paths. Host bin
   {"key": "source", "type": "str", "reload": "n/a", "description": "Long form. Same syntax as the short form source."},
   {"key": "target", "type": "absolute path", "reload": "n/a", "required": true, "description": "Long form. Container path."},
   {"key": "read_only", "type": "bool", "default": "false", "reload": "n/a", "description": "Long form. Read-only mount."},
+  {"key": "seed", "type": "image | on_image_change", "reload": "n/a", "description": "Long form, drive volumes. Fill the volume from the image's content at target. image copies once, while the volume is empty. on_image_change also copies again, replacing the volume's content, whenever the image changes.", "quirks": "Not with read_only, a whole-drive mount, an anonymous path or tmpfs. A volume that already has content is never overwritten by image. See Drives and volumes."},
   {"key": "type: tmpfs", "type": "str", "reload": "n/a", "description": "Long form. In-memory mount. Contents are lost on restart and never replicated.", "quirks": "A tmpfs cannot have a source."},
   {"key": "tmpfs.size", "type": "size", "default": "Docker default", "reload": "n/a", "description": "Size cap of the tmpfs, for example 64m."},
   {"key": "tmpfs.mode", "type": "octal", "default": "1777", "reload": "n/a", "description": "Permission bits of the mount's root directory, for example 1777 or \"0755\".", "quirks": "Read as octal digits, so 755 means 0755. At most 7777."},
