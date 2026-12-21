@@ -83,6 +83,7 @@ Defaults can be changed per event (severity and route) on the **Events** tab or 
 | `instance.crash_loop` | Workloads | Critical | A container keeps crashing. |
 | `instance.oom_killed` | Workloads | Warning | A container was killed for using too much memory. Critical on the third kill of the same instance within one hour. |
 | `instance.exited` | Workloads | Warning | A container is not in its desired state (exited or missing). |
+| `job.failed` | Workloads | Warning | A [scheduled job](/docs/features/stacks#scheduled-jobs) failed. Clears when a later run succeeds. |
 | `instance.unhealthy` | Workloads | Warning | A container fails its healthcheck. |
 | `instance.unplaceable` | Workloads | Warning | No node can run the container (see [Placement](/docs/features/placement)). |
 | `instance.unreachable_by_proxy` | Workloads | Warning | The proxy cannot reach a container. |

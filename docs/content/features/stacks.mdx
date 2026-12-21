@@ -264,6 +264,44 @@ vaultwarden	1 unhealthy instance(s)
 
 If a service has `depends_on`, its instance waits until each dependency has an instance running somewhere. A `healthcheck` block without `test:` is silently ignored.
 
+## Scheduled jobs
+
+Add `schedule` to a service's `x-clouduler` block to run it on a timer. The cron is the usual five fields, read in UTC unless you set `timezone`.
+
+```yaml
+services:
+  report:
+    image: myorg/report:1
+    volumes:
+      - fast/reports:/out
+    x-clouduler:
+      schedule:
+        cron: "0 3 * * *"
+        timezone: Europe/Paris
+```
+
+Without `action` the service is a **job**: one container, placed like any other service, that starts on each tick, runs to completion and is kept afterwards so its logs stay readable. A job is not restarted, and takes no ports, proxy routes or expose. Its `timeout` (1 hour by default) stops a run that hangs and counts it as failed.
+
+With `action` the service runs as normal and each tick runs that [action](/docs/reference/stack-spec#proxy-and-x-clouduler-per-service) in its container:
+
+```yaml
+    x-clouduler:
+      actions:
+        vacuum:
+          cmd: vacuumdb --all
+      schedule:
+        cron: "@weekly"
+        action: vacuum
+```
+
+A run **succeeds** on exit code 0 and **fails** otherwise, or when it times out or its node is lost. A failed run raises the `job.failed` [alert](/docs/features/alerts), which clears when a later run succeeds.
+
+- A tick that comes while the previous run is still going is skipped, never queued.
+- The leader hands out each tick once through the cluster state, so a job fires once for the whole cluster, also across leader changes. A tick the cluster missed (it was down, or had no leader) still runs if it is less than `catchup` old (5 minutes by default); older ones are dropped, and several missed ticks run once.
+- The stack page shows each job with its last run and the next tick. **Run now** starts an extra run that does not move the schedule; it is refused while a run is going. The same is `POST /api/stacks/{name}/jobs/{service}/run`.
+- The last 10 runs are listed with their status, time and exit code. A job's output is in its container's logs, which stay until the next run replaces the container.
+- Stopping the stack pauses the schedule. Removing the `schedule` key forgets the run history.
+
 ## Placement basics
 
 Every instance runs on one node. The scheduler picks a node that can hold everything the service needs: the drives it mounts, the networks it uses, any ports it exposes, and any pin or constraint you wrote. If no node qualifies, the instance waits as `pending_placement` and the **Placement** tab says why for each node. The full list of reasons is on the [Placement](/docs/features/placement) page.

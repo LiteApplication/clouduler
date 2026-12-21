@@ -293,6 +293,12 @@ Each node detects its GPUs and reports them. A service is only placed on a node 
   {"key": "actions.LABEL.show_in_ui", "type": "bool", "default": "true", "reload": "n/a", "description": "false hides the button and refuses UI/API runs. The action is then only usable as a sync hook."},
   {"key": "actions.LABEL.image", "type": "string", "default": "the service's image", "reload": "n/a", "description": "Image for the standalone container instead of the service's own.", "quirks": "Needs standalone: true. Pulled first (with the registry login for its host) when it is not on the node."},
   {"key": "actions.LABEL.standalone", "type": "bool", "default": "false", "reload": "n/a", "description": "Run in a one-off container instead of inside the service's own.", "quirks": "The service is stopped meanwhile and the one-off container takes its place: same image, env, mounts, devices, limits, primary network and address, with no published ports or healthcheck and the image entrypoint cleared. The service is started again afterwards. Not allowed on an action used as a sync hook."},
+  {"key": "x-clouduler.schedule", "type": "map", "reload": "n/a", "description": "Runs the service on a cron schedule. Without an action the service is a job: one container that runs to completion on each tick. With an action, the service runs as usual and each tick runs that action.", "quirks": "Service level only. See [Scheduled jobs](/docs/features/stacks#scheduled-jobs)."},
+  {"key": "schedule.cron", "type": "str", "required": true, "reload": "n/a", "description": "Standard 5-field cron: minute, hour, day of month, month, weekday. Lists, ranges, steps, month and weekday names and the @hourly, @daily, @weekly, @monthly and @yearly aliases work.", "quirks": "When both day of month and weekday are restricted, a tick matches either one, as in Vixie cron."},
+  {"key": "schedule.timezone", "type": "str", "default": "UTC", "reload": "n/a", "description": "IANA time zone the cron fields are read in, for example Europe/Paris.", "quirks": "A time skipped by a clock change runs just after the gap. A time that happens twice runs once, the first time."},
+  {"key": "schedule.action", "type": "str", "reload": "n/a", "description": "Name of an action of this service to run on each tick instead of a container of its own.", "quirks": "Must exist and must not be standalone. It runs on the node of the service's first instance, with the action's own timeout."},
+  {"key": "schedule.timeout", "type": "duration", "default": "1h", "reload": "n/a", "description": "Longest a job run may take. A run still going after this is stopped and counts as failed.", "quirks": "1s to 7d. Jobs only: an action has its own timeout."},
+  {"key": "schedule.catchup", "type": "duration", "default": "5m", "reload": "n/a", "description": "How late a tick may still run, for example after a leader change or a restart. Older missed ticks are dropped, and several missed ticks run once.", "quirks": "30s to 24h."},
   {"key": "x-clouduler.alerts", "type": "false or map", "default": "enabled", "reload": "n/a", "description": "Alert control for the service's containers, merged over the stack-level block. See Alerts below."},
   {"key": "x-clouduler.terraform", "type": "map", "reload": "n/a", "description": "Bindings for the service's OpenTofu module. The module itself is stored beside the stack. Having a module is enough to run it; this block adds inputs. See [Terraform](/docs/features/terraform).", "quirks": "Service level only: the stack-level x-clouduler rejects it as an unknown field. Checked when the stack is parsed."},
   {"key": "x-clouduler.terraform.enabled", "type": "bool", "default": "true", "reload": "n/a", "description": "false stops runs of this service's module, manual requests included, until it is true again."},
@@ -398,6 +404,8 @@ The format is `invalid config at PATH: MESSAGE`, where PATH is a dotted path suc
 - `"sigint" is not a signal name (e.g. SIGINT) or number`
 - `must be greater than zero` or `must be at most 600s` (stop_grace_period)
 - `write is not allowed on a secret, only on a config`
+- `"X" is not a known IANA time zone, for example Europe/Paris`, `timeout must be between 1s and 7d`, `catchup must be between 30s and 24h`
+- `a scheduled job runs one container (no global mode, replicas at most 1)`, `a scheduled job is not reachable: remove ports, proxy and expose`, `a standalone action cannot be scheduled`
 - `CFG is writable but this service runs N replicas; only one instance may write a config`
 - `N is more than the maximum of 1000` (replicas)
 - `expected KEY=value, got "ENTRY"` (list-form environment or labels)
@@ -432,6 +440,10 @@ The format is `invalid config at PATH: MESSAGE`, where PATH is a dotted path suc
 - `NAME is N bytes, over the 1048576 byte limit` (each bundled config or secret file is capped at 1 MiB)
 
 ## Quirks and gotchas
+
+<Quirk title="A scheduled job is not restarted">
+A service with `schedule` and no `action` runs once per tick. `restart:` must be absent or `"no"`, and ports, proxy and expose are refused. Stopping the stack pauses the schedule; starting it resumes with the next tick.
+</Quirk>
 
 <Quirk title="healthcheck without test is dropped">
 A `healthcheck:` block with no `test:` is silently ignored. Other keys in it do nothing.

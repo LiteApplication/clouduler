@@ -155,6 +155,8 @@ curl -N -H "Authorization: Bearer $KEY" \
 
 | Method | Path | Auth | Body | Success | Notes |
 |---|---|---|---|---|---|
+| GET | `/api/stacks/{name}/jobs` | user | none | `[{service, cron, timezone, action, next_run, runs}]` | The scheduled services of the stack. `runs` is newest first, at most 10: `{id, trigger, scheduled_at, node, status, queued_at, started_at, finished_at, exit_code, message}`, where `status` is `pending`, `running`, `succeeded`, `failed` or `skipped`. |
+| POST | `/api/stacks/{name}/jobs/{service}/run` | admin | none | `{"ok": true}` | Starts a run now, outside the schedule. 404 without a schedule, 400 if the stack is stopped or the service is not placed, 409 while a run is going. |
 | GET | `/api/stacks/{name}/terraform` | user | none | `{enabled_cluster, services: [{service, source, revision, enabled, pending_request, last_run}]}` | `last_run` has `outcome`, `message` and `log_tail`. 404 if the stack is missing. |
 | PUT | `/api/stacks/{name}/terraform/{service}` | admin | `{"source": "<.tf text>"}` | 204 | Stores that service's module. Refuses a `backend` or `cloud` block. |
 | DELETE | `/api/stacks/{name}/terraform/{service}` | admin | none | 204 | Forgets the module, its state and its runs. 404 if there is no module. |
