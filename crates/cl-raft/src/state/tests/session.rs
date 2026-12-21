@@ -13,6 +13,7 @@ fn a_proxy_token_is_redeemed_once_for_its_own_host_only() {
                 groups: vec!["staff".into()],
                 session_expires_at: 1000,
                 expires_at,
+                email: String::new(),
                 parent: String::new(),
             },
             now: 0,
@@ -58,6 +59,7 @@ fn signing_out_ends_the_app_sessions_it_handed_out() {
         username: "alice".into(),
         groups: Vec::new(),
         expires_at: 1000,
+        email: String::new(),
         parent: String::new(),
     };
     state.apply(&Request::PutProxySession {
@@ -72,6 +74,7 @@ fn signing_out_ends_the_app_sessions_it_handed_out() {
         groups: Vec::new(),
         session_expires_at: 1000,
         expires_at: 60,
+        email: String::new(),
         parent: parent.into(),
     };
     for key in ["t1", "t2"] {

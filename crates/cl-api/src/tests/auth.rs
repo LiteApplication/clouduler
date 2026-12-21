@@ -273,6 +273,7 @@ async fn remembered_ips_are_admin_only_and_hidden_from_the_state() {
         username: "alice".into(),
         groups: vec!["family".into()],
         expires_at: far,
+        email: String::new(),
         parent: String::new(),
     };
     for (key, host) in [

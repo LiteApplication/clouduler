@@ -804,6 +804,8 @@ async fn proxy(
     peer: SocketAddr,
     backends: &Backends,
 ) -> Response<ProxyBody> {
+    // Whatever the route, a client never gets to say who it is.
+    crate::auth_gate::strip_identity_headers(req.headers_mut());
     apply_route_middlewares(route, &mut req);
 
     if let Some(policy) = authenticated_policy(route) {
@@ -825,9 +827,25 @@ async fn proxy(
             )
             .await
         {
-            GateOutcome::Allow => {
+            GateOutcome::Allow(visitor) => {
                 // The backend has no business holding a replayable session.
                 crate::auth_gate::strip_gate_cookies(req.headers_mut());
+                if let Some(visitor) = visitor {
+                    let host = req
+                        .headers()
+                        .get(HOST)
+                        .and_then(|v| v.to_str().ok())
+                        .unwrap_or_default()
+                        .to_string();
+                    let mut headers = std::mem::take(req.headers_mut());
+                    let set = gate
+                        .forward_identity(&mut headers, policy, &visitor, &host)
+                        .await;
+                    *req.headers_mut() = headers;
+                    if let Err(resp) = set {
+                        return *resp;
+                    }
+                }
             }
             GateOutcome::Respond(resp) => return resp,
         }

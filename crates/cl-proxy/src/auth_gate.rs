@@ -146,6 +146,7 @@ struct Identity {
     subject: String,
     username: String,
     groups: Vec<String>,
+    email: String,
 }
 
 struct Portal {
@@ -154,9 +155,83 @@ struct Portal {
     fqdn: String,
 }
 
+/// Headers that tell an app who the visitor is. The proxy owns them: they are
+/// removed from every request, and set again only by `forward_headers`.
+pub const IDENTITY_HEADERS: [&str; 4] = [
+    "x-remote-user",
+    "x-remote-groups",
+    "x-remote-email",
+    "x-remote-jwt",
+];
+/// How long a forwarded JWT is valid.
+const FORWARD_JWT_TTL: u64 = 60;
+
+/// Removes any client-sent identity header. Run on every route, so a client
+/// can never pretend to be someone, with or without the middleware.
+pub fn strip_identity_headers(headers: &mut HeaderMap) {
+    for name in IDENTITY_HEADERS {
+        headers.remove(name);
+    }
+}
+
+/// Who a request was let in as, kept only when the route forwards identity.
+#[derive(Debug, Clone)]
+pub struct Visitor {
+    subject: String,
+    username: String,
+    groups: Vec<String>,
+    email: String,
+}
+
+impl Visitor {
+    fn from_session(s: &ProxySessionRecord) -> Self {
+        Self {
+            subject: s.subject.clone(),
+            username: s.username.clone(),
+            groups: s.groups.clone(),
+            email: s.email.clone(),
+        }
+    }
+}
+
 pub enum GateOutcome {
-    Allow,
+    /// Let through. Carries the visitor when the route forwards identity and
+    /// the request is a login (not an internal caller).
+    Allow(Option<Visitor>),
     Respond(Response<ProxyBody>),
+}
+
+fn header_value(v: &str) -> Option<HeaderValue> {
+    HeaderValue::from_bytes(v.as_bytes()).ok()
+}
+
+/// A compact HS256 JWT, valid for [`FORWARD_JWT_TTL`] seconds.
+fn make_forward_jwt(secret: &[u8], visitor: &Visitor, host: &str, now: u64) -> Option<String> {
+    use hmac::{Hmac, KeyInit, Mac};
+    let enc = |v: &serde_json::Value| {
+        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(v.to_string())
+    };
+    let mut claims = serde_json::json!({
+        "iss": "clouduler",
+        "aud": host,
+        "sub": visitor.subject,
+        "preferred_username": visitor.username,
+        "groups": visitor.groups,
+        "iat": now,
+        "exp": now + FORWARD_JWT_TTL,
+    });
+    if !visitor.email.is_empty() {
+        claims["email"] = serde_json::Value::String(visitor.email.clone());
+    }
+    let signing = format!(
+        "{}.{}",
+        enc(&serde_json::json!({"alg": "HS256", "typ": "JWT"})),
+        enc(&claims)
+    );
+    let mut mac = <Hmac<Sha256> as KeyInit>::new_from_slice(secret).ok()?;
+    mac.update(signing.as_bytes());
+    let sig = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(mac.finalize().into_bytes());
+    Some(format!("{signing}.{sig}"))
 }
 
 /// Runtime state for the login portal and the `authenticated` middleware.
@@ -308,20 +383,20 @@ impl AuthGate {
     }
 
     async fn client_secret(&self) -> Option<String> {
+        self.open_secret(OIDC_CLIENT_SECRET).await
+    }
+
+    /// The plaintext of the cluster secret `name`, if this node can open it.
+    async fn open_secret(&self, name: &str) -> Option<String> {
         let key = self.key()?;
         let sealed = self
             .cluster
-            .read(|state| {
-                state
-                    .secrets
-                    .get(OIDC_CLIENT_SECRET)
-                    .map(|e| e.sealed.clone())
-            })
+            .read(|state| state.secrets.get(name).map(|e| e.sealed.clone()))
             .await?;
-        match Sealed::from_blob(sealed).open(&key, OIDC_CLIENT_SECRET) {
+        match Sealed::from_blob(sealed).open(&key, name) {
             Ok(plaintext) => String::from_utf8(plaintext).ok(),
             Err(e) => {
-                warn!(error = %e, "cannot open the proxy login's oidc client secret");
+                warn!(secret = name, error = %e, "cannot open a proxy secret");
                 None
             }
         }
@@ -434,11 +509,12 @@ impl AuthGate {
             )));
         }
         if policy.allow_internal && internal {
-            return GateOutcome::Allow;
+            return GateOutcome::Allow(None);
         }
+        let visitor = |s: &ProxySessionRecord| policy.forward_headers.then(|| Visitor::from_session(s));
         if let Some((_, session)) = self.session(req.headers(), COOKIE_NAME, &host).await {
             if permitted(policy, &session.groups) {
-                return GateOutcome::Allow;
+                return GateOutcome::Allow(visitor(&session));
             }
             return GateOutcome::Respond(forbidden_page(
                 &settings,
@@ -449,7 +525,7 @@ impl AuthGate {
         }
         if let Some(saved) = self.trusted_ip(peer).await {
             if permitted(policy, &saved.groups) {
-                return GateOutcome::Allow;
+                return GateOutcome::Allow(visitor(&saved));
             }
         }
         if !wants_redirect(req) {
@@ -463,6 +539,48 @@ impl AuthGate {
             "https://{portal}/login?callback={}",
             urlencode(&target)
         )))
+    }
+
+    /// Sets the identity headers for a visitor let in on a route with
+    /// `forward_headers`. Fails closed: if the JWT cannot be signed the
+    /// request is refused rather than forwarded without it.
+    pub async fn forward_identity(
+        &self,
+        headers: &mut HeaderMap,
+        policy: &Authenticated,
+        visitor: &Visitor,
+        host: &str,
+    ) -> Result<(), Box<Response<ProxyBody>>> {
+        let unavailable = || {
+            Box::new(status_response(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "cannot sign the identity token for this route",
+            ))
+        };
+        let jwt = match &policy.jwt_secret {
+            Some(name) => {
+                let secret = self.open_secret(name).await.ok_or_else(unavailable)?;
+                Some(
+                    make_forward_jwt(secret.as_bytes(), visitor, &normalize_host(host), now_unix())
+                        .ok_or_else(unavailable)?,
+                )
+            }
+            None => None,
+        };
+        let mut set = |name: &'static str, value: &str| {
+            if let Some(v) = header_value(value) {
+                headers.insert(name, v);
+            }
+        };
+        set("x-remote-user", &visitor.username);
+        set("x-remote-groups", &visitor.groups.join(","));
+        if !visitor.email.is_empty() {
+            set("x-remote-email", &visitor.email);
+        }
+        if let Some(jwt) = jwt {
+            set("x-remote-jwt", &jwt);
+        }
+        Ok(())
     }
 
     /// `/.well-known/clouduler-cookie?token=…&redirect=…`: spend the token,
@@ -740,6 +858,7 @@ impl AuthGate {
                     subject: session.subject.clone(),
                     username: session.username.clone(),
                     groups: session.groups.clone(),
+                    email: session.email.clone(),
                     session_expires_at: session.expires_at,
                     expires_at: now + TOKEN_TTL.as_secs() as i64,
                     parent: session_key.to_string(),
@@ -921,6 +1040,7 @@ impl AuthGate {
             subject: identity.subject,
             username: identity.username,
             groups: identity.groups,
+            email: identity.email,
             expires_at: now + settings.session_ttl.as_secs().min(i64::MAX as u64 / 2) as i64,
             parent: String::new(),
         };
@@ -1065,6 +1185,11 @@ impl AuthGate {
                 .map(str::to_string)
                 .unwrap_or_else(|| subject.clone()),
             groups: claim_strings(payload.get(&settings.groups_claim)),
+            email: payload
+                .get("email")
+                .and_then(|v| v.as_str())
+                .map(str::to_string)
+                .unwrap_or_default(),
             subject,
         })
     }
@@ -1845,11 +1970,51 @@ mod tests {
         assert!(permitted(&any, &[]));
         let family = Authenticated {
             groups: vec!["family".into(), "admins".into()],
-            allow_internal: true,
+            ..Authenticated::default()
         };
         assert!(!permitted(&family, &[]));
         assert!(!permitted(&family, &["guests".to_string()]));
         assert!(permitted(&family, &["x".to_string(), "admins".to_string()]));
+    }
+
+    #[test]
+    fn strip_identity_headers_removes_every_spoofable_header() {
+        let mut h = HeaderMap::new();
+        for n in IDENTITY_HEADERS {
+            h.insert(n, HeaderValue::from_static("evil"));
+        }
+        h.insert("x-other", HeaderValue::from_static("kept"));
+        strip_identity_headers(&mut h);
+        assert_eq!(h.len(), 1);
+        assert!(h.contains_key("x-other"));
+    }
+
+    #[test]
+    fn forward_jwt_is_a_verifiable_hs256_token() {
+        use hmac::{Hmac, KeyInit, Mac};
+        let visitor = Visitor {
+            subject: "sub-1".into(),
+            username: "alice".into(),
+            groups: vec!["family".into(), "admins".into()],
+            email: "alice@example.com".into(),
+        };
+        let jwt = make_forward_jwt(b"s3cret", &visitor, "app.example.com", 1000).unwrap();
+        let parts: Vec<&str> = jwt.split('.').collect();
+        assert_eq!(parts.len(), 3);
+        let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD;
+        let mut mac = <Hmac<Sha256> as KeyInit>::new_from_slice(b"s3cret").unwrap();
+        mac.update(format!("{}.{}", parts[0], parts[1]).as_bytes());
+        assert_eq!(b64.decode(parts[2]).unwrap(), mac.finalize().into_bytes().to_vec());
+        let claims: serde_json::Value =
+            serde_json::from_slice(&b64.decode(parts[1]).unwrap()).unwrap();
+        assert_eq!(claims["preferred_username"], "alice");
+        assert_eq!(claims["email"], "alice@example.com");
+        assert_eq!(claims["aud"], "app.example.com");
+        assert_eq!(claims["groups"], serde_json::json!(["family", "admins"]));
+        assert_eq!(claims["exp"], 1000 + FORWARD_JWT_TTL);
+        let header: serde_json::Value =
+            serde_json::from_slice(&b64.decode(parts[0]).unwrap()).unwrap();
+        assert_eq!(header["alg"], "HS256");
     }
 
     #[test]

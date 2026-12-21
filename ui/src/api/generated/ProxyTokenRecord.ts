@@ -3,4 +3,4 @@
 /**
  * A one-time pass from the login portal to one protected hostname. See `Request::RedeemProxyToken`.
  */
-export type ProxyTokenRecord = { host: string, subject: string, username: string, groups: Array<string>, session_expires_at: number, expires_at: number, parent: string, };
+export type ProxyTokenRecord = { host: string, subject: string, username: string, groups: Array<string>, email: string, session_expires_at: number, expires_at: number, parent: string, };

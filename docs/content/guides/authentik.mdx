@@ -126,7 +126,7 @@ Open a private browser window, go to `https://cloud.example.com`, and click **Si
 
 ## Part 2: protect apps with Authentik
 
-Clouduler's proxy can put a login wall in front of an app that has no login of its own. It is a wall, not forward-auth: a visitor who is signed in and in an allowed group reaches the app, but the app is not told who they are (no `X-Remote-User`-style header). If the app needs to know the user, give it its own OIDC login instead.
+Clouduler's proxy can put a login wall in front of an app that has no login of its own. It is a wall, not forward-auth: a visitor who is signed in and in an allowed group reaches the app, but by default the app is not told who they are. Set `forward_headers: true` to send `X-Remote-User`, `X-Remote-Groups` and `X-Remote-Email`, see [Service login](/docs/features/access-and-login#forward-the-visitors-identity). An app that needs real sessions should have its own OIDC login instead.
 
 ### 1. Create a second provider in Authentik
 

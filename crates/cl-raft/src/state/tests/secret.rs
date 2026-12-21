@@ -201,6 +201,7 @@ fn redacted_drops_login_sessions_and_the_addresses_saved_in_them() {
             username: "alice".into(),
             groups: vec![],
             expires_at: i64::MAX / 4,
+            email: String::new(),
             parent: String::new(),
         },
         now: 0,

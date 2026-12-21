@@ -177,13 +177,51 @@ What it does, exactly:
 4. On every later request the proxy checks that cookie and the route's group rule, then forwards the request to the app with the gate's own cookies removed.
 5. A signed-in visitor outside the allowed groups sees a **No access** page: "`<username>` is not in a group allowed to open this page."
 
-**What it does not do.** Clouduler's proxy is a login wall, not header-based forward-auth. It does not call an endpoint per request and it does not tell the app who the visitor is. No `X-Remote-User`-style header is sent; only `X-Forwarded-For`, `X-Forwarded-Proto`, `X-Forwarded-Host` and `X-Real-IP` are added. The app either trusts that everyone reaching it is logged in or does its own check. The UI hint for **Username claim** that says the name is "passed to apps" is wrong.
+**What it does not do.** Clouduler's proxy is a login wall, not header-based forward-auth. It does not call an endpoint per request. By default it does not tell the app who the visitor is: only `X-Forwarded-For`, `X-Forwarded-Proto`, `X-Forwarded-Host` and `X-Real-IP` are added, and the app either trusts that everyone reaching it is logged in or does its own check. To pass the visitor on, turn on [`forward_headers`](#forward-the-visitors-identity).
 
 Policy on the route:
 
 - `authenticated` (bare): any signed-in visitor.
 - `authenticated: {groups: [family, admins]}`: needs at least one listed group, matched exactly against the groups claim.
 - `allow_internal` (default `true`): a request whose TCP peer is inside one of the cluster's internal subnets (containers and nodes) skips the login. Set `allow_internal: false` to force login for in-cluster callers too.
+- `forward_headers` (default `false`): tell the app who the visitor is, see below.
+- `jwt_secret`: name of a cluster secret that signs a JWT for the app to verify, see below.
+
+### Forward the visitor's identity
+
+```yaml title="stacks/app.yaml"
+x-clouduler:
+  proxy:
+    - host: app
+      network: public
+      port: 8080
+      middlewares:
+        - authenticated:
+            groups: [family]
+            forward_headers: true
+            jwt_secret: app-sso-key   # optional
+```
+
+With `forward_headers: true`, a request that passed the login reaches the app with:
+
+| Header | Value |
+|---|---|
+| `X-Remote-User` | The username claim (`proxy.auth.username_claim`), or the subject if the token has none. |
+| `X-Remote-Groups` | The groups claim, comma-separated. A group name with a comma in it cannot be told apart. |
+| `X-Remote-Email` | The `email` claim. Left out when the provider sent none. Needs the `email` scope, which is in the default scopes. |
+| `X-Remote-Jwt` | Only with `jwt_secret`: an HS256 token the app can verify. |
+
+The JWT is valid for 60 seconds and is signed per request. Its claims are `iss` (`clouduler`), `aud` (the request's host), `sub`, `preferred_username`, `groups`, `email` (when known), `iat` and `exp`. Create the secret with `clouduler secret set app-sso-key`, list it under `secrets:` in the app so it can read the same value, and have the app check the signature, `aud` and `exp`. If the secret is missing or cannot be opened, the request fails with `503` instead of reaching the app without the token. Names starting with `_clouduler` are refused. `jwt_secret` needs `forward_headers`.
+
+<Quirk title="Only trust these headers behind the proxy" severity="danger">
+The proxy deletes `X-Remote-User`, `X-Remote-Groups`, `X-Remote-Email` and `X-Remote-Jwt` from every request on every route, with or without `authenticated`, so a client cannot send its own. That only holds for traffic that goes through the proxy. A container that can reach the app directly on the cluster network can send any value, so keep the app off other networks, or verify the JWT. Plain headers are fine for apps only reachable through the route.
+</Quirk>
+
+<Quirk title="Internal callers carry no identity" severity="info">
+A request let through by `allow_internal` has no login, so it gets none of these headers. Set `allow_internal: false` if the app must never see a request without an identity.
+</Quirk>
+
+A route that sets these headers itself with the `headers` middleware overrides the proxy's values, since the `headers` middleware runs after the login.
 
 <UiCli>
 <UiCli.Ui>
@@ -329,7 +367,7 @@ Nodes do not use logins. They prove they hold the **cluster key** (`/etc/cloudul
   {"key": "proxy.auth.client_id", "type": "string", "reload": "live", "description": "Client ID for the portal. Its secret is sealed separately.", "quirks": "Required."},
   {"key": "proxy.auth.scopes", "type": "list", "default": "[openid, profile, email, groups]", "reload": "live", "description": "OIDC scopes. Must include openid.", "quirks": "The UI takes space- or comma-separated text."},
   {"key": "proxy.auth.groups_claim", "type": "string", "default": "groups", "reload": "live", "description": "Claim listing the visitor's groups. Routes restrict by group name."},
-  {"key": "proxy.auth.username_claim", "type": "string", "default": "preferred_username", "reload": "live", "description": "Claim shown as the user's name on the portal. Falls back to sub.", "quirks": "It is not passed to apps."},
+  {"key": "proxy.auth.username_claim", "type": "string", "default": "preferred_username", "reload": "live", "description": "Claim shown as the user's name on the portal. Falls back to sub.", "quirks": "Sent to the app as X-Remote-User only with forward_headers."},
   {"key": "proxy.auth.session_ttl", "type": "duration", "default": "12h", "reload": "live", "description": "Lifetime of a portal login and of each app cookie it issues. Must be greater than zero."},
   {"key": "proxy.auth.title", "type": "string", "default": "Sign in to continue", "reload": "live", "description": "Heading of the login page."},
   {"key": "proxy.auth.palette", "type": "enum", "default": "grape", "reload": "live", "description": "Colour set of the login page: grape, sunset, ocean or forest."},

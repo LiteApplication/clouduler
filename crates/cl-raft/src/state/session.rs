@@ -83,6 +83,7 @@ impl ClusterState {
                         subject: token.subject,
                         username: token.username,
                         groups: token.groups,
+                        email: token.email,
                         expires_at: token.session_expires_at,
                         parent: token.parent,
                     },

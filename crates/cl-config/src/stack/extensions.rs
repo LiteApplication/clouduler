@@ -69,6 +69,16 @@ pub struct Authenticated {
     /// do an interactive login; the check is on the real TCP peer.
     #[serde(default = "default_true", skip_serializing_if = "is_true")]
     pub allow_internal: bool,
+    /// Tell the app who the visitor is: `X-Remote-User`, `X-Remote-Groups`
+    /// and, when the provider sent one, `X-Remote-Email`. Off by default. The
+    /// proxy removes client-sent copies of these headers on every route.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub forward_headers: bool,
+    /// Name of a cluster secret that signs a short-lived HS256 JWT sent as
+    /// `X-Remote-Jwt`, so the app can verify the identity. Needs
+    /// `forward_headers`. Mount the same secret in the app to verify it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub jwt_secret: Option<String>,
 }
 
 impl Default for Authenticated {
@@ -76,6 +86,8 @@ impl Default for Authenticated {
         Self {
             groups: Vec::new(),
             allow_internal: true,
+            forward_headers: false,
+            jwt_secret: None,
         }
     }
 }
@@ -145,6 +157,19 @@ impl TryFrom<RawMiddleware> for Middleware {
                             return Err(
                                 "authenticated: groups must not contain an empty name".into()
                             );
+                        }
+                        if let Some(name) = &auth.jwt_secret {
+                            if !auth.forward_headers {
+                                return Err(
+                                    "authenticated: jwt_secret needs forward_headers".into()
+                                );
+                            }
+                            if name.trim().is_empty() || name.starts_with("_clouduler") {
+                                return Err(
+                                    "authenticated: jwt_secret must name one of your own secrets"
+                                        .into(),
+                                );
+                            }
                         }
                         Ok(Middleware::Authenticated(auth))
                     }
@@ -1390,6 +1415,38 @@ proxy:
         let back: ServiceExtensions =
             serde_yaml::from_str(&serde_yaml::to_string(&ext).unwrap()).unwrap();
         assert_eq!(back.proxy[0].middlewares, ext.proxy[0].middlewares);
+    }
+
+    #[test]
+    fn authenticated_forwards_identity_only_when_asked() {
+        let parse = |body: &str| {
+            serde_yaml::from_str::<ServiceExtensions>(&format!(
+                "proxy:\n  - host: site\n    network: wan\n    port: 80\n    middlewares:\n      - authenticated:\n{body}"
+            ))
+        };
+        let ext =
+            parse("          forward_headers: true\n          jwt_secret: sso-key\n").unwrap();
+        let Middleware::Authenticated(auth) = &ext.proxy[0].middlewares[0] else {
+            panic!("expected authenticated");
+        };
+        assert!(auth.forward_headers);
+        assert_eq!(auth.jwt_secret.as_deref(), Some("sso-key"));
+        let back: ServiceExtensions =
+            serde_yaml::from_str(&serde_yaml::to_string(&ext).unwrap()).unwrap();
+        assert_eq!(back.proxy[0].middlewares, ext.proxy[0].middlewares);
+        let plain = parse("          groups: [a]\n").unwrap();
+        let Middleware::Authenticated(auth) = &plain.proxy[0].middlewares[0] else {
+            panic!("expected authenticated");
+        };
+        assert!(!auth.forward_headers && auth.jwt_secret.is_none());
+        let err = parse("          jwt_secret: sso-key\n")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("needs forward_headers"), "{err}");
+        let err = parse("          forward_headers: true\n          jwt_secret: _clouduler_x\n")
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("your own secrets"), "{err}");
     }
 
     #[test]

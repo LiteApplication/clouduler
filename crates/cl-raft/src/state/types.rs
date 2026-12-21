@@ -995,6 +995,9 @@ pub struct ProxySessionRecord {
     pub username: String,
     #[serde(default)]
     pub groups: Vec<String>,
+    /// The identity provider's `email` claim, empty when it sent none.
+    #[serde(default)]
+    pub email: String,
     pub expires_at: i64,
     /// Key of the portal session this was handed out from, empty for a portal
     /// session; removing the parent removes it (sign-out ends every app cookie).
@@ -1011,6 +1014,8 @@ pub struct ProxyTokenRecord {
     pub username: String,
     #[serde(default)]
     pub groups: Vec<String>,
+    #[serde(default)]
+    pub email: String,
     pub session_expires_at: i64,
     pub expires_at: i64,
     #[serde(default)]

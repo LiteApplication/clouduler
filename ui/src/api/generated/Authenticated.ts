@@ -20,4 +20,16 @@ groups?: Array<string>,
  * without a login. On by default, since service-to-service calls cannot
  * do an interactive login; the check is on the real TCP peer.
  */
-allow_internal?: boolean, };
+allow_internal?: boolean, 
+/**
+ * Tell the app who the visitor is: `X-Remote-User`, `X-Remote-Groups`
+ * and, when the provider sent one, `X-Remote-Email`. Off by default. The
+ * proxy removes client-sent copies of these headers on every route.
+ */
+forward_headers?: boolean, 
+/**
+ * Name of a cluster secret that signs a short-lived HS256 JWT sent as
+ * `X-Remote-Jwt`, so the app can verify the identity. Needs
+ * `forward_headers`. Mount the same secret in the app to verify it.
+ */
+jwt_secret?: string | null, };

@@ -4,7 +4,11 @@ export type ProxySessionRecord = {
 /**
  * Hostname the cookie was issued for (lowercase, no port); honoured only there.
  */
-host: string, subject: string, username: string, groups: Array<string>, expires_at: number, 
+host: string, subject: string, username: string, groups: Array<string>, 
+/**
+ * The identity provider's `email` claim, empty when it sent none.
+ */
+email: string, expires_at: number, 
 /**
  * Key of the portal session this was handed out from, empty for a portal
  * session; removing the parent removes it (sign-out ends every app cookie).

@@ -92,6 +92,28 @@ async fn proxies_request_with_forwarded_headers() {
     );
 }
 
+/// A client must never be able to say who it is, on a route with no login
+/// middleware at all.
+#[tokio::test]
+async fn client_sent_identity_headers_never_reach_the_backend() {
+    let backend = spawn_echo_backend().await;
+    let route = Route::new("app.test", None, false, vec![], false, "svc", vec![backend]);
+    let routes = Arc::new(RouteTable::new(vec![route]));
+    let server = Arc::new(ProxyServer::new(routes, Arc::new(CertStore::new())));
+    let http_addr = free_addr();
+    tokio::spawn(async move { server.serve_http(http_addr).await.unwrap() });
+    wait_for_port(http_addr).await;
+
+    let resp = raw_request(
+        http_addr,
+        "GET /x HTTP/1.1\r\nHost: app.test\r\nX-Remote-User: admin\r\nX-Remote-Groups: admins\r\nx-remote-email: a@b.c\r\nX-Remote-Jwt: forged\r\nX-Other: kept\r\nConnection: close\r\n\r\n",
+    )
+    .await
+    .to_lowercase();
+    assert!(resp.contains("x-echo-x-other"), "{resp}");
+    assert!(!resp.contains("x-echo-x-remote"), "{resp}");
+}
+
 #[tokio::test]
 async fn strips_hop_by_hop_headers_both_directions() {
     let backend = spawn_echo_backend().await;
