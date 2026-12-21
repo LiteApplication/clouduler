@@ -889,9 +889,7 @@ pub fn health_gate(
     let deadline = HEALTH_TIMEOUT_SECS.max(window_secs.unwrap_or(0));
     match health {
         Option::None | Some(H::None) | Some(H::Healthy) => HealthGate::Ready,
-        Some(H::Unhealthy) if waited_secs >= deadline => {
-            HealthGate::Failed(UNHEALTHY_REASON)
-        }
+        Some(H::Unhealthy) if waited_secs >= deadline => HealthGate::Failed(UNHEALTHY_REASON),
         Some(H::Starting) if waited_secs >= deadline => {
             HealthGate::Failed(UNHEALTHY_TIMEOUT_REASON)
         }

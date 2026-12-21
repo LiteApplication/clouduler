@@ -4,6 +4,7 @@ pub mod container_net;
 pub mod deps;
 pub mod error;
 pub mod images;
+pub(crate) mod jobs;
 pub mod link_health;
 pub mod materialize;
 pub mod place;

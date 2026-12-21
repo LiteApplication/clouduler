@@ -340,9 +340,24 @@ impl Scheduler {
                 updates,
             );
 
-        let (targets, config_edits, refused) = self.targets(state).await?;
+        let (mut targets, config_edits, refused, job_targets) = self.targets(state).await?;
         self.report_refused(state, &refused).await;
-        let actual = docker.list_managed().await?;
+        let mut actual = docker.list_managed().await?;
+        let job_names = crate::jobs::job_names(&job_targets);
+        crate::jobs::drive(
+            &crate::jobs::Ctx {
+                node: &self.node,
+                cluster: &self.cluster,
+                docker: &docker,
+                step_errors: &self.step_errors,
+                state,
+                open: gate == FenceState::Open,
+            },
+            job_targets,
+            &mut actual,
+            &mut targets,
+        )
+        .await;
         let mut actions = reconcile::diff(&targets, &actual, gate);
         // A standalone action is replacing this instance's container: leave it alone until done.
         let holds = docker.action_holds().await?;
@@ -466,7 +481,9 @@ impl Scheduler {
 
         let keep: BTreeMap<String, ()> = targets
             .iter()
-            .map(|t| (t.assignment.instance.container_name(), ()))
+            .map(|t| t.assignment.instance.container_name())
+            .chain(job_names)
+            .map(|name| (name, ()))
             .collect();
         if let Err(e) = blocking_fs(|| self.materializer.clean_orphans(&keep)) {
             warn!(error = %e, "could not clean orphaned objects");
@@ -1092,6 +1109,7 @@ impl Scheduler {
         let egress_networks = live.egress_networks();
 
         let mut targets = Vec::new();
+        let mut job_targets = Vec::new();
         let mut config_edits = Vec::new();
         let mut refused = Vec::new();
 
@@ -1331,15 +1349,21 @@ impl Scheduler {
                 );
             }
 
-            targets.push(Target {
+            let target = Target {
                 assignment,
                 spec,
                 revision,
                 stop_grace: effective_stop_grace(service, live.failover.stop_grace),
-            });
+            };
+            match service.schedule() {
+                Some(schedule) if schedule.action.is_none() => {
+                    job_targets.push((target, schedule.clone()))
+                }
+                _ => targets.push(target),
+            }
         }
 
-        Ok((targets, config_edits, refused))
+        Ok((targets, config_edits, refused, job_targets))
     }
 
     /// Where this node resolves each drive's root, and which roots are FUSE mountpoints owned by
@@ -1714,6 +1738,8 @@ type Targets = (
     Vec<Target>,
     Vec<crate::materialize::ConfigEdit>,
     Vec<(InstanceId, String)>,
+    // Scheduled jobs: held apart because they run only while a run is going; see `crate::jobs`.
+    Vec<(Target, cl_config::Schedule)>,
 );
 
 /// Docker network name for a stack's declared network.
