@@ -458,6 +458,33 @@ fn every_current_request_variant_round_trips_and_is_not_unknown() {
             key: "s/web".into(),
             mode: crate::terraform::TerraformMode::Plan,
         },
+        Request::ClaimJobRun {
+            stack: "s".into(),
+            service: "web".into(),
+            node: "n1".into(),
+            scheduled_at: 60,
+            manual: false,
+            at: 61,
+        },
+        Request::StartJobRun {
+            stack: "s".into(),
+            service: "web".into(),
+            id: 0,
+            at: 62,
+        },
+        Request::FinishJobRun {
+            stack: "s".into(),
+            service: "web".into(),
+            id: 0,
+            ok: false,
+            exit_code: Some(2),
+            message: "boom".into(),
+            at: 63,
+        },
+        Request::RemoveJob {
+            stack: "s".into(),
+            service: "web".into(),
+        },
     ];
 
     for req in requests {

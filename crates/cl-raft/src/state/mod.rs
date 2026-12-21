@@ -6,6 +6,7 @@ mod alert;
 mod apply;
 mod backup;
 mod config;
+mod jobs;
 mod migration;
 mod node;
 mod queries;
@@ -32,6 +33,7 @@ use crate::alerts::{
 use crate::ids::{InstanceId, VolumeId};
 
 pub use apply::Response;
+pub use jobs::*;
 pub use queries::*;
 pub use request::Request;
 pub use types::*;

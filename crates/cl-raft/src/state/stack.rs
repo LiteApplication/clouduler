@@ -75,6 +75,8 @@ impl ClusterState {
                 self.instance_updates.retain(|id, _| &id.stack != name);
                 self.auto_updates.retain(|id, _| &id.stack != name);
                 self.crash_moves.retain(|id, _| &id.stack != name);
+                let prefix = job_key(name, "");
+                self.jobs.retain(|key, _| !key.starts_with(&prefix));
                 self.drop_terraform_stack(name);
                 if let Some(stack) = removed {
                     for config in &stack.configs {

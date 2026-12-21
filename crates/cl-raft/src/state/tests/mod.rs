@@ -6,6 +6,7 @@ use cl_config::AlertSeverity;
 
 mod alerts;
 mod backup;
+mod jobs;
 mod migration;
 mod node;
 mod reconcile;

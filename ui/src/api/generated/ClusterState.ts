@@ -16,6 +16,7 @@ import type { DriveHealth } from "./DriveHealth";
 import type { ImageCheck } from "./ImageCheck";
 import type { InstanceId } from "./InstanceId";
 import type { InstanceUpdate } from "./InstanceUpdate";
+import type { JobState } from "./JobState";
 import type { NodeState } from "./NodeState";
 import type { OutputObject } from "./OutputObject";
 import type { ProxySessionRecord } from "./ProxySessionRecord";
@@ -195,6 +196,10 @@ alerts: { [key in string]: AlertRecord },
  * Signals nodes pushed for the engine to turn into records; bounded by `MAX_ALERT_INBOX`, drained by the leader.
  */
 alert_inbox: { [key in string]: AlertSignal }, alert_destinations: { [key in string]: DestinationHealth }, 
+/**
+ * Scheduled jobs (`x-clouduler.schedule`) by `stack.service`: the claimed ticks and recent runs. See `jobs`.
+ */
+jobs: { [key in string]: JobState }, 
 /**
  * Incremented on every applied command, so watchers notice changes without diffing.
  */

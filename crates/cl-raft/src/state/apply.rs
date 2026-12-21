@@ -150,6 +150,11 @@ impl ClusterState {
             | Request::SetDnsStatus { .. }
             | Request::ClearReconcileStatus { .. } => self.apply_reconcile(req),
 
+            Request::ClaimJobRun { .. }
+            | Request::StartJobRun { .. }
+            | Request::FinishJobRun { .. }
+            | Request::RemoveJob { .. } => self.apply_jobs(req),
+
             Request::SetStackTerraform { .. }
             | Request::PutTerraformState { .. }
             | Request::RecordTerraformRun { .. }

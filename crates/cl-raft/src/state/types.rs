@@ -969,6 +969,9 @@ pub struct ClusterState {
     pub alert_inbox: BTreeMap<String, AlertSignal>,
     #[serde(default)]
     pub alert_destinations: BTreeMap<String, DestinationHealth>,
+    /// Scheduled jobs (`x-clouduler.schedule`) by `stack.service`: the claimed ticks and recent runs. See `jobs`.
+    #[serde(default)]
+    pub jobs: BTreeMap<String, JobState>,
     /// Incremented on every applied command, so watchers notice changes without diffing.
     pub version: u64,
 }

@@ -416,6 +416,41 @@ pub enum Request {
         key: String,
         mode: crate::terraform::TerraformMode,
     },
+    /// Submitted by the leader for a scheduled tick (`manual` false), or by an operator's
+    /// "run now". A tick at or before the job's cursor is refused, which is what keeps two
+    /// leaders from both firing it. While a run is active a tick is recorded as skipped and a
+    /// manual run is refused.
+    ClaimJobRun {
+        stack: String,
+        service: String,
+        node: String,
+        scheduled_at: i64,
+        manual: bool,
+        /// Unix seconds, stamped by the caller.
+        at: i64,
+    },
+    /// The node picked a claimed run up.
+    StartJobRun {
+        stack: String,
+        service: String,
+        id: u64,
+        at: i64,
+    },
+    /// How a run ended. Ignored for a run that already ended.
+    FinishJobRun {
+        stack: String,
+        service: String,
+        id: u64,
+        ok: bool,
+        exit_code: Option<i64>,
+        message: String,
+        at: i64,
+    },
+    /// Forget a job's history, once its service no longer has a schedule.
+    RemoveJob {
+        stack: String,
+        service: String,
+    },
     /// Stand-in for a variant this (older) binary does not recognize, produced only
     /// by `Deserialize` for a genuinely unknown tag. `dispatch` treats it as a
     /// no-op without bumping `version`; the real effect lands once this node is
@@ -515,6 +550,10 @@ pub(super) const KNOWN_REQUEST_VARIANTS: &[&str] = &[
     "RecordTerraformRun",
     "PutTerraformOutputs",
     "RequestTerraformRun",
+    "ClaimJobRun",
+    "StartJobRun",
+    "FinishJobRun",
+    "RemoveJob",
 ];
 
 // Why this mirror (and the hand-written `Deserialize`) must exist: deriving `Deserialize`
@@ -861,6 +900,33 @@ mod request_mirror {
         RequestTerraformRun {
             key: String,
             mode: crate::terraform::TerraformMode,
+        },
+        ClaimJobRun {
+            stack: String,
+            service: String,
+            node: String,
+            scheduled_at: i64,
+            manual: bool,
+            at: i64,
+        },
+        StartJobRun {
+            stack: String,
+            service: String,
+            id: u64,
+            at: i64,
+        },
+        FinishJobRun {
+            stack: String,
+            service: String,
+            id: u64,
+            ok: bool,
+            exit_code: Option<i64>,
+            message: String,
+            at: i64,
+        },
+        RemoveJob {
+            stack: String,
+            service: String,
         },
         // `Unknown` is absent: it is only ever the fallback when nothing matches.
     }
