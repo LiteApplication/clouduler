@@ -28,6 +28,53 @@ pub struct TmpfsOptions {
     /// Maximum size. `None` leaves docker's own default (half the host's RAM)
     /// in effect.
     pub size: Option<ByteSize>,
+    /// Permission bits of the mount's root directory (for example `0o1777`).
+    /// `None` leaves docker's default (`0o1777`, root owned).
+    pub mode: Option<u32>,
+    /// Owner user id of the mount's root directory.
+    pub uid: Option<u32>,
+    /// Owner group id of the mount's root directory.
+    pub gid: Option<u32>,
+}
+
+/// A tmpfs `mode`: written as octal digits (`1777`, `"0755"`, `"0o755"`),
+/// held as the permission bits.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct OctalMode(u32);
+
+impl Serialize for OctalMode {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        // Written back as a string so the leading zero survives a round trip.
+        s.serialize_str(&format!("{:04o}", self.0))
+    }
+}
+
+impl<'de> Deserialize<'de> for OctalMode {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Repr {
+            Int(u64),
+            Str(String),
+        }
+        let digits = match Repr::deserialize(d)? {
+            Repr::Int(n) => n.to_string(),
+            Repr::Str(s) => s,
+        };
+        let digits = digits.trim();
+        let digits = digits.strip_prefix("0o").unwrap_or(digits);
+        let bits = u32::from_str_radix(digits, 8).map_err(|_| {
+            serde::de::Error::custom(format!(
+                "tmpfs mode `{digits}` is not an octal number such as 1777 or 0755"
+            ))
+        })?;
+        if bits > 0o7777 {
+            return Err(serde::de::Error::custom(format!(
+                "tmpfs mode `{digits}` is out of range, the most it can be is 7777"
+            )));
+        }
+        Ok(OctalMode(bits))
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -56,6 +103,12 @@ struct LongVolume {
 struct RawTmpfsOptions {
     #[serde(default)]
     size: Option<ByteSize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mode: Option<OctalMode>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    uid: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    gid: Option<u32>,
 }
 
 impl TryFrom<RawVolume> for VolumeMount {
@@ -83,9 +136,14 @@ impl TryFrom<RawVolume> for VolumeMount {
                         volume: None,
                         target: PathBuf::from(long.target),
                         read_only: long.read_only,
-                        tmpfs: Some(TmpfsOptions {
-                            size: long.tmpfs.and_then(|t| t.size),
-                        }),
+                        tmpfs: Some(long.tmpfs.map_or_else(TmpfsOptions::default, |t| {
+                            TmpfsOptions {
+                                size: t.size,
+                                mode: t.mode.map(|m| m.0),
+                                uid: t.uid,
+                                gid: t.gid,
+                            }
+                        })),
                     });
                 }
                 match long.source {
@@ -123,7 +181,12 @@ impl From<VolumeMount> for RawVolume {
                 source: None,
                 target: target.to_string(),
                 read_only: v.read_only,
-                tmpfs: Some(RawTmpfsOptions { size: tmpfs.size }),
+                tmpfs: Some(RawTmpfsOptions {
+                    size: tmpfs.size,
+                    mode: tmpfs.mode.map(OctalMode),
+                    uid: tmpfs.uid,
+                    gid: tmpfs.gid,
+                }),
             });
         }
         match (&v.drive, &v.volume) {
@@ -330,6 +393,45 @@ mod tests {
         assert_eq!(v.target, PathBuf::from("/cache"));
         let tmpfs = v.tmpfs.expect("tmpfs options");
         assert_eq!(tmpfs.size, Some(ByteSize(64 * 1024 * 1024)));
+    }
+
+    #[test]
+    fn tmpfs_volume_parses_mode_uid_and_gid() {
+        for mode in ["1777", "\"1777\"", "\"0o1777\""] {
+            let v: VolumeMount = serde_yaml::from_str(&format!(
+                "{{ type: tmpfs, target: /tmp, tmpfs: {{ size: 64m, mode: {mode}, uid: 1000, gid: 100 }} }}"
+            ))
+            .unwrap();
+            let t = v.tmpfs.expect("tmpfs options");
+            assert_eq!(t.mode, Some(0o1777), "{mode}");
+            assert_eq!((t.uid, t.gid), (Some(1000), Some(100)));
+        }
+        let v: VolumeMount =
+            serde_yaml::from_str("{ type: tmpfs, target: /t, tmpfs: { mode: \"0755\" } }").unwrap();
+        assert_eq!(v.tmpfs.unwrap().mode, Some(0o755));
+    }
+
+    #[test]
+    fn tmpfs_mode_must_be_octal_and_in_range() {
+        for bad in ["899", "\"rwx\"", "17777"] {
+            assert!(
+                serde_yaml::from_str::<VolumeMount>(&format!(
+                    "{{ type: tmpfs, target: /t, tmpfs: {{ mode: {bad} }} }}"
+                ))
+                .is_err(),
+                "{bad} should be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn tmpfs_mode_uid_gid_round_trip() {
+        let v: VolumeMount = serde_yaml::from_str(
+            "{ type: tmpfs, target: /t, tmpfs: { mode: 755, uid: 33, gid: 33 } }",
+        )
+        .unwrap();
+        let back: VolumeMount = serde_yaml::from_str(&serde_yaml::to_string(&v).unwrap()).unwrap();
+        assert_eq!(back, v);
     }
 
     #[test]

@@ -160,7 +160,7 @@ const SCHEMA: Record<string, string[]> = {
   ],
   'services.*.healthcheck': ['test', 'interval', 'timeout', 'start_period', 'retries', 'disable'],
   'services.*.volumes': ['type', 'source', 'target', 'read_only', 'tmpfs'],
-  'services.*.volumes.tmpfs': ['size'],
+  'services.*.volumes.tmpfs': ['size', 'mode', 'uid', 'gid'],
   'services.*.deploy': ['replicas', 'mode', 'placement', 'resources', 'restart_policy', 'update_config'],
   'services.*.deploy.placement': ['constraints'],
   'services.*.deploy.resources': ['limits', 'reservations'],

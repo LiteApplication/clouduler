@@ -45,6 +45,10 @@ pub struct TmpfsMount {
     /// Maximum size in bytes. `None` leaves docker's own default (half of the
     /// host's RAM) in effect.
     pub size_bytes: Option<i64>,
+    /// Permission bits of the mount's root (`mode=` option, written in octal).
+    pub mode: Option<u32>,
+    pub uid: Option<u32>,
+    pub gid: Option<u32>,
     pub read_only: bool,
 }
 
@@ -282,6 +286,15 @@ impl ContainerSpec {
                     let mut opts = Vec::new();
                     if let Some(size) = t.size_bytes {
                         opts.push(format!("size={size}"));
+                    }
+                    if let Some(mode) = t.mode {
+                        opts.push(format!("mode={mode:o}"));
+                    }
+                    if let Some(uid) = t.uid {
+                        opts.push(format!("uid={uid}"));
+                    }
+                    if let Some(gid) = t.gid {
+                        opts.push(format!("gid={gid}"));
                     }
                     if t.read_only {
                         opts.push("ro".to_string());
@@ -1262,12 +1275,26 @@ mod tests {
         spec.tmpfs.push(TmpfsMount {
             container_path: "/cache".to_string(),
             size_bytes: Some(64 * 1024 * 1024),
+            mode: None,
+            uid: None,
+            gid: None,
             read_only: false,
         });
         spec.tmpfs.push(TmpfsMount {
             container_path: "/scratch".to_string(),
             size_bytes: None,
+            mode: None,
+            uid: None,
+            gid: None,
             read_only: true,
+        });
+        spec.tmpfs.push(TmpfsMount {
+            container_path: "/tmp".to_string(),
+            size_bytes: Some(1024),
+            mode: Some(0o1777),
+            uid: Some(1000),
+            gid: Some(100),
+            read_only: false,
         });
         let body = spec.to_create_body();
         let tmpfs = body.host_config.unwrap().tmpfs.expect("tmpfs set");
@@ -1276,6 +1303,10 @@ mod tests {
             Some("size=67108864")
         );
         assert_eq!(tmpfs.get("/scratch").map(String::as_str), Some("ro"));
+        assert_eq!(
+            tmpfs.get("/tmp").map(String::as_str),
+            Some("size=1024,mode=1777,uid=1000,gid=100")
+        );
     }
 
     fn build_test_tar(name: &str, contents: &[u8]) -> Vec<u8> {

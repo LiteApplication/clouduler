@@ -168,6 +168,9 @@ pub fn build(
             Some(TmpfsMount {
                 container_path: v.target.display().to_string(),
                 size_bytes: opts.size.map(|s| s.bytes() as i64),
+                mode: opts.mode,
+                uid: opts.uid,
+                gid: opts.gid,
                 read_only: v.read_only,
             })
         })
@@ -960,6 +963,17 @@ mod tests {
     }
 
     #[test]
+    fn tmpfs_mode_uid_gid_reach_the_mount() {
+        let s = service(
+            "services:\n  web:\n    image: nginx\n    volumes:\n      - type: tmpfs\n        target: /tmp\n        tmpfs:\n          mode: 1777\n          uid: 1000\n          gid: 100\n",
+        );
+        let spec = build_plain(&s, 1);
+        assert_eq!(spec.tmpfs[0].mode, Some(0o1777));
+        assert_eq!(spec.tmpfs[0].uid, Some(1000));
+        assert_eq!(spec.tmpfs[0].gid, Some(100));
+    }
+
+    #[test]
     fn tmpfs_volumes_become_tmpfs_mounts_not_binds() {
         let s = service(
             "services:\n  web:\n    image: nginx\n    volumes:\n      - type: tmpfs\n        target: /cache\n        tmpfs:\n          size: 64m\n",
@@ -969,6 +983,7 @@ mod tests {
         assert_eq!(spec.tmpfs.len(), 1);
         assert_eq!(spec.tmpfs[0].container_path, "/cache");
         assert_eq!(spec.tmpfs[0].size_bytes, Some(64 * 1024 * 1024));
+        assert_eq!(spec.tmpfs[0].mode, None);
     }
 
     #[test]

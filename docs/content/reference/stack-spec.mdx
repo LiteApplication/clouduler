@@ -55,7 +55,7 @@ services:
       - bulk/gitlab-logs:/var/log/gitlab
       - type: tmpfs
         target: /tmp/cache
-        tmpfs: { size: 64m }
+        tmpfs: { size: 64m, mode: 1777 }
     secrets:
       - source: db_password
         env: DB_PASSWORD               # exposed as an env var instead of a file
@@ -162,6 +162,9 @@ Volumes come from drives, from tmpfs, or are anonymous container paths. Host bin
   {"key": "read_only", "type": "bool", "default": "false", "reload": "n/a", "description": "Long form. Read-only mount."},
   {"key": "type: tmpfs", "type": "str", "reload": "n/a", "description": "Long form. In-memory mount. Contents are lost on restart and never replicated.", "quirks": "A tmpfs cannot have a source."},
   {"key": "tmpfs.size", "type": "size", "default": "Docker default", "reload": "n/a", "description": "Size cap of the tmpfs, for example 64m."},
+  {"key": "tmpfs.mode", "type": "octal", "default": "1777", "reload": "n/a", "description": "Permission bits of the mount's root directory, for example 1777 or \"0755\".", "quirks": "Read as octal digits, so 755 means 0755. At most 7777."},
+  {"key": "tmpfs.uid", "type": "int", "default": "0", "reload": "n/a", "description": "Owner user id of the mount's root directory. Set it when the service runs as a non-root user."},
+  {"key": "tmpfs.gid", "type": "int", "default": "0", "reload": "n/a", "description": "Owner group id of the mount's root directory."},
   {"key": "type: bind / host paths", "type": "n/a", "reload": "n/a", "description": "Not supported.", "quirks": "Bind mounts and host paths are rejected: volumes must live on a drive so they can be replicated and migrated."}
 ]} />
 
