@@ -122,6 +122,7 @@ pub fn build(
     // container started without its volume (a database on its ephemeral
     // filesystem, say) would initialise empty and look healthy.
     let mut mounts: Vec<BindMount> = Vec::new();
+    let mut seeds: Vec<cl_docker::VolumeSeed> = Vec::new();
     for v in &service.volumes {
         // A volume binds to the node's local directory for its drive.
         // Anonymous mounts name no drive, so there is nothing to bind.
@@ -143,6 +144,17 @@ pub fn build(
             container_path: v.target.display().to_string(),
             read_only: v.read_only,
         });
+        if let Some(seed) = v.seed {
+            seeds.push(cl_docker::VolumeSeed {
+                host_path: host_path.display().to_string(),
+                container_path: v.target.display().to_string(),
+                mode: match seed {
+                    cl_config::VolumeSeed::Image => cl_docker::SeedMode::Empty,
+                    cl_config::VolumeSeed::OnImageChange => cl_docker::SeedMode::OnImageChange,
+                },
+                service: instance.service.clone(),
+            });
+        }
     }
     mounts.extend(objects.iter().map(|o| o.mount()));
     if let Some(docker_socket) = service
@@ -227,6 +239,7 @@ pub fn build(
         },
         labels,
         mounts,
+        seeds,
         tmpfs,
         read_only: service.read_only,
         ports: service.ports.iter().flat_map(port_mappings).collect(),
@@ -999,6 +1012,20 @@ mod tests {
         assert!(!spec.mounts[0].read_only);
         assert_eq!(spec.mounts[1].host_path, "/mnt/bulk/backup");
         assert!(spec.mounts[1].read_only);
+    }
+
+    #[test]
+    fn seeded_volumes_become_seeds_for_their_mount() {
+        let s = service(
+            "services:\n  web:\n    image: nginx\n    volumes:\n      - { type: volume, source: fast/app, target: /opt/app, seed: on_image_change }\n      - { type: volume, source: fast/once, target: /opt/once, seed: image }\n      - \"fast/data:/data\"\n",
+        );
+        let spec = build_plain(&s, 1);
+        assert_eq!(spec.seeds.len(), 2);
+        assert_eq!(spec.seeds[0].host_path, "/srv/fast/app");
+        assert_eq!(spec.seeds[0].container_path, "/opt/app");
+        assert_eq!(spec.seeds[0].mode, cl_docker::SeedMode::OnImageChange);
+        assert_eq!(spec.seeds[0].service, "web");
+        assert_eq!(spec.seeds[1].mode, cl_docker::SeedMode::Empty);
     }
 
     #[test]

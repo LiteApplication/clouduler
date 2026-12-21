@@ -588,6 +588,18 @@ impl Reconciler {
         }
     }
 
+    /// Fill the spec's seeded volumes from its image, before the container that mounts them exists.
+    async fn seed_volumes(&self, id: &InstanceId, spec: &ContainerSpec) -> Result<()> {
+        if spec.seeds.is_empty() {
+            return Ok(());
+        }
+        if let Err(e) = self.docker.seed_volumes(&spec.image, &spec.seeds).await {
+            warn!(instance = %id, error = %e, "cannot seed the volumes from the image");
+            return Err(e.into());
+        }
+        Ok(())
+    }
+
     /// False once the cluster has moved `id` off this node. Without a way to look, true.
     async fn still_assigned(&self, id: &InstanceId) -> bool {
         match &self.progress {
@@ -612,6 +624,7 @@ impl Reconciler {
                     info!(instance = %id, "no longer assigned here, not creating");
                     return Ok(());
                 }
+                self.seed_volumes(id, &target.spec).await?;
                 info!(instance = %id, "creating");
                 let container_id = self.create_container(id, &target.spec).await?;
                 if let Some(egress) = &target.spec.egress_network {
@@ -700,6 +713,7 @@ impl Reconciler {
         self.docker.remove(name, true).await.ok();
 
         self.report(id, UpdatePhase::Starting, None).await;
+        self.seed_volumes(id, &target.spec).await?;
         let container_id = self.create_container(id, &target.spec).await?;
         if let Some(egress) = &target.spec.egress_network {
             self.docker

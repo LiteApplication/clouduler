@@ -32,6 +32,7 @@ mod handle;
 mod image;
 mod logs;
 mod network;
+mod seed;
 
 pub use action::LABEL_ACTION_HOLD;
 pub use client::{Docker, DOCKER_SOCKET_PATH};
@@ -48,3 +49,4 @@ pub use handle::DockerHandle;
 pub use image::{ImageRef, LocalImage, RegistryCredentials, DOCKER_HUB};
 pub use logs::{LogLine, LogOptions, LogStream, Tail};
 pub use network::NetworkSpec;
+pub use seed::{SeedMode, VolumeSeed, SEED_MARKER};

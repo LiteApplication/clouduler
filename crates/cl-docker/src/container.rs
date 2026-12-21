@@ -141,6 +141,8 @@ pub struct ContainerSpec {
     pub sysctls: std::collections::BTreeMap<String, String>,
     pub labels: HashMap<String, String>,
     pub mounts: Vec<BindMount>,
+    /// Drive volumes to fill from the image before the container is created.
+    pub seeds: Vec<crate::seed::VolumeSeed>,
     pub tmpfs: Vec<TmpfsMount>,
     /// Makes the container's root filesystem read-only.
     pub read_only: bool,
