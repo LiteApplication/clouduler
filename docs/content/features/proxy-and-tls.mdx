@@ -102,7 +102,7 @@ These keys live in each `x-clouduler.proxy` entry. The complete stack file is de
   {key: "websockets", type: "bool", default: "true", reload: "n/a", description: "Let Upgrade requests through. Set false to refuse them.", quirks: "When refused the proxy answers 400 connection upgrades are not enabled for this route. The research file listed the default as false; the code default is true."},
   {key: "max_body_size", type: "size", default: "no limit", reload: "n/a", description: "Largest request body, for example 10MB. Bigger requests get 413 and never reach the container.", quirks: "There is no default cap, so uploads to apps like Nextcloud or Immich work out of the box. Set it on anything exposed to the internet."},
   {key: "response_timeout", type: "duration", default: "30s (no limit when http2 is true)", reload: "n/a", description: "How long the backend may take to return response headers before 504. 0s removes the limit.", quirks: "Error text: ADDR did not respond within LIMIT. It covers connecting plus the response headers only: response bodies and trailers stream with no timer."},
-  {key: "http2", type: "bool", default: "false", reload: "n/a", description: "Talk to the container in cleartext HTTP/2 (h2c, prior knowledge) instead of HTTP/1.1. Needed for gRPC.", quirks: "Per route, so path_prefix routes on one host and port can mix h2c and HTTP/1.1. The container must accept h2c on that port. Upgrade requests (websockets) on the route still reach the container over HTTP/1.1."},
+  {key: "http2", type: "bool", default: "false", reload: "n/a", description: "Talk to the container in cleartext HTTP/2 (h2c, prior knowledge) instead of HTTP/1.1. Needed for gRPC.", quirks: "Per route, so path_prefix routes on one host and port can mix h2c and HTTP/1.1. The container must accept h2c on that port. Upgrade requests (websockets), including ones opened over HTTP/2, still reach the container over HTTP/1.1."},
   {key: "preserve_host", type: "bool", default: "false", reload: "n/a", description: "Forward the visitor's Host header instead of the backend's address.", quirks: "Turn it on for apps that build absolute URLs."},
   {key: "cloudflare_proxy", type: "bool", default: "false", reload: "n/a", description: "Publish the hostname with Cloudflare's proxy (orange cloud) on.", quirks: "Public networks only. On only if every route behind the host sets it; any route, static backend, redirect or login portal on the same host without it keeps the record DNS-only. Static backends, redirects and the login portal have their own toggle."},
   {key: "sticky", type: "bool", reload: "n/a", description: "Pin a visitor to one backend with the cl_sticky cookie."},
@@ -205,7 +205,7 @@ Websockets are allowed by default.
 
 ## HTTP/2 and gRPC
 
-The HTTPS listener offers both `h2` and `http/1.1` through ALPN, so browsers and gRPC clients can use HTTP/2 to reach the proxy. The plain HTTP listener stays HTTP/1.1. Websockets keep working: a client that upgrades does so over HTTP/1.1 on the same listener.
+The HTTPS listener offers both `h2` and `http/1.1` through ALPN, so browsers and gRPC clients can use HTTP/2 to reach the proxy. The plain HTTP listener stays HTTP/1.1. Websockets work over both: a client either upgrades over HTTP/1.1 or opens one on an HTTP/2 stream (RFC 8441).
 
 What the proxy speaks to the *container* is chosen per route. By default it is HTTP/1.1. Set `http2: true` on a route and the proxy talks h2c (cleartext HTTP/2 with prior knowledge) to the container instead, which is what a gRPC server needs. A client using HTTP/1.1 or HTTP/2 can reach either kind of route; the proxy translates.
 
@@ -237,7 +237,7 @@ On an `http2` route:
 - The proxy holds at most 4096 client connections open at once across the HTTP and HTTPS listeners; further clients wait in the listen backlog. Request bodies have no default cap: set `max_body_size` per route where you want one.
 - `max_body_size` counts the bytes of the whole request stream, so on a long-lived client stream leave it unset or set it high enough for the stream's lifetime.
 
-For an HTTP/2 visitor the proxy routes on `:authority` (a conflicting `Host` header is ignored), joins the browser's one-cookie-per-header `Cookie` headers into one, and drops connection-specific headers such as `Connection`, `Keep-Alive` and `Proxy-Connection`. Websockets over HTTP/2 (RFC 8441) are not supported; browsers fall back to HTTP/1.1 for them. Server push is not implemented.
+For an HTTP/2 visitor the proxy routes on `:authority` (a conflicting `Host` header is ignored), joins the browser's one-cookie-per-header `Cookie` headers into one, and drops connection-specific headers such as `Connection`, `Keep-Alive` and `Proxy-Connection`. The proxy advertises RFC 8441 extended CONNECT, so a websocket opened on an HTTP/2 stream is accepted on any route with `websockets` on. The same route, auth and path checks apply. The container always sees a normal HTTP/1.1 `Upgrade: websocket` request with a key the proxy generates, and the proxy turns its `101` into a `200` on the stream. Server push is not implemented.
 
 The proxy's health check still uses HTTP/1.1, so the container must answer HTTP/1.1 on that port as well, or the route will look unhealthy.
 

@@ -358,7 +358,9 @@ async fn accept_tls(
         .http2()
         .timer(TokioTimer::new())
         .keep_alive_interval(H2_KEEP_ALIVE_INTERVAL)
-        .keep_alive_timeout(H2_KEEP_ALIVE_TIMEOUT);
+        .keep_alive_timeout(H2_KEEP_ALIVE_TIMEOUT)
+        // RFC 8441: lets h2 clients open websockets as extended CONNECT.
+        .enable_connect_protocol();
     if let Err(e) = builder.serve_connection_with_upgrades(io, svc).await {
         debug!(error = %e, "https connection error");
     }
@@ -877,14 +879,24 @@ async fn proxy(
         }
     }
 
-    if middleware::is_upgrade(req.headers()) {
+    let h2_websocket = is_h2_websocket(&req);
+    if h2_websocket || middleware::is_upgrade(req.headers()) {
         if !options.websockets {
             return status_response(
                 StatusCode::BAD_REQUEST,
                 "connection upgrades are not enabled for this route",
             );
         }
-        return match proxy_websocket(req, picked.addr, scheme, peer, &backends.dialer).await {
+        return match proxy_websocket(
+            req,
+            picked.addr,
+            scheme,
+            peer,
+            &backends.dialer,
+            h2_websocket,
+        )
+        .await
+        {
             Ok(resp) => resp,
             Err(e) => bad_gateway(e),
         };
@@ -1043,17 +1055,55 @@ fn add_forwarded_headers(
     }
 }
 
+/// An RFC 8441 websocket: an h2 extended CONNECT with `:protocol` set to
+/// `websocket`.
+fn is_h2_websocket(req: &Request<Incoming>) -> bool {
+    req.method() == hyper::Method::CONNECT
+        && req
+            .extensions()
+            .get::<hyper::ext::Protocol>()
+            .is_some_and(|p| p.as_str().eq_ignore_ascii_case("websocket"))
+}
+
+/// A fresh `Sec-WebSocket-Key` for the backend leg of an h2 websocket,
+/// which carries none (RFC 8441 drops the handshake key).
+fn websocket_key() -> HeaderValue {
+    use base64::Engine;
+    let mut raw = [0u8; 16];
+    rand::fill(&mut raw);
+    HeaderValue::from_str(&base64::engine::general_purpose::STANDARD.encode(raw))
+        .unwrap_or_else(|_| HeaderValue::from_static("dGhlIHNhbXBsZSBub25jZQ=="))
+}
+
+/// With `h2` the visitor spoke extended CONNECT: the backend gets a normal
+/// HTTP/1.1 `Upgrade: websocket` GET and its 101 comes back as a 200.
 async fn proxy_websocket(
     mut req: Request<Incoming>,
     backend: SocketAddr,
     scheme: &str,
     peer: SocketAddr,
     dialer: &Dialer,
+    h2: bool,
 ) -> Result<Response<ProxyBody>> {
     let client_upgrade = hyper::upgrade::on(&mut req);
 
     let forwarded_host = req.headers().get(HOST).cloned();
     let (mut parts, _body) = req.into_parts();
+    if h2 {
+        middleware::strip_hop_by_hop(&mut parts.headers);
+        parts.method = hyper::Method::GET;
+        parts.version = Version::HTTP_11;
+        parts.extensions = hyper::http::Extensions::new();
+        parts
+            .headers
+            .insert(hyper::header::CONNECTION, HeaderValue::from_static("Upgrade"));
+        parts
+            .headers
+            .insert(hyper::header::UPGRADE, HeaderValue::from_static("websocket"));
+        parts
+            .headers
+            .insert("sec-websocket-key", websocket_key());
+    }
     add_forwarded_headers(&mut parts.headers, scheme, peer, forwarded_host.as_ref());
     if let Ok(host) = HeaderValue::from_str(&backend.to_string()) {
         parts.headers.insert(HOST, host);
@@ -1103,7 +1153,11 @@ async fn proxy_websocket(
     })?;
 
     if backend_resp.status() != StatusCode::SWITCHING_PROTOCOLS {
-        let (rparts, rbody) = backend_resp.into_parts();
+        let (mut rparts, rbody) = backend_resp.into_parts();
+        if h2 {
+            middleware::strip_hop_by_hop(&mut rparts.headers);
+        }
+        rparts.version = Version::HTTP_11;
         return Ok(Response::from_parts(rparts, incoming_to_proxy_body(rbody)));
     }
 
@@ -1112,6 +1166,13 @@ async fn proxy_websocket(
     let mut response = Response::new(empty_body());
     *response.status_mut() = rparts.status;
     *response.headers_mut() = rparts.headers;
+    if h2 {
+        // The h2 stream is the tunnel: 200, and none of the h1 handshake.
+        *response.status_mut() = StatusCode::OK;
+        for name in ["connection", "upgrade", "sec-websocket-accept"] {
+            response.headers_mut().remove(name);
+        }
+    }
 
     tokio::spawn(async move {
         let (client_io, backend_io) = match (client_upgrade.await, backend_upgrade.await) {

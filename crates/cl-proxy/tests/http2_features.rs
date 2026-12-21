@@ -1322,3 +1322,121 @@ async fn an_h2c_route_still_reports_its_protocol_through_version_checks() {
         assert_eq!(text(resp).await, format!("{want:?}"));
     }
 }
+
+
+/// A raw HTTP/1.1 backend that answers an upgrade with 101 and echoes bytes.
+/// The request head it saw is sent back on the channel.
+async fn spawn_ws_backend() -> (SocketAddr, mpsc::Receiver<String>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (tx, rx) = mpsc::channel(1);
+    tokio::spawn(async move {
+        let (mut s, _) = listener.accept().await.unwrap();
+        let mut head = Vec::new();
+        let mut byte = [0u8; 1];
+        while !head.ends_with(b"\r\n\r\n") {
+            if s.read_exact(&mut byte).await.is_err() {
+                return;
+            }
+            head.push(byte[0]);
+        }
+        let _ = tx.send(String::from_utf8_lossy(&head).into_owned()).await;
+        s.write_all(
+            b"HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\
+              Sec-WebSocket-Accept: whatever\r\nSec-WebSocket-Protocol: chat\r\n\r\n",
+        )
+        .await
+        .unwrap();
+        let mut buf = [0u8; 4096];
+        loop {
+            let n = s.read(&mut buf).await.unwrap_or(0);
+            if n == 0 {
+                return;
+            }
+            s.write_all(&buf[..n]).await.unwrap();
+        }
+    });
+    (addr, rx)
+}
+
+fn ws_connect(path: &str, headers: &[(&str, &str)]) -> Request<TBody> {
+    let mut req = h2_req("CONNECT", path, headers, empty());
+    req.extensions_mut()
+        .insert(hyper::ext::Protocol::from_static("websocket"));
+    req
+}
+
+/// RFC 8441: an h2 client opens a websocket with extended CONNECT; the
+/// backend sees a normal HTTP/1.1 upgrade and the stream relays bytes.
+#[tokio::test]
+async fn an_h2_extended_connect_websocket_is_bridged_to_an_http11_upgrade() {
+    let (backend, mut seen) = spawn_ws_backend().await;
+    let proxy = serve(vec![h1_route(backend)]).await;
+    let mut client = h2_client(&proxy).await;
+
+    let mut resp = client
+        .send_request(ws_connect(
+            "/ws?x=1",
+            &[
+                ("sec-websocket-version", "13"),
+                ("sec-websocket-protocol", "chat"),
+                ("origin", "https://app.test"),
+            ],
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(resp.headers().get("sec-websocket-protocol").unwrap(), "chat");
+    assert!(resp.headers().get("sec-websocket-accept").is_none());
+    assert!(resp.headers().get("upgrade").is_none());
+
+    let head = seen.recv().await.unwrap().to_ascii_lowercase();
+    assert!(head.starts_with("get /ws?x=1 http/1.1"), "{head}");
+    assert!(head.contains("upgrade: websocket"), "{head}");
+    assert!(head.contains("connection: upgrade"), "{head}");
+    assert!(head.contains("sec-websocket-key: "), "{head}");
+    assert!(head.contains("sec-websocket-version: 13"), "{head}");
+    assert!(head.contains("sec-websocket-protocol: chat"), "{head}");
+    assert!(head.contains("x-forwarded-proto: https"), "{head}");
+
+    let upgraded = hyper::upgrade::on(&mut resp).await.unwrap();
+    let mut io = TokioIo::new(upgraded);
+    io.write_all(b"ping").await.unwrap();
+    let mut echo = [0u8; 4];
+    tokio::time::timeout(Duration::from_secs(5), io.read_exact(&mut echo))
+        .await
+        .expect("no echo through the h2 websocket")
+        .unwrap();
+    assert_eq!(&echo, b"ping");
+}
+
+#[tokio::test]
+async fn an_h2_websocket_is_refused_when_the_route_disables_websockets() {
+    let (backend, _seen) = spawn_ws_backend().await;
+    let proxy = serve(vec![route(
+        None,
+        backend,
+        RouteOptions {
+            websockets: false,
+            ..RouteOptions::permissive()
+        },
+    )])
+    .await;
+    let mut client = h2_client(&proxy).await;
+    let resp = client.send_request(ws_connect("/ws", &[])).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn an_h2_websocket_on_an_unknown_host_or_dotted_path_is_refused() {
+    let (backend, _seen) = spawn_ws_backend().await;
+    let proxy = serve(vec![route(Some("/app"), backend, RouteOptions::permissive())]).await;
+    let mut client = h2_client(&proxy).await;
+    let resp = client.send_request(ws_connect("/other", &[])).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+    let resp = client
+        .send_request(ws_connect("/app/../x", &[]))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+}
