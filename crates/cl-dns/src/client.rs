@@ -12,6 +12,7 @@ use crate::api::{Cloudflare, Record, RecordInput, RecordType};
 use crate::desec::Desec;
 use crate::error::{DnsError, Result};
 use crate::txt::txt_plain;
+use crate::webhook::Webhook;
 
 /// What the ACME propagation check needs to know about a zone's authoritative nameservers.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -27,12 +28,14 @@ pub struct ZoneInfo {
 /// A zone served by something other than Cloudflare.
 enum Provider {
     Desec(Desec),
+    Webhook(Webhook),
 }
 
 impl Provider {
     fn kind(&self) -> &'static str {
         match self {
             Provider::Desec(_) => "desec",
+            Provider::Webhook(_) => "webhook",
         }
     }
 }
@@ -66,6 +69,15 @@ impl DnsClient {
         self
     }
 
+    /// Serves `zone` through a webhook, with an optional bearer secret.
+    pub fn with_webhook(mut self, zone: &str, url: &str, secret: Option<String>) -> Self {
+        self.zones.insert(
+            zone.to_ascii_lowercase(),
+            Provider::Webhook(Webhook::new(url, secret)),
+        );
+        self
+    }
+
     fn cloudflare(&self) -> Result<&Cloudflare> {
         self.cloudflare
             .as_ref()
@@ -87,6 +99,7 @@ impl DnsClient {
         };
         match provider {
             Provider::Desec(desec) => desec.check_zone(&key).await?,
+            Provider::Webhook(_) => {}
         }
         Ok(format!("{}:{}", provider.kind(), key))
     }
@@ -102,7 +115,7 @@ impl DnsClient {
         };
         Ok(match provider {
             // deSEC's nameservers are in the zone's public NS records.
-            Provider::Desec(_) => ZoneInfo {
+            Provider::Desec(_) | Provider::Webhook(_) => ZoneInfo {
                 name: zone.to_string(),
                 ..ZoneInfo::default()
             },
@@ -121,6 +134,7 @@ impl DnsClient {
         };
         let mut records = match provider {
             Provider::Desec(desec) => desec.list_records(zone, name, kind).await?,
+            Provider::Webhook(hook) => hook.list_records(zone, name, kind).await?,
         };
         for record in &mut records {
             record.zone_id = Some(zone_id.to_string());
@@ -135,6 +149,7 @@ impl DnsClient {
         let input = plain_input(record);
         let mut created = match provider {
             Provider::Desec(desec) => desec.create_record(zone, &input).await?,
+            Provider::Webhook(hook) => hook.create_record(zone, &input).await?,
         };
         created.zone_id = Some(zone_id.to_string());
         Ok(created)
@@ -155,6 +170,7 @@ impl DnsClient {
         let input = plain_input(record);
         let mut updated = match provider {
             Provider::Desec(desec) => desec.update_record(zone, record_id, &input).await?,
+            Provider::Webhook(hook) => hook.update_record(zone, record_id, &input).await?,
         };
         updated.zone_id = Some(zone_id.to_string());
         Ok(updated)
@@ -166,6 +182,7 @@ impl DnsClient {
         };
         match provider {
             Provider::Desec(desec) => desec.delete_record(zone, record_id).await,
+            Provider::Webhook(hook) => hook.delete_record(zone, record_id).await,
         }
     }
 }

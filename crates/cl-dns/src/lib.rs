@@ -10,6 +10,7 @@ mod http;
 mod ownership;
 mod reconcile;
 mod txt;
+mod webhook;
 
 pub use acme::{await_propagation, clear_challenge, set_challenge};
 pub use api::{Cloudflare, Record, RecordInput, RecordType};
