@@ -16,10 +16,10 @@ pub enum DnsError {
         source: reqwest::Error,
     },
 
-    #[error("cloudflare api error {code}: {message}")]
+    #[error("dns api error {code}: {message}")]
     Api { code: u32, message: String },
 
-    #[error("cloudflare auth failed: {0}")]
+    #[error("dns provider auth failed: {0}")]
     Auth(String),
 
     #[error("{0}")]

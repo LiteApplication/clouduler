@@ -3,8 +3,10 @@
 mod acme;
 mod api;
 mod client;
+mod desec;
 mod desired;
 mod error;
+mod http;
 mod ownership;
 mod reconcile;
 mod txt;
