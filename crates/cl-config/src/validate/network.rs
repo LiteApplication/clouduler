@@ -1,7 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::cluster::{
-    ClusterConfig, ContainerNetwork, Network, NetworkKind, MANAGED_MAX_PREFIX, MANAGED_MIN_PREFIX,
+    ClusterConfig, ContainerDns, ContainerNetwork, Network, NetworkKind, MANAGED_MAX_PREFIX,
+    MANAGED_MIN_PREFIX,
 };
 use crate::error::{ConfigError, Result};
 use crate::netalloc::{
@@ -167,6 +168,60 @@ impl ClusterConfig {
         Ok(())
     }
 
+    /// The servers and domains a container network resolves through its router.
+    /// A domain belongs to one network: two could not both answer for it.
+    fn check_container_dns(&self, name: &str, dns: &ContainerDns) -> Result<()> {
+        let at = format!("networks.{name}.container.dns");
+        let bad = |field: &str, msg: String| ConfigError::invalid(format!("{at}.{field}"), msg);
+        if dns.servers.is_empty() {
+            return Err(bad("servers", "needs at least one dns server".into()));
+        }
+        if dns.domains.is_empty() {
+            return Err(bad("domains", "needs at least one domain".into()));
+        }
+        let mut seen = BTreeSet::new();
+        for server in &dns.servers {
+            if server.is_unspecified() || server.is_multicast() {
+                return Err(bad(
+                    "servers",
+                    format!("{server} is not a usable dns server"),
+                ));
+            }
+            if !seen.insert(server) {
+                return Err(bad("servers", format!("{server} is listed more than once")));
+            }
+        }
+        let mut seen = BTreeSet::new();
+        for domain in &dns.domains {
+            if !is_dns_domain(domain) {
+                return Err(bad(
+                    "domains",
+                    format!("{domain:?} is not a domain (lowercase labels, no trailing dot)"),
+                ));
+            }
+            if !seen.insert(domain.as_str()) {
+                return Err(bad("domains", format!("{domain} is listed more than once")));
+            }
+            for (other_name, other) in &self.networks {
+                if other_name == name {
+                    continue;
+                }
+                let taken = other
+                    .container
+                    .as_ref()
+                    .and_then(|c| c.dns.as_ref())
+                    .is_some_and(|d| d.domains.contains(domain));
+                if taken {
+                    return Err(bad(
+                        "domains",
+                        format!("{domain} is already resolved through network {other_name}"),
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn validate_container_network(
         &self,
         name: &str,
@@ -205,6 +260,10 @@ impl ClusterConfig {
             if port.port == 0 || port.target_port == Some(0) {
                 return Err(bad("open_ports", "port 0 is not valid".into()));
             }
+        }
+
+        if let Some(dns) = &c.dns {
+            self.check_container_dns(name, dns)?;
         }
 
         // A route for `subnet` that sits inside a range the underlay uses would
@@ -341,6 +400,21 @@ impl ClusterConfig {
         }
         Ok(())
     }
+}
+
+/// A plain lowercase domain: dot separated labels of letters, digits, `-` and
+/// `_`, no trailing dot, no wildcard.
+fn is_dns_domain(s: &str) -> bool {
+    !s.is_empty()
+        && s.len() <= 253
+        && s.split('.').all(|l| {
+            !l.is_empty()
+                && l.len() <= 63
+                && !l.starts_with('-')
+                && !l.ends_with('-')
+                && l.bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
+        })
 }
 
 fn check_subnet_presence(name: &str, net: &Network) -> Result<()> {

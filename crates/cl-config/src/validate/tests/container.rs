@@ -379,3 +379,55 @@ fn every_routed_range_is_checked_and_subnets_are_container_only() {
     .to_string();
     assert!(err.contains("must not declare subnets"), "{err}");
 }
+
+#[test]
+fn a_container_network_can_resolve_domains_through_its_own_dns_servers() {
+    let block = format!(
+        "{CTN_OK}      dns:\n        servers: [192.168.102.2, 192.168.76.2]\n        domains: [priv.minet.net, lab.example.org]\n"
+    );
+    let cfg = with_container(&block).expect("valid");
+    let dns = cfg.networks["ctn"]
+        .container
+        .as_ref()
+        .unwrap()
+        .dns
+        .clone()
+        .unwrap();
+    assert_eq!(dns.servers.len(), 2);
+    assert_eq!(dns.domains, ["priv.minet.net", "lab.example.org"]);
+    let yaml = serde_yaml::to_string(&cfg).unwrap();
+    assert_eq!(ClusterConfig::parse(&yaml).unwrap(), cfg);
+    // Absent when unset.
+    let plain = with_container(CTN_OK).unwrap();
+    assert!(!serde_yaml::to_string(&plain).unwrap().contains("dns:"));
+}
+
+#[test]
+fn container_dns_needs_servers_and_plain_domains() {
+    let err = |dns: &str| ctn_err(&format!("{CTN_OK}      dns:\n{dns}"));
+    let e = err("        servers: []\n        domains: [a.example]\n");
+    assert!(e.contains("at least one dns server"), "{e}");
+    let e = err("        servers: [10.0.0.1]\n        domains: []\n");
+    assert!(e.contains("at least one domain"), "{e}");
+    let e = err("        servers: [10.0.0.1, 10.0.0.1]\n        domains: [a.example]\n");
+    assert!(e.contains("more than once"), "{e}");
+    let e = err("        servers: [10.0.0.1]\n        domains: [\"a.example.\"]\n");
+    assert!(e.contains("is not a domain"), "{e}");
+    let e = err("        servers: [10.0.0.1]\n        domains: [A.Example]\n");
+    assert!(e.contains("is not a domain"), "{e}");
+    let e = err("        servers: [10.0.0.1]\n        domains: [a.example, a.example]\n");
+    assert!(e.contains("more than once"), "{e}");
+}
+
+#[test]
+fn a_domain_is_resolved_through_one_container_network_only() {
+    let e = parse(&[(
+        WAN_ANCHOR,
+        &format!(
+            "{WAN_ANCHOR}\n  one: {{ type: container, subnet: 100.64.0.0/10, container: {{ stack: a, service: b, dns: {{ servers: [10.0.0.1], domains: [x.example] }} }} }}\n  two: {{ type: container, subnet: 172.30.0.0/16, container: {{ stack: c, service: d, dns: {{ servers: [10.0.0.2], domains: [x.example] }} }} }}"
+        ),
+    )])
+    .unwrap_err()
+    .to_string();
+    assert!(e.contains("already resolved through network"), "{e}");
+}

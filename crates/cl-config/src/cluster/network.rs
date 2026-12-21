@@ -147,6 +147,26 @@ pub struct ContainerNetwork {
     /// Let the router side reach the reverse proxy on 80/443.
     #[serde(default, skip_serializing_if = "is_false")]
     pub proxy: bool,
+    /// Resolve some domains through a DNS server reachable behind the router
+    /// (a private zone of the remote site, say). Containers ask the internal
+    /// resolver as always; it sends queries under these domains to the given
+    /// servers instead of the host resolvers.
+    #[cfg_attr(feature = "ts", ts(optional, as = "Option<ContainerDns>"))]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dns: Option<ContainerDns>,
+}
+
+/// DNS servers answering for some domains, behind a container network's router.
+/// The servers are queried from the nodes, so they must be reachable from a
+/// node of the network's `hosts`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(deny_unknown_fields)]
+pub struct ContainerDns {
+    /// Resolvers asked, in order, for the names under `domains`.
+    pub servers: Vec<std::net::IpAddr>,
+    /// Domains sent to `servers` (`priv.example.net` covers every name under it).
+    pub domains: Vec<String>,
 }
 
 /// One host port opened to the router side of a container network.

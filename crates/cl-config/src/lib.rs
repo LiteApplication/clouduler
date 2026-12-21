@@ -42,8 +42,8 @@ pub use version::{set_version, version};
 pub use bundle::{BundledFile, StackBundle};
 pub use cluster::{
     managed_gateway, qualify, AuthConfig, CloudflareConfig, ClusterConfig, ClusterMeta,
-    ContainerNetwork, ContainerOpenPort, ContainerView, DnsPublishMode, Drive, DriveMode,
-    EgressFallback, Failback, FailoverConfig, GitBackupConfig, ImageUpdatesConfig,
+    ContainerDns, ContainerNetwork, ContainerOpenPort, ContainerView, DnsPublishMode, Drive,
+    DriveMode, EgressFallback, Failback, FailoverConfig, GitBackupConfig, ImageUpdatesConfig,
     InterfaceAddress, ManagedOpenPort, McpConfig, Network, NetworkKind, Node, NodeAddress,
     NodeRole, OidcConfig, OpenPort, PortalPalette, PrivateAddress, ProxyAuthConfig, ProxyConfig,
     PublicAddress, SecretsConfig, SelfUpdateConfig, TerraformConfig, WebConfig, DEFAULT_RPC_PORT,

@@ -114,6 +114,10 @@ async fn run(
             warn!(error = %e, "could not rebuild the proxy host overrides");
         }
 
+        if let Err(e) = dns.reload_forwards(&dns_forwards(&live)).await {
+            warn!(error = %e, "could not rebuild the per-domain dns forwards");
+        }
+
         for gateway in gateways(&state) {
             if !bound.insert(gateway) {
                 continue;
@@ -136,6 +140,19 @@ async fn run(
             info!(%addr, "binding the internal resolver");
         }
     }
+}
+
+/// The domains container networks resolve through their own dns servers.
+fn dns_forwards(cfg: &ClusterConfig) -> Vec<(String, Vec<IpAddr>)> {
+    cfg.networks
+        .values()
+        .filter_map(|net| net.container.as_ref()?.dns.as_ref())
+        .flat_map(|dns| {
+            dns.domains
+                .iter()
+                .map(|domain| (domain.clone(), dns.servers.clone()))
+        })
+        .collect()
 }
 
 /// The zone as it should be right now: every running container by service name,

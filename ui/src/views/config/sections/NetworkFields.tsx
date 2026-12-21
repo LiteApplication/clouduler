@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { parseDocument } from 'yaml';
 import { useClusterState } from '../../../state/store';
 import { api, ApiError, encodeText } from '../../../api/client';
-import type { ClusterConfig, ContainerNetwork, ContainerOpenPort, ManagedOpenPort, EgressFallback, InterfaceAddress, OpenPort, PortProtocol } from '../../../api/types';
+import type { ClusterConfig, ContainerDns, ContainerNetwork, ContainerOpenPort, ManagedOpenPort, EgressFallback, InterfaceAddress, OpenPort, PortProtocol } from '../../../api/types';
 import { CheckOption, HelpTip, useConfirm } from '../../../ds';
 import { Icon } from '../../../components/Icon';
 import { CheckboxField, IpField, PortField, SelectField, TextField } from '../../../components/FormFields';
@@ -59,6 +59,87 @@ export function MultiPick({
         </CheckOption>
       ))}
     </div>
+  );
+}
+
+const splitList = (s: string) => s.split(/[\s,]+/).filter(Boolean);
+
+/** A comma separated list edited as text; the parsed list is reported on every keystroke. */
+function ListField({
+  id,
+  label,
+  items,
+  onChange,
+  placeholder,
+  help,
+  configKey,
+  disabled,
+}: {
+  id: string;
+  label: string;
+  items: string[];
+  onChange: (items: string[]) => void;
+  placeholder?: string;
+  help?: string;
+  configKey?: string;
+  disabled: boolean;
+}) {
+  const [text, setText] = useState(items.join(', '));
+  return (
+    <TextField
+      id={id}
+      label={label}
+      value={text}
+      onChange={(t) => {
+        setText(t);
+        onChange(splitList(t));
+      }}
+      hint={placeholder}
+      help={help}
+      configKey={configKey}
+      disabled={disabled}
+    />
+  );
+}
+
+/** DNS servers behind the router and the domains the internal resolver sends to them. */
+export function ContainerDnsEditor({
+  name,
+  value,
+  onChange,
+  disabled,
+}: {
+  name: string;
+  value: ContainerDns | undefined;
+  onChange: (dns: ContainerDns | undefined) => void;
+  disabled: boolean;
+}) {
+  const servers = value?.servers ?? [];
+  const domains = value?.domains ?? [];
+  const commit = (next: ContainerDns) => onChange(next.servers.length === 0 && next.domains.length === 0 ? undefined : next);
+  return (
+    <>
+      <ListField
+        id={`net-${name}-container-dns-servers`}
+        label="DNS servers"
+        items={servers}
+        onChange={(s) => commit({ servers: s, domains })}
+        placeholder="Comma separated, e.g. 192.168.102.2, 192.168.76.2"
+        help="Resolvers behind the router that answer for the domains below, asked in order. They are queried from the cluster's nodes, so a node of the hosts above must reach them. Leave both fields empty to use the host resolvers for everything."
+        configKey={`networks.${name}.container.dns.servers`}
+        disabled={disabled}
+      />
+      <ListField
+        id={`net-${name}-container-dns-domains`}
+        label="DNS domains"
+        items={domains}
+        onChange={(d) => commit({ servers, domains: d })}
+        placeholder="Comma separated, e.g. priv.example.net"
+        help="Names under these domains (and the domains themselves) are resolved through the DNS servers instead of the host resolvers, for every container. Lowercase, no trailing dot; a domain can belong to one network only. Setting servers needs at least one domain, and the other way round."
+        configKey={`networks.${name}.container.dns.domains`}
+        disabled={disabled}
+      />
+    </>
   );
 }
 
@@ -147,6 +228,7 @@ export function ContainerNetworkForm({
         configKey={`networks.${name}.container.proxy`}
         disabled={disabled}
       />
+      <ContainerDnsEditor name={name} value={value.dns} onChange={(dns) => set({ dns })} disabled={disabled} />
     </>
   );
 }

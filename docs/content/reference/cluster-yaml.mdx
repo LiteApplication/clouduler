@@ -292,6 +292,7 @@ Network names are referenced by nodes, `web.network`, `proxy.auth.networks` and 
   {"key": "networks.<name>.container.hosts", "type": "list of node names", "default": "[]", "reload": "live", "description": "Nodes whose own traffic, and their containers', to the subnet goes through the router while it is running.", "quirks": "Errors: no node named NODE; NODE is listed more than once."},
   {"key": "networks.<name>.container.open_ports", "type": "list of {port, protocol, target_port}", "default": "[]", "reload": "live", "description": "Host ports the router side may reach. protocol defaults to tcp, target_port to port.", "quirks": "Errors: PORT/PROTO is listed more than once; port 0 is not valid."},
   {"key": "networks.<name>.container.proxy", "type": "bool", "default": "false", "reload": "live", "description": "Let the router side reach the reverse proxy on ports 80 and 443."},
+  {"key": "networks.<name>.container.dns", "type": "{servers, domains}", "reload": "live", "description": "Resolve some domains through DNS servers behind the router instead of the host resolvers. Both lists are required when the block is present.", "quirks": "Errors: needs at least one dns server; needs at least one domain; ADDR is listed more than once; DOMAIN is not a domain (lowercase labels, no trailing dot); DOMAIN is already resolved through network NET."},
 ]} />
 
 ### drives

@@ -131,6 +131,7 @@ async fn api_shapes_match_the_fixture_the_ui_typechecks_against() {
                     hosts: vec!["n0".to_string()],
                     open_ports: Vec::new(),
                     proxy: false,
+                    dns: None,
                 }),
             },
         );

@@ -327,6 +327,99 @@ impl ZoneHandler for OverrideZone {
     }
 }
 
+/// Names under some domains go to resolvers of their own instead of the host's
+/// (`InternalDns::reload_forwards`); every other name is `Skip`ped on to the
+/// next handler.
+struct ForwardZones {
+    origin: LowerName,
+    current: RwLock<Arc<DomainForwarders>>,
+}
+
+/// Domains with the forwarder for each, most specific first.
+type DomainForwarders = Vec<(LowerName, ForwardZoneHandler<TokioRuntimeProvider>)>;
+
+impl ForwardZones {
+    fn new() -> Self {
+        Self {
+            origin: LowerName::from(Name::root()),
+            current: RwLock::new(Arc::default()),
+        }
+    }
+}
+
+/// A forwarder asking only `servers`, ignoring the host's resolver setup.
+fn build_domain_forwarder(servers: &[IpAddr]) -> Result<ForwardZoneHandler<TokioRuntimeProvider>> {
+    use hickory_server::resolver::config::NameServerConfig;
+
+    forwarder_to(
+        servers
+            .iter()
+            .copied()
+            .map(NameServerConfig::udp_and_tcp)
+            .collect(),
+        None,
+    )
+}
+
+#[async_trait::async_trait]
+impl ZoneHandler for ForwardZones {
+    fn zone_type(&self) -> ZoneType {
+        ZoneType::External
+    }
+
+    fn axfr_policy(&self) -> AxfrPolicy {
+        AxfrPolicy::Deny
+    }
+
+    fn origin(&self) -> &LowerName {
+        &self.origin
+    }
+
+    async fn lookup(
+        &self,
+        name: &LowerName,
+        rtype: RecordType,
+        request_info: Option<&RequestInfo<'_>>,
+        lookup_options: LookupOptions,
+    ) -> LookupControlFlow<AuthLookup> {
+        let current = self.current.read().await.clone();
+        match current.iter().find(|(domain, _)| domain.zone_of(name)) {
+            Some((_, forwarder)) => {
+                forwarder
+                    .lookup(name, rtype, request_info, lookup_options)
+                    .await
+            }
+            None => LookupControlFlow::Skip,
+        }
+    }
+
+    async fn search(
+        &self,
+        request: &Request,
+        lookup_options: LookupOptions,
+    ) -> (LookupControlFlow<AuthLookup>, Option<TSigResponseContext>) {
+        let Ok(info) = request.request_info() else {
+            return (LookupControlFlow::Skip, None);
+        };
+        let current = self.current.read().await.clone();
+        match current
+            .iter()
+            .find(|(domain, _)| domain.zone_of(info.query.name()))
+        {
+            Some((_, forwarder)) => forwarder.search(request, lookup_options).await,
+            None => (LookupControlFlow::Skip, None),
+        }
+    }
+
+    async fn nsec_records(
+        &self,
+        _name: &LowerName,
+        _lookup_options: LookupOptions,
+    ) -> LookupControlFlow<AuthLookup> {
+        LookupControlFlow::Skip
+    }
+}
+
 /// Told about every address the upstream resolver answered for a client, before
 /// the answer goes back to it. This is how a wan `allowed` list opens the
 /// firewall for a name exactly when the stack asks for it: the observer has
@@ -513,6 +606,7 @@ pub struct InternalDns {
     origin: Name,
     zone: Arc<SwappableZone>,
     overrides: Arc<OverrideZone>,
+    forwards: Arc<ForwardZones>,
     observer: ObserverSlot,
 }
 
@@ -524,6 +618,7 @@ impl InternalDns {
             origin,
             zone: Arc::new(SwappableZone::new(handler)),
             overrides: Arc::new(OverrideZone::new()?),
+            forwards: Arc::new(ForwardZones::new()),
             observer: Arc::default(),
         })
     }
@@ -571,6 +666,22 @@ impl InternalDns {
         Ok(())
     }
 
+    /// Send the names under each listed domain to its own resolvers, ahead of
+    /// the overrides and the host resolvers. The most specific domain wins;
+    /// the internal zone is still answered from the zone. Running servers
+    /// pick the change up in place.
+    pub async fn reload_forwards(&self, forwards: &[(String, Vec<IpAddr>)]) -> Result<()> {
+        let mut built = Vec::new();
+        for (domain, servers) in forwards {
+            let name = Name::parse(domain, Some(&Name::root()))
+                .map_err(|e| NetError::Dns(format!("invalid forward domain {domain}: {e}")))?;
+            built.push((LowerName::from(name), build_domain_forwarder(servers)?));
+        }
+        built.sort_by_key(|(domain, _)| std::cmp::Reverse(domain.num_labels()));
+        *self.forwards.current.write().await = Arc::new(built);
+        Ok(())
+    }
+
     /// Serve on `bind_addr`; names outside the zone go to the host resolvers (`/etc/resolv.conf`).
     pub async fn serve(&self, bind_addr: SocketAddr) -> Result<()> {
         let forwarder: Arc<dyn ZoneHandler> = Arc::new(ObservedForwarder {
@@ -587,7 +698,11 @@ impl InternalDns {
         );
         catalog.upsert(
             LowerName::from(Name::root()),
-            vec![self.overrides.clone() as Arc<dyn ZoneHandler>, forwarder],
+            vec![
+                self.forwards.clone() as Arc<dyn ZoneHandler>,
+                self.overrides.clone() as Arc<dyn ZoneHandler>,
+                forwarder,
+            ],
         );
 
         serve_udp(catalog, bind_addr).await
@@ -642,6 +757,40 @@ mod tests {
 
     fn iid(stack: &str, service: &str, index: u32) -> InstanceId {
         InstanceId::new(stack, service, index)
+    }
+
+    /// Forwarded domains are matched by suffix, the most specific one first, and
+    /// a name outside all of them is left to the next handler.
+    #[tokio::test]
+    async fn forwards_match_by_suffix_most_specific_first() {
+        let dns = InternalDns::new(Name::parse("int.example.com.", None).unwrap(), &[]).unwrap();
+        let a = vec![IpAddr::from([192, 168, 102, 2])];
+        let b = vec![IpAddr::from([192, 168, 76, 2])];
+        dns.reload_forwards(&[
+            ("priv.minet.net".to_string(), a),
+            ("lab.priv.minet.net".to_string(), b),
+        ])
+        .await
+        .unwrap();
+        let current = dns.forwards.current.read().await.clone();
+        let owner = |n: &str| {
+            let name = LowerName::from(Name::parse(n, None).unwrap());
+            current
+                .iter()
+                .find(|(d, _)| d.zone_of(&name))
+                .map(|(d, _)| d.to_string())
+        };
+        assert_eq!(
+            owner("x.lab.priv.minet.net.").as_deref(),
+            Some("lab.priv.minet.net.")
+        );
+        assert_eq!(
+            owner("gitlabint.priv.minet.net.").as_deref(),
+            Some("priv.minet.net.")
+        );
+        assert_eq!(owner("priv.minet.net.").as_deref(), Some("priv.minet.net."));
+        assert_eq!(owner("minet.net."), None);
+        assert_eq!(owner("notpriv.minet.net."), None);
     }
 
     /// The override zone only claims the names it was given; everything else

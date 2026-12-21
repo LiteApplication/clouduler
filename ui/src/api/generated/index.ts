@@ -29,6 +29,7 @@ export type { ClusterState } from './ClusterState';
 export type { CoWriter } from './CoWriter';
 export type { ConfigEntry } from './ConfigEntry';
 export type { Connectivity } from './Connectivity';
+export type { ContainerDns } from './ContainerDns';
 export type { ContainerNetwork } from './ContainerNetwork';
 export type { ContainerOpenPort } from './ContainerOpenPort';
 export type { ContainerStatus } from './ContainerStatus';

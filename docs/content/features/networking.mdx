@@ -625,6 +625,9 @@ networks:
       open_ports:
         - { port: 2222, protocol: tcp, target_port: 22 }   # target_port defaults to port
       proxy: true                  # the router side may reach the reverse proxy on 80/443
+      dns:                         # optional: private zones of the site behind the router
+        servers: [192.168.102.2]   # asked from the nodes, so a node in hosts must reach them
+        domains: [priv.example.net]
 ```
 
 <OptionTable rows={[
@@ -634,13 +637,15 @@ networks:
   {"key": "networks.NAME.container.hosts", "type": "list of node names", "default": "[]", "reload": "live", "description": "Nodes whose own traffic to subnet, and the traffic of all containers on them, goes through the router.", "quirks": "Each name must be a node. Hosts fail open: while the router is not running, their rules are removed and they use their normal routes."},
   {"key": "networks.NAME.access (container)", "type": "list of network names", "default": "[]", "reload": "live", "description": "Networks the router side may reach: on each node, its address on the network, and for subnetted networks the whole subnet. Containers of stacks on these networks also reach subnet through the router. It is the network-level `access` list described in [Network access](#network-access)."},
   {"key": "networks.NAME.container.open_ports", "type": "list of {port, protocol, target_port}", "default": "[]", "reload": "live", "description": "Host ports the router side may reach. protocol defaults to tcp. target_port is the host port the traffic lands on, default port.", "quirks": "No duplicate port and protocol pair, and no port 0."},
-  {"key": "networks.NAME.container.proxy", "type": "bool", "default": "false", "reload": "live", "description": "Let the router side reach the reverse proxy on ports 80 and 443 of every node."}
+  {"key": "networks.NAME.container.proxy", "type": "bool", "default": "false", "reload": "live", "description": "Let the router side reach the reverse proxy on ports 80 and 443 of every node."},
+  {"key": "networks.NAME.container.dns.servers", "type": "list of IPs", "reload": "live", "description": "DNS servers behind the router that answer for `dns.domains`, asked in order.", "quirks": "At least one, no repeats. They are queried from the node that serves the container's DNS, so a node whose traffic to them goes through the router (one of `hosts`) must be able to reach them."},
+  {"key": "networks.NAME.container.dns.domains", "type": "list of domains", "reload": "live", "description": "Names under these domains are resolved through `dns.servers` instead of the host resolvers, for every container of the cluster. The most specific domain wins.", "quirks": "Lowercase, no trailing dot. A domain belongs to one container network only. The internal zone is still answered from the zone."}
 ]} />
 
 <UiCli>
 <UiCli.Ui>
 
-In **Settings**, tab **Network**, page **Networks**, choose the type **Container**. The card then shows the router stack and service, the routed subnet, the nodes that route through it, the allowed networks, the open ports and the reverse proxy switch instead of the address range and DNS domain. A container network shows no field in the node settings. The network detail page (`/networks/NAME`) shows the router and the hosts routed through it.
+In **Settings**, tab **Network**, page **Networks**, choose the type **Container**. The card then shows the router stack and service, the routed subnet, the nodes that route through it, the allowed networks, the open ports, the reverse proxy switch and the DNS servers and domains instead of the address range and DNS domain. A container network shows no field in the node settings. The network detail page (`/networks/NAME`) shows the router and the hosts routed through it.
 
 </UiCli.Ui>
 <UiCli.Cli>

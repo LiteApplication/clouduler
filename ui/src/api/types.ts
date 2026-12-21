@@ -25,6 +25,7 @@ import type { CertificateState } from './generated/CertificateState';
 import type { CloudflareConfig } from './generated/CloudflareConfig';
 import type { ClusterConfigEntry } from './generated/ClusterConfigEntry';
 import type { ConfigEntry } from './generated/ConfigEntry';
+import type { ContainerDns } from './generated/ContainerDns';
 import type { ContainerNetwork } from './generated/ContainerNetwork';
 import type { ContainerOpenPort } from './generated/ContainerOpenPort';
 import type { DesiredState } from './generated/DesiredState';
@@ -99,6 +100,7 @@ export type {
   CloudflareConfig,
   ClusterConfigEntry,
   ConfigEntry,
+  ContainerDns,
   ContainerNetwork,
   ContainerOpenPort,
   DesiredState,
