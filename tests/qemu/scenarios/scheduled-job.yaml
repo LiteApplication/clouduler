@@ -1,0 +1,34 @@
+# A scheduled job (x-clouduler.schedule) runs on its node on the next cron tick,
+# runs to completion and is not restarted: the container is kept, exited, with
+# its output, and a failing job keeps its exit code.
+name: scheduled-job
+description: scheduled job containers run on the next tick, finish, and are kept exited with their exit code.
+
+nodes:
+  - { name: n1, role: manager, ip: 10.10.0.1 }
+  - { name: n2, role: manager, ip: 10.10.0.2 }
+  - { name: n3, role: manager, ip: 10.10.0.3 }
+
+steps:
+  - wait_quorum: { timeout: 40 }
+  - deploy_stack: { file: stacks/scheduled-job.yaml, name: sj }
+  # Within a minute or so: the tick, then the run.
+  - assert_exec:
+      node: n3
+      cmd: "docker ps -a --format '{{.Names}} {{.Status}}' | grep -E '^sj_tick_0 '"
+      matches: "Exited \\(0\\)"
+      timeout: 150
+  - assert_exec:
+      node: n3
+      cmd: "docker logs sj_tick_0 2>&1"
+      matches: "tick-ran"
+  - assert_exec:
+      node: n3
+      cmd: "docker ps -a --format '{{.Names}} {{.Status}}' | grep -E '^sj_bad_0 '"
+      matches: "Exited \\(3\\)"
+      timeout: 150
+  # Not restarted by the reconciler: still exited a while later.
+  - assert_exec:
+      node: n3
+      cmd: "sleep 20; docker ps -a --format '{{.Names}} {{.Status}}' | grep -E '^sj_bad_0 '"
+      matches: "Exited \\(3\\)"

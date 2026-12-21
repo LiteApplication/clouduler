@@ -1,0 +1,24 @@
+# Scheduled jobs: "tick" prints a line and exits 0 every minute; "bad" exits 3.
+# Both are pinned to n3 so the scenario knows where their containers are.
+version: "3.8"
+
+networks:
+  cluster: {}
+
+services:
+  tick:
+    image: alpine:3.20
+    command: ["sh", "-c", "echo tick-ran"]
+    networks: [cluster]
+    x-clouduler:
+      node: n3
+      schedule:
+        cron: "* * * * *"
+  bad:
+    image: alpine:3.20
+    command: ["sh", "-c", "echo bad-ran; exit 3"]
+    networks: [cluster]
+    x-clouduler:
+      node: n3
+      schedule:
+        cron: "* * * * *"
