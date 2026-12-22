@@ -100,6 +100,29 @@ impl ClusterConfig {
         })
     }
 
+    /// [`parse`](Self::parse) memoised on the exact yaml text, so loops that re-read the
+    /// replicated config every tick share one parse until it actually changes.
+    pub fn parse_shared(raw: &str) -> Result<std::sync::Arc<Self>> {
+        use std::sync::{Arc, Mutex};
+        /// A handful covers the live config plus the odd stale one still being read.
+        const SLOTS: usize = 4;
+        static CACHE: Mutex<Vec<(String, Arc<ClusterConfig>)>> = Mutex::new(Vec::new());
+
+        {
+            let cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some((_, cfg)) = cache.iter().find(|(yaml, _)| yaml == raw) {
+                return Ok(cfg.clone());
+            }
+        }
+        let cfg = Arc::new(Self::parse(raw)?);
+        let mut cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        if cache.len() >= SLOTS {
+            cache.remove(0);
+        }
+        cache.push((raw.to_owned(), cfg.clone()));
+        Ok(cfg)
+    }
+
     pub fn parse(raw: &str) -> Result<Self> {
         let cfg: ClusterConfig =
             serde_yaml::from_str(raw).map_err(|source| ConfigError::Parse {

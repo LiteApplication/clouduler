@@ -148,13 +148,13 @@ impl Scheduler {
 
     /// The replicated cluster config, falling back to the boot config before a leader has
     /// published one or if it fails to parse.
-    fn live_config(&self, state: &ClusterState) -> ClusterConfig {
+    fn live_config(&self, state: &ClusterState) -> Arc<ClusterConfig> {
         match &state.cluster_config {
-            Some(entry) => ClusterConfig::parse(&entry.yaml).unwrap_or_else(|e| {
+            Some(entry) => ClusterConfig::parse_shared(&entry.yaml).unwrap_or_else(|e| {
                 warn!(error = %e, "replicated cluster config failed to parse, using the config this node booted with");
-                self.boot_config.clone()
+                Arc::new(self.boot_config.clone())
             }),
-            None => self.boot_config.clone(),
+            None => Arc::new(self.boot_config.clone()),
         }
     }
 
@@ -1914,7 +1914,7 @@ fn served_drives(state: &ClusterState) -> BTreeSet<String> {
     state
         .cluster_config
         .as_ref()
-        .and_then(|entry| ClusterConfig::parse(&entry.yaml).ok())
+        .and_then(|entry| ClusterConfig::parse_shared(&entry.yaml).ok())
         .map(|cfg| cfg.served_drives())
         .unwrap_or_default()
 }
@@ -1933,7 +1933,7 @@ pub fn configured_stop_grace(state: &ClusterState) -> std::time::Duration {
     state
         .cluster_config
         .as_ref()
-        .and_then(|entry| ClusterConfig::parse(&entry.yaml).ok())
+        .and_then(|entry| ClusterConfig::parse_shared(&entry.yaml).ok())
         .map(|cfg| cfg.failover.stop_grace)
         .unwrap_or(cl_config::DEFAULT_STOP_GRACE)
 }
@@ -1943,7 +1943,7 @@ fn everywhere_networks(state: &ClusterState) -> BTreeSet<String> {
     state
         .cluster_config
         .as_ref()
-        .and_then(|entry| ClusterConfig::parse(&entry.yaml).ok())
+        .and_then(|entry| ClusterConfig::parse_shared(&entry.yaml).ok())
         .map(|cfg| cfg.everywhere_networks())
         .unwrap_or_default()
 }

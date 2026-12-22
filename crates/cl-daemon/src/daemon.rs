@@ -1548,13 +1548,16 @@ async fn write_atomically(path: &Path, contents: &[u8]) -> std::io::Result<()> {
 /// The cluster config as replicated state currently has it, falling back to
 /// `boot` only for the brief window before any leader has published one, or
 /// if the replicated copy fails to parse.
-pub fn live_config(state: &cl_raft::state::ClusterState, boot: &ClusterConfig) -> ClusterConfig {
+pub fn live_config(
+    state: &cl_raft::state::ClusterState,
+    boot: &ClusterConfig,
+) -> Arc<ClusterConfig> {
     match &state.cluster_config {
-        Some(entry) => ClusterConfig::parse(&entry.yaml).unwrap_or_else(|e| {
+        Some(entry) => ClusterConfig::parse_shared(&entry.yaml).unwrap_or_else(|e| {
             warn!(error = %e, "replicated cluster config failed to parse, using the config this node booted with");
-            boot.clone()
+            Arc::new(boot.clone())
         }),
-        None => boot.clone(),
+        None => Arc::new(boot.clone()),
     }
 }
 
@@ -2137,7 +2140,7 @@ mod tests {
     #[test]
     fn live_config_falls_back_to_boot_when_nothing_is_replicated_yet() {
         let state = ClusterState::default();
-        assert_eq!(live_config(&state, &boot_cfg()), boot_cfg());
+        assert_eq!(*live_config(&state, &boot_cfg()), boot_cfg());
     }
 
     #[test]
@@ -2166,6 +2169,6 @@ mod tests {
             ..ClusterState::default()
         };
 
-        assert_eq!(live_config(&state, &boot_cfg()), boot_cfg());
+        assert_eq!(*live_config(&state, &boot_cfg()), boot_cfg());
     }
 }

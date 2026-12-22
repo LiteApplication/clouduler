@@ -121,7 +121,7 @@ async fn live_config(cluster: &ClusterNode, previous: &ClusterConfig) -> Cluster
     let Some(entry) = cluster.state().await.cluster_config else {
         return previous.clone();
     };
-    match ClusterConfig::parse(&entry.yaml) {
+    match ClusterConfig::parse_shared(&entry.yaml).map(|c| (*c).clone()) {
         Ok(cfg) => cfg,
         Err(e) => {
             warn!(error = %e, "cluster config in raft failed to parse, reconciling egress networks with the last good config instead");
