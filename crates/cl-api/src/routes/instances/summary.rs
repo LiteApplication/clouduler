@@ -236,11 +236,13 @@ pub(super) async fn summarize_local(
         desired: format!("{:?}", assignment.desired).to_lowercase(),
         state: instance_state.to_string(),
         running,
-        health: container
-            .as_ref()
-            .and_then(|c| c.health.as_ref())
-            .map(|h| format!("{h:?}").to_lowercase())
-            .unwrap_or_else(|| "none".to_string()),
+        health: summary_health(
+            instance_state,
+            container
+                .as_ref()
+                .and_then(|c| c.health.as_ref())
+                .map(|h| format!("{h:?}").to_lowercase()),
+        ),
         image: container.as_ref().map(|c| c.image.clone()),
         image_digest: assignment.image_digest.clone(),
         running_digest,
@@ -274,6 +276,16 @@ pub(super) async fn summarize_local(
             .crash_moves
             .get(&assignment.instance)
             .map_or(0, |m| m.len() as u32),
+    }
+}
+
+/// Docker keeps the last healthcheck result on a container after it exits. An idle job has
+/// nothing running to check, so that leftover (often from a previous run, or from the
+/// long-running container the service was before it became a job) is not reported.
+fn summary_health(instance_state: &str, docker_health: Option<String>) -> String {
+    match docker_health {
+        Some(h) if instance_state != STATE_IDLE => h,
+        _ => "none".to_string(),
     }
 }
 
@@ -565,6 +577,20 @@ mod progress_tests {
             at: 0,
             error: None,
         }
+    }
+
+    #[test]
+    fn an_idle_job_drops_the_leftover_health_of_its_exited_container() {
+        assert_eq!(summary_health(STATE_IDLE, Some("unhealthy".into())), "none");
+        assert_eq!(
+            summary_health(STATE_RUNNING, Some("unhealthy".into())),
+            "unhealthy"
+        );
+        assert_eq!(
+            summary_health(STATE_EXITED, Some("healthy".into())),
+            "healthy"
+        );
+        assert_eq!(summary_health(STATE_RUNNING, None), "none");
     }
 
     #[test]
