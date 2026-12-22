@@ -222,6 +222,25 @@ fn internal_peer_subnets(cfg: &ClusterConfig, state: &ClusterState) -> Vec<IpNet
 
 const RECONCILE_INTERVAL: Duration = Duration::from_secs(5);
 
+/// How often static-backend hostnames are resolved again when nothing else
+/// changed. A failed lookup is retried every reconcile pass regardless.
+const STATIC_DNS_REFRESH: Duration = Duration::from_secs(30);
+
+/// Last successful lookup per static backend string.
+#[derive(Default)]
+struct StaticDnsCache {
+    resolved: std::collections::HashMap<String, Vec<SocketAddr>>,
+    /// Whether the last pass had a lookup fail.
+    failed: bool,
+}
+
+impl StaticDnsCache {
+    /// Forget every answer so the next pass resolves them all again.
+    fn expire(&mut self) {
+        self.resolved.clear();
+    }
+}
+
 /// How often the leader looks for a name with no certificate, and for one
 /// near expiry. Nothing is gained by checking a 30 day renewal window more
 /// often than this, and a newly deployed route waits at most one pass.
@@ -663,11 +682,33 @@ async fn reconcile_loop(
 ) {
     let mut ticker = tokio::time::interval(RECONCILE_INTERVAL);
     let mut published = 0;
+    let mut dns = StaticDnsCache::default();
+    // What the last full pass was built from: the raft state version and the
+    // config it saw (held, so its address cannot be reused by a newer one).
+    let mut last: Option<(u64, Arc<ClusterConfig>)> = None;
+    let mut last_dns_refresh = tokio::time::Instant::now();
+    let mut dns_incomplete = false;
 
     loop {
         ticker.tick().await;
         let cfg = config_rx.borrow().clone();
         let state = cluster.snapshot().await;
+        // Nothing the routes, policies and certs derive from has changed, and
+        // static-backend DNS is not yet due for a refresh: skip the rebuild.
+        if let Some((version, prev_cfg)) = &last {
+            if *version == state.version
+                && Arc::ptr_eq(prev_cfg, &cfg)
+                && !dns_incomplete
+                && last_dns_refresh.elapsed() < STATIC_DNS_REFRESH
+            {
+                continue;
+            }
+        }
+        if last_dns_refresh.elapsed() >= STATIC_DNS_REFRESH {
+            last_dns_refresh = tokio::time::Instant::now();
+            dns.expire();
+        }
+        last = Some((state.version, cfg.clone()));
 
         // Before the routes, so a request never meets a route its caller's
         // stack has not yet been restricted from.
@@ -684,7 +725,8 @@ async fn reconcile_loop(
             routes.reload(routes_for(&cfg, &state));
         }
         let mut built = routes_for(&cfg, &state);
-        built.extend(static_backend_routes(&cfg, &state).await);
+        built.extend(static_backend_routes(&cfg, &state, &mut dns).await);
+        dns_incomplete = dns.failed;
         if built.len() != published {
             info!(routes = built.len(), "reverse proxy routes changed");
             published = built.len();
@@ -896,14 +938,24 @@ fn dashboard_route(cfg: &ClusterConfig, state: &ClusterState) -> Option<Route> {
 
 /// Static/external backend routes, UI-managed and stored outside
 /// `cluster.yaml`; see `cl_api::static_routes`. `backend` is resolved by DNS
-/// on every reconcile pass, so a hostname backend picks up a changed address
+/// at least every `STATIC_DNS_REFRESH` (answers are cached in between), so a hostname backend picks up a changed address
 /// without touching any config; a plain IP resolves to itself immediately.
-async fn static_backend_routes(cfg: &ClusterConfig, state: &ClusterState) -> Vec<Route> {
+async fn static_backend_routes(
+    cfg: &ClusterConfig,
+    state: &ClusterState,
+    cache: &mut StaticDnsCache,
+) -> Vec<Route> {
     let entries = StaticRouteStore::load(state).routes;
+    cache.failed = false;
     // Resolved concurrently: one slow or unreachable resolver answer should
     // not delay every other route, and a restart waits on all of them.
     let mut lookups = tokio::task::JoinSet::new();
+    let mut resolved = BTreeMap::new();
     for (index, entry) in entries.iter().enumerate() {
+        if let Some(addrs) = cache.resolved.get(&entry.backend) {
+            resolved.insert(index, Ok(addrs.clone()));
+            continue;
+        }
         let backend = entry.backend.clone();
         lookups.spawn(async move {
             let found = tokio::net::lookup_host(backend)
@@ -912,8 +964,15 @@ async fn static_backend_routes(cfg: &ClusterConfig, state: &ClusterState) -> Vec
             (index, found)
         });
     }
-    let mut resolved = BTreeMap::new();
     while let Some(Ok((index, found))) = lookups.join_next().await {
+        match &found {
+            Ok(addrs) => {
+                cache
+                    .resolved
+                    .insert(entries[index].backend.clone(), addrs.clone());
+            }
+            Err(_) => cache.failed = true,
+        }
         resolved.insert(index, found);
     }
 
@@ -2722,7 +2781,7 @@ services:
             vec![static_route("files", "lan", "127.0.0.1:9999")],
         );
 
-        let routes = static_backend_routes(&cfg, &state).await;
+        let routes = static_backend_routes(&cfg, &state, &mut StaticDnsCache::default()).await;
         assert_eq!(routes.len(), 1);
         assert_eq!(routes[0].host, "files.lan.example.com");
         assert_eq!(

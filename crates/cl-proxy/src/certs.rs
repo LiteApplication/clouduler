@@ -67,6 +67,9 @@ const MAX_FALLBACKS: usize = 256;
 /// Name the shared default fallback certificate is issued for.
 const DEFAULT_FALLBACK_NAME: &str = "clouduler.invalid";
 
+/// fqdn → (digest of its PEMs, the key parsed from them).
+type ParsedCerts = HashMap<String, ([u8; 32], Arc<CertifiedKey>)>;
+
 struct Entry {
     certified: Arc<CertifiedKey>,
 }
@@ -81,11 +84,15 @@ pub struct CertStore {
     /// One self-signed cert served for every TLS name that has no route, so
     /// arbitrary SNI from the internet costs no key generation.
     default_fallback: ArcSwapOption<CertifiedKey>,
+    /// Parsed certs from the previous `load`, by fqdn, with a digest of the
+    /// PEMs they came from, so an unchanged record is not re-parsed.
+    parsed: std::sync::Mutex<ParsedCerts>,
 }
 
 impl CertStore {
     pub fn new() -> Self {
         Self {
+            parsed: std::sync::Mutex::new(HashMap::new()),
             entries: ArcSwap::from_pointee(HashMap::new()),
             fallbacks: AsyncMutex::new(HashMap::new()),
             default_fallback: ArcSwapOption::empty(),
@@ -96,20 +103,31 @@ impl CertStore {
     /// that fail to parse are logged and skipped rather than failing the
     /// whole load, so one bad record doesn't take every site down.
     pub fn load(&self, certs: &[cl_raft::CertificateState]) {
+        use sha2::{Digest, Sha256};
+        let mut previous = self.parsed.lock().unwrap_or_else(|e| e.into_inner());
+        let mut next = HashMap::new();
         let mut map = HashMap::new();
         for c in certs {
-            match parse_certified_key(&c.chain_pem, &c.key_pem) {
-                Ok(certified) => {
-                    map.insert(
-                        c.fqdn.clone(),
-                        Entry {
-                            certified: Arc::new(certified),
-                        },
-                    );
-                }
-                Err(e) => warn!(fqdn = %c.fqdn, error = %e, "skipping unparseable certificate"),
-            }
+            let mut hasher = Sha256::new();
+            hasher.update((c.chain_pem.len() as u64).to_le_bytes());
+            hasher.update(c.chain_pem.as_bytes());
+            hasher.update(c.key_pem.as_bytes());
+            let digest: [u8; 32] = hasher.finalize().into();
+            let certified = match previous.get(&c.fqdn) {
+                Some((d, certified)) if *d == digest => certified.clone(),
+                _ => match parse_certified_key(&c.chain_pem, &c.key_pem) {
+                    Ok(certified) => Arc::new(certified),
+                    Err(e) => {
+                        warn!(fqdn = %c.fqdn, error = %e, "skipping unparseable certificate");
+                        continue;
+                    }
+                },
+            };
+            next.insert(c.fqdn.clone(), (digest, certified.clone()));
+            map.insert(c.fqdn.clone(), Entry { certified });
         }
+        *previous = next;
+        drop(previous);
         self.entries.store(Arc::new(map));
     }
 
