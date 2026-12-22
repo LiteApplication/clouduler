@@ -396,13 +396,9 @@ mod tests {
             timeout: Some(Duration::from_secs(3600)),
             ..schedule()
         };
-        let Step::Finish { ok, message, .. } = decide(
-            Some(&r),
-            None,
-            None,
-            &long,
-            100 + MISSING_GRACE_SECS + 1,
-        ) else {
+        let Step::Finish { ok, message, .. } =
+            decide(Some(&r), None, None, &long, 100 + MISSING_GRACE_SECS + 1)
+        else {
             panic!("expected a finish");
         };
         assert!(!ok);
