@@ -38,9 +38,9 @@ pub use action::LABEL_ACTION_HOLD;
 pub use client::{Docker, DOCKER_SOCKET_PATH};
 pub use container::{
     BindMount, ContainerAttachment, ContainerSpec, ContainerState, DeviceMount, GpuRequest,
-    HealthState, Healthcheck, LogSpec, PathKind, PathRead, PortMapping, PortProtocol, ResourceLimits,
-    RestartPolicy, RunState, TmpfsMount, LABEL_INSTANCE, LABEL_MANAGED, LABEL_SERVICE, LABEL_STACK,
-    LABEL_TERRAFORM_RUN, MANAGED_VALUE,
+    HealthState, Healthcheck, LogSpec, PathKind, PathRead, PortMapping, PortProtocol,
+    ResourceLimits, RestartPolicy, RunState, TmpfsMount, LABEL_INSTANCE, LABEL_MANAGED,
+    LABEL_SERVICE, LABEL_STACK, LABEL_TERRAFORM_RUN, MANAGED_VALUE,
 };
 pub use error::{DockerError, Result};
 pub use events::ContainerEvent;

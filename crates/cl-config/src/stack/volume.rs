@@ -194,10 +194,8 @@ impl TryFrom<RawVolume> for VolumeMount {
                                 );
                             }
                             if volume == "." {
-                                return Err(
-                                    "seed needs a volume of its own, not the whole drive"
-                                        .to_string(),
-                                );
+                                return Err("seed needs a volume of its own, not the whole drive"
+                                    .to_string());
                             }
                         }
                         Ok(VolumeMount {

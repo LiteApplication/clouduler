@@ -141,7 +141,13 @@ fn unpack_archive(archive: &Path, staging: &Path) -> Result<PathBuf> {
 
 /// Empty the volume (keeping our own files), then move the unpacked content in
 /// and give the volume's root the image directory's owner and mode.
-fn install(dir: &Path, staging: &Path, source: &Path, seed: &VolumeSeed, image_id: &str) -> Result<()> {
+fn install(
+    dir: &Path,
+    staging: &Path,
+    source: &Path,
+    seed: &VolumeSeed,
+    image_id: &str,
+) -> Result<()> {
     write_marker(dir, &seed.service, image_id, false).map_err(io_err)?;
     for entry in std::fs::read_dir(dir).map_err(io_err)? {
         let entry = entry.map_err(io_err)?;
@@ -221,7 +227,9 @@ impl Docker {
             .map_err(|e| DockerError::Other(e.to_string()))?
             .map_err(io_err)?;
         }
-        let result = self.fetch_image_dir(image, &seed.container_path, &archive).await;
+        let result = self
+            .fetch_image_dir(image, &seed.container_path, &archive)
+            .await;
         let result = match result {
             Ok(()) => {
                 let (dir, staging, seed, image_id) =
@@ -262,11 +270,15 @@ impl Docker {
         })
         .await?;
         let copied = async {
-            let options = DownloadFromContainerOptionsBuilder::default().path(path).build();
+            let options = DownloadFromContainerOptionsBuilder::default()
+                .path(path)
+                .build();
             let mut stream = Box::pin(self.inner.download_from_container(&name, Some(options)));
             let mut file = tokio::fs::File::create(out).await.map_err(io_err)?;
             while let Some(chunk) = stream.next().await {
-                file.write_all(&chunk.map_err(classify)?).await.map_err(io_err)?;
+                file.write_all(&chunk.map_err(classify)?)
+                    .await
+                    .map_err(io_err)?;
             }
             file.flush().await.map_err(io_err)
         }
@@ -316,7 +328,10 @@ mod tests {
         std::fs::create_dir(d.path().join("lost+found")).unwrap();
         assert_eq!(decide(d.path(), &s, "sha256:a").unwrap(), Decision::Seed);
         std::fs::write(d.path().join("data"), b"x").unwrap();
-        assert!(matches!(decide(d.path(), &s, "sha256:a").unwrap(), Decision::Skip(_)));
+        assert!(matches!(
+            decide(d.path(), &s, "sha256:a").unwrap(),
+            Decision::Skip(_)
+        ));
     }
 
     #[test]
@@ -325,12 +340,24 @@ mod tests {
         write_marker(d.path(), "web", "sha256:a", true).unwrap();
         std::fs::write(d.path().join("data"), b"x").unwrap();
         let once = seed(d.path(), SeedMode::Empty, "web");
-        assert!(matches!(decide(d.path(), &once, "sha256:b").unwrap(), Decision::Skip(_)));
+        assert!(matches!(
+            decide(d.path(), &once, "sha256:b").unwrap(),
+            Decision::Skip(_)
+        ));
         let follow = seed(d.path(), SeedMode::OnImageChange, "web");
-        assert!(matches!(decide(d.path(), &follow, "sha256:a").unwrap(), Decision::Skip(_)));
-        assert_eq!(decide(d.path(), &follow, "sha256:b").unwrap(), Decision::Seed);
+        assert!(matches!(
+            decide(d.path(), &follow, "sha256:a").unwrap(),
+            Decision::Skip(_)
+        ));
+        assert_eq!(
+            decide(d.path(), &follow, "sha256:b").unwrap(),
+            Decision::Seed
+        );
         let other = seed(d.path(), SeedMode::OnImageChange, "worker");
-        assert!(matches!(decide(d.path(), &other, "sha256:b").unwrap(), Decision::Skip(_)));
+        assert!(matches!(
+            decide(d.path(), &other, "sha256:b").unwrap(),
+            Decision::Skip(_)
+        ));
     }
 
     #[test]
@@ -365,9 +392,15 @@ mod tests {
         let mode = |p: &str| std::fs::metadata(vol.join(p)).unwrap().permissions().mode() & 0o7777;
         assert_eq!(mode("run.sh"), 0o755);
         assert_eq!(mode("conf"), 0o600);
-        assert_eq!(std::fs::metadata(&vol).unwrap().permissions().mode() & 0o7777, 0o750);
+        assert_eq!(
+            std::fs::metadata(&vol).unwrap().permissions().mode() & 0o7777,
+            0o750
+        );
         assert!(!staging.exists());
-        assert_eq!(decide(&vol, &s, "sha256:b").unwrap(), Decision::Skip("image unchanged"));
+        assert_eq!(
+            decide(&vol, &s, "sha256:b").unwrap(),
+            Decision::Skip("image unchanged")
+        );
         assert_eq!(decide(&vol, &s, "sha256:c").unwrap(), Decision::Seed);
     }
 

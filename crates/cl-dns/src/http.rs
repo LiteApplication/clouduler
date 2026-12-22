@@ -35,7 +35,9 @@ pub(crate) async fn send(url: &str, build: impl Fn() -> RequestBuilder) -> Resul
         attempt += 1;
         let resp = match build().send().await {
             Ok(resp) => resp,
-            Err(source) if (source.is_timeout() || source.is_connect()) && attempt < MAX_ATTEMPTS => {
+            Err(source)
+                if (source.is_timeout() || source.is_connect()) && attempt < MAX_ATTEMPTS =>
+            {
                 tokio::time::sleep(backoff).await;
                 backoff *= 2;
                 continue;
@@ -48,7 +50,9 @@ pub(crate) async fn send(url: &str, build: impl Fn() -> RequestBuilder) -> Resul
             }
         };
         let status = resp.status();
-        if (status == StatusCode::TOO_MANY_REQUESTS || status.is_server_error()) && attempt < MAX_ATTEMPTS {
+        if (status == StatusCode::TOO_MANY_REQUESTS || status.is_server_error())
+            && attempt < MAX_ATTEMPTS
+        {
             let wait = resp
                 .headers()
                 .get(RETRY_AFTER)

@@ -41,18 +41,17 @@ pub use version::{set_version, version};
 
 pub use bundle::{BundledFile, StackBundle};
 pub use cluster::{
-    managed_gateway, qualify, AuthConfig, CloudflareConfig, ClusterConfig, ClusterMeta,
-    DnsConfig, DnsProviderKind, DnsZoneConfig,
-    ContainerDns, ContainerNetwork, ContainerOpenPort, ContainerView, DnsPublishMode, Drive,
-    DriveMode, EgressFallback, Failback, FailoverConfig, GitBackupConfig, ImageUpdatesConfig,
-    InterfaceAddress, ManagedOpenPort, McpConfig, Network, NetworkKind, Node, NodeAddress,
-    NodeRole, OidcConfig, OpenPort, PortalPalette, PrivateAddress, ProxyAuthConfig, ProxyConfig,
-    PublicAddress, SecretsConfig, SelfUpdateConfig, TerraformConfig, WebConfig, DEFAULT_RPC_PORT,
-    DEFAULT_STOP_GRACE, DEFAULT_TERRAFORM_IMAGE, DEFAULT_WEB_BACKEND_PORT, MAX_STOP_GRACE,
+    managed_gateway, qualify, validate_service_logging, AuthConfig, CloudflareConfig,
+    ClusterConfig, ClusterMeta, ContainerDns, ContainerNetwork, ContainerOpenPort, ContainerView,
+    DnsConfig, DnsProviderKind, DnsPublishMode, DnsZoneConfig, Drive, DriveMode, EffectiveLogging,
+    EgressFallback, Failback, FailoverConfig, GitBackupConfig, ImageUpdatesConfig,
+    InterfaceAddress, LogDriver, LogShipConfig, LogSinkKind, LoggingConfig, ManagedOpenPort,
+    McpConfig, Network, NetworkKind, Node, NodeAddress, NodeRole, OidcConfig, OpenPort,
+    PortalPalette, PrivateAddress, ProxyAuthConfig, ProxyConfig, PublicAddress, SecretsConfig,
+    SelfUpdateConfig, SyslogFacility, SyslogProtocol, TerraformConfig, WebConfig,
+    DEFAULT_LOG_MAX_FILE, DEFAULT_LOG_MAX_SIZE, DEFAULT_RPC_PORT, DEFAULT_STOP_GRACE,
+    DEFAULT_TERRAFORM_IMAGE, DEFAULT_WEB_BACKEND_PORT, LOG_DRIVERS, MAX_STOP_GRACE,
     MIN_IMAGE_CHECK_INTERVAL,
-    validate_service_logging, EffectiveLogging, LogDriver, LogShipConfig, LogSinkKind,
-    LoggingConfig, SyslogFacility, SyslogProtocol, DEFAULT_LOG_MAX_FILE, DEFAULT_LOG_MAX_SIZE,
-    LOG_DRIVERS,
 };
 pub use error::{ConfigError, Result};
 pub use netalloc::{
@@ -66,12 +65,12 @@ pub use stack::{
     ByteSize, Command, CompiledSchedule, CorsPolicy, Deploy, DeployMode, DeployRestartPolicy,
     DeviceCount, DeviceMapping, DeviceRequest, DockerSocket, DockerSocketMode, ExposePort,
     GpuRequirement, Headers, Healthcheck, HealthcheckTest, LogRule, LogStream, Middleware,
-    ObjectRef, ServiceLogging, Placement, PortMapping, PortRange, Protocol, ProxyRoute, PublishMode, RedirectRegex,
+    ObjectRef, Placement, PortMapping, PortRange, Protocol, ProxyRoute, PublishMode, RedirectRegex,
     Reservations, ResourceSpec, Resources, RestartPolicy, Schedule, Service, ServiceAction,
-    ServiceExtensions, StackAlerts, StackConfig, StackDefaults, StackFile, StackLink, StackNetwork,
-    StackRequirements, StackSecret, StackVolume, TerraformService, TfConfigBinding,
-    TfOutputBinding, TfOutputTarget, TfSecretBinding, TmpfsOptions, UpdateConfig, VolumeMount, VolumeSeed,
-    VolumeSyncOverride, DEFAULT_JOB_CATCHUP, DEFAULT_JOB_TIMEOUT, DEFAULT_SYNC_INTERVAL,
-    MAX_REPLICAS, MIN_VOLUME_SYNC_INTERVAL, NVIDIA_DRIVER, SECRET_DIR, SERVED_PREFIX,
-    SERVED_URL_PREFIX,
+    ServiceExtensions, ServiceLogging, StackAlerts, StackConfig, StackDefaults, StackFile,
+    StackLink, StackNetwork, StackRequirements, StackSecret, StackVolume, TerraformService,
+    TfConfigBinding, TfOutputBinding, TfOutputTarget, TfSecretBinding, TmpfsOptions, UpdateConfig,
+    VolumeMount, VolumeSeed, VolumeSyncOverride, DEFAULT_JOB_CATCHUP, DEFAULT_JOB_TIMEOUT,
+    DEFAULT_SYNC_INTERVAL, MAX_REPLICAS, MIN_VOLUME_SYNC_INTERVAL, NVIDIA_DRIVER, SECRET_DIR,
+    SERVED_PREFIX, SERVED_URL_PREFIX,
 };

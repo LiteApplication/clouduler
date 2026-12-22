@@ -21,7 +21,10 @@ mod tests {
 
     #[test]
     fn a_zone_maps_to_one_reserved_name() {
-        assert_eq!(dns_zone_secret_name("Example.NET."), "_clouduler_dns_example.net");
+        assert_eq!(
+            dns_zone_secret_name("Example.NET."),
+            "_clouduler_dns_example.net"
+        );
         assert!(is_reserved_dns_secret(&dns_zone_secret_name("example.net")));
         assert!(!is_reserved_dns_secret("_clouduler_cloudflare_token"));
         assert!(!is_reserved_dns_secret("dns_example"));

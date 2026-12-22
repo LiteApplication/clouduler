@@ -114,7 +114,13 @@ impl Webhook {
             .ok()
             .and_then(|r| r.id)
             .filter(|id| !id.is_empty())
-            .unwrap_or_else(|| derived_id(type_str(input.kind), &input.name.to_ascii_lowercase(), &input.content));
+            .unwrap_or_else(|| {
+                derived_id(
+                    type_str(input.kind),
+                    &input.name.to_ascii_lowercase(),
+                    &input.content,
+                )
+            });
         Ok(record_of(input, id))
     }
 
@@ -297,13 +303,18 @@ mod tests {
             .mount(&server)
             .await;
         Mock::given(method("POST"))
-            .and(body_json(json!({ "action": "delete", "zone": "example.org", "id": "7" })))
+            .and(body_json(
+                json!({ "action": "delete", "zone": "example.org", "id": "7" }),
+            ))
             .respond_with(ResponseTemplate::new(404))
             .expect(1)
             .mount(&server)
             .await;
         let hook = Webhook::new(server.uri(), None);
-        let rec = hook.update_record("example.org", "7", &input()).await.unwrap();
+        let rec = hook
+            .update_record("example.org", "7", &input())
+            .await
+            .unwrap();
         assert_eq!(rec.id.as_deref(), Some("7"));
         hook.delete_record("example.org", "7").await.unwrap();
     }
@@ -334,7 +345,10 @@ mod tests {
             .mount(&server)
             .await;
         let hook = Webhook::new(server.uri(), None);
-        let err = hook.create_record("example.org", &input()).await.unwrap_err();
+        let err = hook
+            .create_record("example.org", &input())
+            .await
+            .unwrap_err();
         assert!(matches!(&err, DnsError::Api { code: 422, message } if message == "bad record"));
     }
 
@@ -346,7 +360,10 @@ mod tests {
             .mount(&server)
             .await;
         let hook = Webhook::new(server.uri(), Some("wrong".to_string()));
-        let err = hook.list_records("example.org", None, None).await.unwrap_err();
+        let err = hook
+            .list_records("example.org", None, None)
+            .await
+            .unwrap_err();
         assert!(matches!(err, DnsError::Auth(_)));
     }
 }

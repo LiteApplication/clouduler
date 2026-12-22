@@ -699,8 +699,14 @@ mod tests {
     fn release_notes_are_keyed_by_tag_and_empty_ones_dropped() {
         use cl_update::release::ReleaseSummary;
         let answer = releases_answer(vec![
-            ReleaseSummary { tag: "v1.1.0".into(), body: "- Add x".into() },
-            ReleaseSummary { tag: "v1.0.0".into(), body: String::new() },
+            ReleaseSummary {
+                tag: "v1.1.0".into(),
+                body: "- Add x".into(),
+            },
+            ReleaseSummary {
+                tag: "v1.0.0".into(),
+                body: String::new(),
+            },
         ]);
         assert_eq!(answer.tags, ["v1.1.0", "v1.0.0"]);
         assert_eq!(answer.notes.len(), 1);

@@ -75,9 +75,10 @@ impl Desec {
             code: reply.status.as_u16() as u32,
             message: format!("unexpected response body: {}", reply.body),
         })?;
-        self.min_ttl
-            .lock()
-            .insert(zone.to_string(), domain.minimum_ttl.unwrap_or(DEFAULT_MIN_TTL));
+        self.min_ttl.lock().insert(
+            zone.to_string(),
+            domain.minimum_ttl.unwrap_or(DEFAULT_MIN_TTL),
+        );
         Ok(())
     }
 
@@ -137,10 +138,11 @@ impl Desec {
             if !reply.status.is_success() {
                 return Err(zone_failure(&reply, zone));
             }
-            let sets: Vec<RRset> = serde_json::from_str(&reply.body).map_err(|_| DnsError::Api {
-                code: reply.status.as_u16() as u32,
-                message: format!("unexpected response body: {}", reply.body),
-            })?;
+            let sets: Vec<RRset> =
+                serde_json::from_str(&reply.body).map_err(|_| DnsError::Api {
+                    code: reply.status.as_u16() as u32,
+                    message: format!("unexpected response body: {}", reply.body),
+                })?;
             for set in &sets {
                 out.extend(self.records_of(zone, set));
             }
@@ -193,7 +195,10 @@ impl Desec {
 
     fn rrset_url(&self, zone: &str, sub: &str, kind: &str) -> String {
         let sub = if sub.is_empty() { "@" } else { sub };
-        format!("{}/domains/{}/rrsets/{}/{}/", self.base_url, zone, sub, kind)
+        format!(
+            "{}/domains/{}/rrsets/{}/{}/",
+            self.base_url, zone, sub, kind
+        )
     }
 
     async fn write_rrset(
@@ -208,10 +213,7 @@ impl Desec {
         let reply = if existing {
             let url = self.rrset_url(zone, sub, kind);
             let body = serde_json::json!({ "ttl": ttl, "records": records });
-            http::send(&url, || {
-                self.req(reqwest::Method::PATCH, &url).json(&body)
-            })
-            .await?
+            http::send(&url, || self.req(reqwest::Method::PATCH, &url).json(&body)).await?
         } else {
             let url = format!("{}/domains/{}/rrsets/", self.base_url, zone);
             let body = serde_json::json!({
@@ -234,10 +236,12 @@ impl Desec {
                 if !records.contains(&wire) {
                     records.push(wire);
                 }
-                self.write_rrset(zone, &sub, kind, ttl, &records, true).await?;
+                self.write_rrset(zone, &sub, kind, ttl, &records, true)
+                    .await?;
             }
             None => {
-                self.write_rrset(zone, &sub, kind, ttl, &[wire], false).await?;
+                self.write_rrset(zone, &sub, kind, ttl, &[wire], false)
+                    .await?;
             }
         }
         Ok(self.record_for(zone, input))
@@ -245,12 +249,20 @@ impl Desec {
 
     fn record_for(&self, zone: &str, input: &RecordInput) -> Record {
         Record {
-            id: Some(record_id(type_str(input.kind), &input.name.to_ascii_lowercase(), &input.content)),
+            id: Some(record_id(
+                type_str(input.kind),
+                &input.name.to_ascii_lowercase(),
+                &input.content,
+            )),
             zone_id: None,
             name: input.name.to_ascii_lowercase(),
             kind: input.kind,
             content: input.content.clone(),
-            ttl: if input.ttl <= 1 { 1 } else { self.wire_ttl(zone, input.ttl) },
+            ttl: if input.ttl <= 1 {
+                1
+            } else {
+                self.wire_ttl(zone, input.ttl)
+            },
             proxied: false,
             comment: None,
         }
@@ -258,7 +270,8 @@ impl Desec {
 
     pub async fn update_record(&self, zone: &str, id: &str, input: &RecordInput) -> Result<Record> {
         let (old_kind, old_name, old_content) = parse_id(id)?;
-        let same_set = old_kind == type_str(input.kind) && old_name.eq_ignore_ascii_case(&input.name);
+        let same_set =
+            old_kind == type_str(input.kind) && old_name.eq_ignore_ascii_case(&input.name);
         if !same_set {
             self.delete_record(zone, id).await?;
             return self.create_record(zone, input).await;
@@ -275,7 +288,8 @@ impl Desec {
         records.retain(|r| *r != old_wire && *r != new_wire);
         records.push(new_wire);
         let ttl = self.wire_ttl(zone, input.ttl);
-        self.write_rrset(zone, &sub, kind, ttl, &records, existing).await?;
+        self.write_rrset(zone, &sub, kind, ttl, &records, existing)
+            .await?;
         Ok(self.record_for(zone, input))
     }
 
@@ -301,7 +315,8 @@ impl Desec {
             let reply = http::send(&url, || self.req(reqwest::Method::DELETE, &url)).await?;
             check_write(&reply)
         } else {
-            self.write_rrset(zone, &sub, &kind_str, set.ttl, &remaining, true).await
+            self.write_rrset(zone, &sub, &kind_str, set.ttl, &remaining, true)
+                .await
         }
     }
 }
@@ -328,10 +343,13 @@ fn link(reply: &Reply, rel: &str) -> Option<String> {
     header.split(',').find_map(|part| {
         let (target, params) = part.split_once(';')?;
         let wanted = format!("rel=\"{rel}\"");
-        params
-            .split(';')
-            .any(|p| p.trim() == wanted)
-            .then(|| target.trim().trim_start_matches('<').trim_end_matches('>').to_string())
+        params.split(';').any(|p| p.trim() == wanted).then(|| {
+            target
+                .trim()
+                .trim_start_matches('<')
+                .trim_end_matches('>')
+                .to_string()
+        })
     })
 }
 
@@ -415,9 +433,11 @@ mod tests {
         Mock::given(method("GET"))
             .and(path("/domains/example.net/"))
             .and(header("Authorization", "Token tok"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(
-                serde_json::json!({ "name": "example.net", "minimum_ttl": 3600 }),
-            ))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(
+                    serde_json::json!({ "name": "example.net", "minimum_ttl": 3600 }),
+                ),
+            )
             .mount(server)
             .await;
         let d = Desec::new("tok", Some(&server.uri()));
@@ -446,7 +466,10 @@ mod tests {
             .mount(&server)
             .await;
         let d = Desec::new("bad", Some(&server.uri()));
-        assert!(matches!(d.check_zone("example.net").await, Err(DnsError::Auth(_))));
+        assert!(matches!(
+            d.check_zone("example.net").await,
+            Err(DnsError::Auth(_))
+        ));
     }
 
     #[tokio::test]
@@ -466,7 +489,10 @@ mod tests {
         let records = d.list_records("example.net", None, None).await.unwrap();
         assert_eq!(records.len(), 5);
         assert_eq!(records[0].name, "example.net");
-        assert_eq!(records[0].ttl, 1, "the zone's auto ttl reads back as automatic");
+        assert_eq!(
+            records[0].ttl, 1,
+            "the zone's auto ttl reads back as automatic"
+        );
         assert_eq!(records[2].content, "host.example.net");
         assert_eq!(records[2].ttl, 7200);
         assert_eq!(records[3].content, "abc");
@@ -492,7 +518,11 @@ mod tests {
                 ResponseTemplate::new(200)
                     .insert_header(
                         "Link",
-                        format!("<{}/domains/example.net/rrsets/?cursor=c2>; rel=\"next\"", server.uri()).as_str(),
+                        format!(
+                            "<{}/domains/example.net/rrsets/?cursor=c2>; rel=\"next\"",
+                            server.uri()
+                        )
+                        .as_str(),
                     )
                     .set_body_json(serde_json::json!([
                         { "subname": "a", "type": "A", "ttl": 3600, "records": ["1.1.1.1"] }
@@ -519,7 +549,11 @@ mod tests {
             .mount(&server)
             .await;
         let records = d
-            .list_records("example.net", Some("_acme-challenge.www.example.net"), Some(RecordType::TXT))
+            .list_records(
+                "example.net",
+                Some("_acme-challenge.www.example.net"),
+                Some(RecordType::TXT),
+            )
             .await
             .unwrap();
         assert!(records.is_empty());
@@ -555,7 +589,10 @@ mod tests {
             .mount(&server)
             .await;
         let rec = d
-            .create_record("example.net", &input("_acme-challenge.example.net", RecordType::TXT, "tok123", 60))
+            .create_record(
+                "example.net",
+                &input("_acme-challenge.example.net", RecordType::TXT, "tok123", 60),
+            )
             .await
             .unwrap();
         assert_eq!(rec.content, "tok123");
@@ -575,14 +612,19 @@ mod tests {
             .await;
         Mock::given(method("PATCH"))
             .and(path("/domains/example.net/rrsets/@/A/"))
-            .and(body_json(serde_json::json!({ "ttl": 3600, "records": ["1.1.1.1", "2.2.2.2"] })))
+            .and(body_json(
+                serde_json::json!({ "ttl": 3600, "records": ["1.1.1.1", "2.2.2.2"] }),
+            ))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({})))
             .expect(1)
             .mount(&server)
             .await;
-        d.create_record("example.net", &input("example.net", RecordType::A, "2.2.2.2", 1))
-            .await
-            .unwrap();
+        d.create_record(
+            "example.net",
+            &input("example.net", RecordType::A, "2.2.2.2", 1),
+        )
+        .await
+        .unwrap();
     }
 
     #[tokio::test]
@@ -603,9 +645,12 @@ mod tests {
             .expect(1)
             .mount(&server)
             .await;
-        d.create_record("example.net", &input("app.example.net", RecordType::CNAME, "host.example.net", 1))
-            .await
-            .unwrap();
+        d.create_record(
+            "example.net",
+            &input("app.example.net", RecordType::CNAME, "host.example.net", 1),
+        )
+        .await
+        .unwrap();
     }
 
     #[tokio::test]
@@ -625,7 +670,9 @@ mod tests {
             .expect(1)
             .mount(&server)
             .await;
-        d.delete_record("example.net", "A|www.example.net|1.1.1.1").await.unwrap();
+        d.delete_record("example.net", "A|www.example.net|1.1.1.1")
+            .await
+            .unwrap();
     }
 
     #[tokio::test]
@@ -641,12 +688,16 @@ mod tests {
             .await;
         Mock::given(method("PATCH"))
             .and(path("/domains/example.net/rrsets/www/A/"))
-            .and(body_json(serde_json::json!({ "ttl": 3600, "records": ["2.2.2.2"] })))
+            .and(body_json(
+                serde_json::json!({ "ttl": 3600, "records": ["2.2.2.2"] }),
+            ))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({})))
             .expect(1)
             .mount(&server)
             .await;
-        d.delete_record("example.net", "A|www.example.net|1.1.1.1").await.unwrap();
+        d.delete_record("example.net", "A|www.example.net|1.1.1.1")
+            .await
+            .unwrap();
     }
 
     #[tokio::test]
@@ -658,7 +709,9 @@ mod tests {
             .respond_with(ResponseTemplate::new(404))
             .mount(&server)
             .await;
-        d.delete_record("example.net", "A|www.example.net|1.1.1.1").await.unwrap();
+        d.delete_record("example.net", "A|www.example.net|1.1.1.1")
+            .await
+            .unwrap();
     }
 
     #[tokio::test]
@@ -674,14 +727,20 @@ mod tests {
             .await;
         Mock::given(method("PATCH"))
             .and(path("/domains/example.net/rrsets/www/A/"))
-            .and(body_json(serde_json::json!({ "ttl": 3600, "records": ["3.3.3.3"] })))
+            .and(body_json(
+                serde_json::json!({ "ttl": 3600, "records": ["3.3.3.3"] }),
+            ))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({})))
             .expect(1)
             .mount(&server)
             .await;
-        d.update_record("example.net", "A|www.example.net|1.1.1.1", &input("www.example.net", RecordType::A, "3.3.3.3", 1))
-            .await
-            .unwrap();
+        d.update_record(
+            "example.net",
+            "A|www.example.net|1.1.1.1",
+            &input("www.example.net", RecordType::A, "3.3.3.3", 1),
+        )
+        .await
+        .unwrap();
     }
 
     #[test]

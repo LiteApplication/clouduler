@@ -37,16 +37,20 @@ fn handle(zone: &Mutex<Zone>, request: Message) -> Message {
         for rec in &request.authorities {
             match rec.dns_class {
                 DNSClass::IN => {
-                    if !zone.records.iter().any(|r| r.name == rec.name && r.data == rec.data) {
+                    if !zone
+                        .records
+                        .iter()
+                        .any(|r| r.name == rec.name && r.data == rec.data)
+                    {
                         zone.records.push(rec.clone());
                     }
                 }
                 DNSClass::NONE => zone
                     .records
                     .retain(|r| !(r.name == rec.name && r.data == rec.data)),
-                _ => zone
-                    .records
-                    .retain(|r| !(r.name == rec.name && r.data.record_type() == rec.data.record_type())),
+                _ => zone.records.retain(|r| {
+                    !(r.name == rec.name && r.data.record_type() == rec.data.record_type())
+                }),
             }
         }
         return reply;
@@ -88,7 +92,10 @@ async fn serve() -> (Rfc2136, Arc<Mutex<Zone>>) {
                 while let Ok(raw) = read_frame(&mut stream).await {
                     let request = Message::from_vec(&raw).unwrap();
                     let reply = handle(&zone, request);
-                    if write_frame(&mut stream, &reply.to_vec().unwrap()).await.is_err() {
+                    if write_frame(&mut stream, &reply.to_vec().unwrap())
+                        .await
+                        .is_err()
+                    {
                         return;
                     }
                 }
@@ -120,7 +127,10 @@ async fn the_zone_is_checked_with_an_soa_query() {
 async fn creating_sends_a_signed_update_and_the_record_can_be_found() {
     let (client, zone) = serve().await;
     client
-        .create_record("example.org", &input("app.example.org", RecordType::A, "192.0.2.7"))
+        .create_record(
+            "example.org",
+            &input("app.example.org", RecordType::A, "192.0.2.7"),
+        )
         .await
         .unwrap();
     {
@@ -145,12 +155,20 @@ async fn a_txt_value_round_trips_without_quotes() {
     client
         .create_record(
             "example.org",
-            &input("_acme-challenge.app.example.org", RecordType::TXT, "tok-123"),
+            &input(
+                "_acme-challenge.app.example.org",
+                RecordType::TXT,
+                "tok-123",
+            ),
         )
         .await
         .unwrap();
     let found = client
-        .list_records("example.org", Some("_acme-challenge.app.example.org"), Some(RecordType::TXT))
+        .list_records(
+            "example.org",
+            Some("_acme-challenge.app.example.org"),
+            Some(RecordType::TXT),
+        )
         .await
         .unwrap();
     assert_eq!(found[0].content, "tok-123");
@@ -160,19 +178,37 @@ async fn a_txt_value_round_trips_without_quotes() {
 async fn listing_a_whole_zone_transfers_it() {
     let (client, _) = serve().await;
     client
-        .create_record("example.org", &input("a.example.org", RecordType::A, "192.0.2.1"))
+        .create_record(
+            "example.org",
+            &input("a.example.org", RecordType::A, "192.0.2.1"),
+        )
         .await
         .unwrap();
     client
-        .create_record("example.org", &input("www.example.org", RecordType::CNAME, "a.example.org"))
+        .create_record(
+            "example.org",
+            &input("www.example.org", RecordType::CNAME, "a.example.org"),
+        )
         .await
         .unwrap();
     client
-        .create_record("example.org", &input("_clouduler.a.example.org", RecordType::TXT, "\"cluster=home\""))
+        .create_record(
+            "example.org",
+            &input(
+                "_clouduler.a.example.org",
+                RecordType::TXT,
+                "\"cluster=home\"",
+            ),
+        )
         .await
         .ok();
-    let all = client.list_records("example.org", None, None).await.unwrap();
-    assert!(all.iter().any(|r| r.name == "a.example.org" && r.content == "192.0.2.1"));
+    let all = client
+        .list_records("example.org", None, None)
+        .await
+        .unwrap();
+    assert!(all
+        .iter()
+        .any(|r| r.name == "a.example.org" && r.content == "192.0.2.1"));
     let cname = all.iter().find(|r| r.kind == RecordType::CNAME).unwrap();
     assert_eq!(cname.content, "a.example.org", "no trailing dot");
     assert!(all.iter().all(|r| r.kind != RecordType::Other));
@@ -182,7 +218,10 @@ async fn listing_a_whole_zone_transfers_it() {
 async fn updating_replaces_the_old_value() {
     let (client, zone) = serve().await;
     let created = client
-        .create_record("example.org", &input("a.example.org", RecordType::A, "192.0.2.1"))
+        .create_record(
+            "example.org",
+            &input("a.example.org", RecordType::A, "192.0.2.1"),
+        )
         .await
         .unwrap();
     client
@@ -195,7 +234,10 @@ async fn updating_replaces_the_old_value() {
         .unwrap();
     let zone = zone.lock().unwrap();
     assert_eq!(zone.records.len(), 1);
-    assert_eq!(zone.records[0].data, RData::A(A("192.0.2.2".parse().unwrap())));
+    assert_eq!(
+        zone.records[0].data,
+        RData::A(A("192.0.2.2".parse().unwrap()))
+    );
 }
 
 #[tokio::test]
@@ -213,14 +255,20 @@ async fn deleting_removes_only_that_value() {
         .unwrap();
     let zone = zone.lock().unwrap();
     assert_eq!(zone.records.len(), 1);
-    assert_eq!(zone.records[0].data, RData::A(A("192.0.2.2".parse().unwrap())));
+    assert_eq!(
+        zone.records[0].data,
+        RData::A(A("192.0.2.2".parse().unwrap()))
+    );
 }
 
 #[tokio::test]
 async fn a_refused_transfer_says_what_to_allow() {
     let (client, zone) = serve().await;
     zone.lock().unwrap().refuse_axfr = true;
-    let err = client.list_records("example.org", None, None).await.unwrap_err();
+    let err = client
+        .list_records("example.org", None, None)
+        .await
+        .unwrap_err();
     assert!(err.to_string().contains("allow AXFR"), "{err}");
 }
 
@@ -228,7 +276,10 @@ async fn a_refused_transfer_says_what_to_allow() {
 async fn a_name_outside_the_zone_is_refused_before_sending() {
     let (client, zone) = serve().await;
     let err = client
-        .create_record("example.org", &input("a.example.net", RecordType::A, "192.0.2.1"))
+        .create_record(
+            "example.org",
+            &input("a.example.net", RecordType::A, "192.0.2.1"),
+        )
         .await
         .unwrap_err();
     assert!(matches!(err, DnsError::Invalid(_)), "{err}");
@@ -244,10 +295,16 @@ fn a_bad_key_is_rejected_up_front() {
 #[test]
 fn servers_default_to_port_53() {
     assert_eq!(normalize_server("ns1.example.org"), "ns1.example.org:53");
-    assert_eq!(normalize_server("ns1.example.org:5353"), "ns1.example.org:5353");
+    assert_eq!(
+        normalize_server("ns1.example.org:5353"),
+        "ns1.example.org:5353"
+    );
     assert_eq!(normalize_server("192.0.2.53"), "192.0.2.53:53");
     assert_eq!(normalize_server("2001:db8::53"), "[2001:db8::53]:53");
-    assert_eq!(normalize_server("[2001:db8::53]:5300"), "[2001:db8::53]:5300");
+    assert_eq!(
+        normalize_server("[2001:db8::53]:5300"),
+        "[2001:db8::53]:5300"
+    );
 }
 
 #[test]

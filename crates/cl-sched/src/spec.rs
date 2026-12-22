@@ -671,7 +671,8 @@ mod tests {
     #[test]
     fn the_effective_logging_becomes_the_container_log_config() {
         let cfg = cl_config::LoggingConfig::default();
-        let yaml = "services:\n  web:\n    image: x\n    logging:\n      options:\n        max-size: 2m\n";
+        let yaml =
+            "services:\n  web:\n    image: x\n    logging:\n      options:\n        max-size: 2m\n";
         let svc = service(yaml);
         let placement = Placement {
             log: Some(cfg.effective(svc.logging.as_ref())),

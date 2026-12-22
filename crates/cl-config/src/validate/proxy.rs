@@ -1,6 +1,4 @@
-use crate::cluster::{
-    ClusterConfig, DnsConfig, DnsProviderKind, NetworkKind, ProxyAuthConfig,
-};
+use crate::cluster::{ClusterConfig, DnsConfig, DnsProviderKind, NetworkKind, ProxyAuthConfig};
 use crate::error::{ConfigError, Result};
 use crate::names::is_within;
 
@@ -86,7 +84,11 @@ fn check_dns_zones(cfg: &ClusterConfig, dns: &DnsConfig) -> Result<()> {
                 format!("{} is not a domain name", zone.name),
             ));
         }
-        if cloudflare.contains(&name) || dns.zones[..i].iter().any(|z| z.name.eq_ignore_ascii_case(&name)) {
+        if cloudflare.contains(&name)
+            || dns.zones[..i]
+                .iter()
+                .any(|z| z.name.eq_ignore_ascii_case(&name))
+        {
             return Err(ConfigError::invalid(
                 format!("{at}.name"),
                 format!("{name} is already served by another provider"),
@@ -111,7 +113,10 @@ fn check_dns_zones(cfg: &ClusterConfig, dns: &DnsConfig) -> Result<()> {
                         "rfc2136 needs the zone's primary server",
                     ));
                 };
-                if server.contains("://") || server.contains(char::is_whitespace) || server.contains('/') {
+                if server.contains("://")
+                    || server.contains(char::is_whitespace)
+                    || server.contains('/')
+                {
                     return Err(ConfigError::invalid(
                         format!("{at}.server"),
                         "use host or host:port, without a scheme",

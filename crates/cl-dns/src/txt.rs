@@ -19,7 +19,11 @@ pub fn txt_quote(plain: &str) -> String {
     let mut out = String::new();
     let mut chunk = String::new();
     for c in plain.chars() {
-        let escaped = if c == '"' || c == '\\' { 2 } else { c.len_utf8() };
+        let escaped = if c == '"' || c == '\\' {
+            2
+        } else {
+            c.len_utf8()
+        };
         if chunk.len() + escaped > 255 {
             push_chunk(&mut out, &chunk);
             chunk.clear();
@@ -63,7 +67,10 @@ pub fn txt_unquote(content: &str) -> String {
             }
             b'\\' if i + 1 < bytes.len() => {
                 let n = bytes[i + 1];
-                if n.is_ascii_digit() && i + 3 < bytes.len() && bytes[i + 1..i + 4].iter().all(u8::is_ascii_digit) {
+                if n.is_ascii_digit()
+                    && i + 3 < bytes.len()
+                    && bytes[i + 1..i + 4].iter().all(u8::is_ascii_digit)
+                {
                     let v = (bytes[i + 1] - b'0') as u32 * 100
                         + (bytes[i + 2] - b'0') as u32 * 10
                         + (bytes[i + 3] - b'0') as u32;
@@ -94,7 +101,10 @@ mod tests {
 
     #[test]
     fn quoted_values_are_unquoted() {
-        assert_eq!(txt_plain("\"cluster=home;key=A:x\""), "cluster=home;key=A:x");
+        assert_eq!(
+            txt_plain("\"cluster=home;key=A:x\""),
+            "cluster=home;key=A:x"
+        );
         assert_eq!(txt_plain("\"ab\" \"cd\""), "abcd");
     }
 

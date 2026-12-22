@@ -265,9 +265,11 @@ mod tests {
         let server = MockServer::start().await;
         Mock::given(method("GET"))
             .and(path("/domains/example.net/"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(
-                serde_json::json!({ "name": "example.net", "minimum_ttl": 3600 }),
-            ))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_json(
+                    serde_json::json!({ "name": "example.net", "minimum_ttl": 3600 }),
+                ),
+            )
             .mount(&server)
             .await;
         Mock::given(method("GET"))

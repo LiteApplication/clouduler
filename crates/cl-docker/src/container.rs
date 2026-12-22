@@ -8,8 +8,8 @@ use bollard::models::{
     ContainerCreateBody, ContainerState as BollardContainerState, ContainerStateStatusEnum,
     ContainerSummary, DeviceMapping as BollardDeviceMapping, DeviceRequest as BollardDeviceRequest,
     EndpointIpamConfig, EndpointSettings, HealthConfig as BollardHealthConfig, HealthStatusEnum,
-    HostConfig, HostConfigLogConfig, NetworkingConfig, PortBinding, RestartPolicy as BollardRestartPolicy,
-    RestartPolicyNameEnum,
+    HostConfig, HostConfigLogConfig, NetworkingConfig, PortBinding,
+    RestartPolicy as BollardRestartPolicy, RestartPolicyNameEnum,
 };
 use bollard::query_parameters::{
     CreateContainerOptionsBuilder, DownloadFromContainerOptionsBuilder,
@@ -340,7 +340,12 @@ impl ContainerSpec {
             restart_policy: Some(self.bollard_restart_policy()),
             log_config: self.log_config.as_ref().map(|l| HostConfigLogConfig {
                 typ: Some(l.driver.clone()),
-                config: Some(l.options.iter().map(|(k, v)| (k.clone(), v.clone())).collect()),
+                config: Some(
+                    l.options
+                        .iter()
+                        .map(|(k, v)| (k.clone(), v.clone()))
+                        .collect(),
+                ),
             }),
             network_mode: self.network.clone(),
             memory: self.resources.memory_bytes,
@@ -980,9 +985,19 @@ mod tests {
     #[test]
     fn log_config_is_passed_to_docker_only_when_set() {
         let mut spec = base_spec();
-        assert!(spec.to_create_body().host_config.unwrap().log_config.is_none());
+        assert!(spec
+            .to_create_body()
+            .host_config
+            .unwrap()
+            .log_config
+            .is_none());
         spec.log_config = Some(LogSpec::capped());
-        let log = spec.to_create_body().host_config.unwrap().log_config.unwrap();
+        let log = spec
+            .to_create_body()
+            .host_config
+            .unwrap()
+            .log_config
+            .unwrap();
         assert_eq!(log.typ.as_deref(), Some("json-file"));
         let config = log.config.unwrap();
         assert_eq!(config["max-size"], "10m");

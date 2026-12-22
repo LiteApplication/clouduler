@@ -83,7 +83,10 @@ fn zones_of_every_provider_must_cover_the_network_domains() {
     )])
     .unwrap_err()
     .to_string();
-    assert!(err.contains("not covered by any configured dns zone"), "{err}");
+    assert!(
+        err.contains("not covered by any configured dns zone"),
+        "{err}"
+    );
 }
 
 #[test]

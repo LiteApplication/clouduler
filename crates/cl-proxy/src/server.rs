@@ -1112,15 +1112,15 @@ async fn proxy_websocket(
         parts.method = hyper::Method::GET;
         parts.version = Version::HTTP_11;
         parts.extensions = hyper::http::Extensions::new();
-        parts
-            .headers
-            .insert(hyper::header::CONNECTION, HeaderValue::from_static("Upgrade"));
-        parts
-            .headers
-            .insert(hyper::header::UPGRADE, HeaderValue::from_static("websocket"));
-        parts
-            .headers
-            .insert("sec-websocket-key", websocket_key());
+        parts.headers.insert(
+            hyper::header::CONNECTION,
+            HeaderValue::from_static("Upgrade"),
+        );
+        parts.headers.insert(
+            hyper::header::UPGRADE,
+            HeaderValue::from_static("websocket"),
+        );
+        parts.headers.insert("sec-websocket-key", websocket_key());
     }
     add_forwarded_headers(&mut parts.headers, scheme, peer, forwarded_host.as_ref());
     if let Ok(host) = HeaderValue::from_str(&backend.to_string()) {

@@ -7,11 +7,13 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use base64::prelude::{Engine, BASE64_STANDARD};
-use hickory_proto::rr::rdata::tsig::TsigAlgorithm;
 use hickory_proto::op::update_message::{append, delete_by_rdata, zone_transfer};
 use hickory_proto::op::{Message, Query, ResponseCode};
+use hickory_proto::rr::rdata::tsig::TsigAlgorithm;
 use hickory_proto::rr::rdata::{A, AAAA, CNAME, TXT};
-use hickory_proto::rr::{Name, RData, Record as DnsRecord, RecordSet, RecordType as WireType, TSigner};
+use hickory_proto::rr::{
+    Name, RData, Record as DnsRecord, RecordSet, RecordType as WireType, TSigner,
+};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 
@@ -41,11 +43,9 @@ impl Rfc2136 {
             "" | "hmac-sha256" => TsigAlgorithm::HmacSha256,
             "hmac-sha384" => TsigAlgorithm::HmacSha384,
             "hmac-sha512" => TsigAlgorithm::HmacSha512,
-            other => {
-                return Err(DnsError::Invalid(format!(
-                    "unsupported TSIG algorithm {other} (use hmac-sha256, hmac-sha384 or hmac-sha512)"
-                )))
-            }
+            other => return Err(DnsError::Invalid(format!(
+                "unsupported TSIG algorithm {other} (use hmac-sha256, hmac-sha384 or hmac-sha512)"
+            ))),
         };
         let name = Name::from_ascii(key_name)
             .map_err(|e| DnsError::Invalid(format!("bad TSIG key name {key_name}: {e}")))?;
@@ -68,7 +68,11 @@ impl Rfc2136 {
     /// Confirms the server answers for the zone.
     pub async fn check_zone(&self, zone: &str) -> Result<()> {
         let reply = self.query(zone, WireType::SOA).await?;
-        if reply.answers.iter().any(|r| r.data.record_type() == WireType::SOA) {
+        if reply
+            .answers
+            .iter()
+            .any(|r| r.data.record_type() == WireType::SOA)
+        {
             Ok(())
         } else {
             Err(DnsError::ZoneNotFound(zone.to_string()))
@@ -90,7 +94,12 @@ impl Rfc2136 {
         };
         let kinds = match kind {
             Some(kind) => vec![kind],
-            None => vec![RecordType::A, RecordType::AAAA, RecordType::CNAME, RecordType::TXT],
+            None => vec![
+                RecordType::A,
+                RecordType::AAAA,
+                RecordType::CNAME,
+                RecordType::TXT,
+            ],
         };
         let wanted = name.trim_end_matches('.').to_ascii_lowercase();
         let mut out = Vec::new();
@@ -109,9 +118,11 @@ impl Rfc2136 {
 
     pub async fn create_record(&self, zone: &str, input: &RecordInput) -> Result<Record> {
         let (zone_name, record) = self.prepare(zone, input)?;
-        let mut set = RecordSet::with_ttl(record.name.clone(), record.data.record_type(), record.ttl);
+        let mut set =
+            RecordSet::with_ttl(record.name.clone(), record.data.record_type(), record.ttl);
         set.insert(record, 0);
-        self.send_update(append(set, zone_name, false, false)).await?;
+        self.send_update(append(set, zone_name, false, false))
+            .await?;
         Ok(record_of(input))
     }
 
@@ -133,7 +144,8 @@ impl Rfc2136 {
         let (zone_name, record) = self.prepare(zone, &old)?;
         let mut set = RecordSet::with_ttl(record.name.clone(), record.data.record_type(), 0);
         set.insert(record, 0);
-        self.send_update(delete_by_rdata(set, zone_name, false)).await
+        self.send_update(delete_by_rdata(set, zone_name, false))
+            .await
     }
 
     fn prepare(&self, zone: &str, input: &RecordInput) -> Result<(Name, DnsRecord)> {
@@ -167,7 +179,10 @@ impl Rfc2136 {
         if reply.signature.is_some() {
             if let Some(mut verifier) = verifier {
                 verifier.verify(&raw).map_err(|e| {
-                    DnsError::Auth(format!("the reply from {} failed TSIG verification: {e}", self.server))
+                    DnsError::Auth(format!(
+                        "the reply from {} failed TSIG verification: {e}",
+                        self.server
+                    ))
                 })?;
             }
         }
@@ -353,13 +368,20 @@ fn type_str(kind: RecordType) -> &'static str {
 }
 
 fn rdata_of(kind: RecordType, content: &str) -> Result<RData> {
-    let bad = |what: &str| DnsError::Invalid(format!("{content} is not a valid {what} record value"));
+    let bad =
+        |what: &str| DnsError::Invalid(format!("{content} is not a valid {what} record value"));
     Ok(match kind {
         RecordType::A => RData::A(A(content.parse::<Ipv4Addr>().map_err(|_| bad("A"))?)),
-        RecordType::AAAA => RData::AAAA(AAAA(content.parse::<Ipv6Addr>().map_err(|_| bad("AAAA"))?)),
+        RecordType::AAAA => {
+            RData::AAAA(AAAA(content.parse::<Ipv6Addr>().map_err(|_| bad("AAAA"))?))
+        }
         RecordType::CNAME => RData::CNAME(CNAME(fqdn_name(content)?)),
         RecordType::TXT => RData::TXT(TXT::new(txt_chunks(content))),
-        RecordType::Other => return Err(DnsError::Invalid("cannot write this record type".to_string())),
+        RecordType::Other => {
+            return Err(DnsError::Invalid(
+                "cannot write this record type".to_string(),
+            ))
+        }
     })
 }
 
@@ -395,14 +417,22 @@ fn convert(record: &DnsRecord) -> Option<Record> {
         ),
         _ => return None,
     };
-    let name = record.name.to_ascii().trim_end_matches('.').to_ascii_lowercase();
+    let name = record
+        .name
+        .to_ascii()
+        .trim_end_matches('.')
+        .to_ascii_lowercase();
     Some(Record {
         id: Some(record_id(kind, &name, &content)),
         zone_id: None,
         name,
         kind,
         content,
-        ttl: if record.ttl == AUTO_TTL { 1 } else { record.ttl },
+        ttl: if record.ttl == AUTO_TTL {
+            1
+        } else {
+            record.ttl
+        },
         proxied: false,
         comment: None,
     })

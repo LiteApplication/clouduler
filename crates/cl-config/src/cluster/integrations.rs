@@ -190,7 +190,10 @@ impl ClusterConfig {
     /// Every zone clouduler publishes into: Cloudflare's, then the other providers'.
     pub fn dns_zone_names(&self) -> Vec<String> {
         let cloudflare = self.cloudflare.iter().flat_map(|c| c.zones.iter().cloned());
-        let others = self.dns.iter().flat_map(|d| d.zones.iter().map(|z| z.name.clone()));
+        let others = self
+            .dns
+            .iter()
+            .flat_map(|d| d.zones.iter().map(|z| z.name.clone()));
         cloudflare.chain(others).collect()
     }
 }

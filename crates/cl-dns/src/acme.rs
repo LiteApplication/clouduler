@@ -11,8 +11,8 @@ use hickory_resolver::Resolver;
 
 use crate::api::{Record, RecordInput, RecordType};
 use crate::client::{DnsClient, ZoneInfo};
-use crate::txt::txt_plain;
 use crate::error::{DnsError, Result};
+use crate::txt::txt_plain;
 
 fn challenge_name(domain: &str) -> String {
     format!("_acme-challenge.{domain}")
@@ -69,7 +69,10 @@ pub async fn await_propagation(
         let records = cf
             .list_records(zone_id, Some(&name), Some(RecordType::TXT))
             .await?;
-        if records.iter().any(|r| txt_plain(&r.content) == expected_value) {
+        if records
+            .iter()
+            .any(|r| txt_plain(&r.content) == expected_value)
+        {
             break;
         }
         if Instant::now() >= deadline {
@@ -88,7 +91,8 @@ async fn await_authoritative(
     expected_value: &str,
     deadline: Instant,
 ) -> Result<()> {
-    let servers = authoritative_servers(&info.name, &info.name_servers, &info.fallback_servers).await?;
+    let servers =
+        authoritative_servers(&info.name, &info.name_servers, &info.fallback_servers).await?;
     let resolver = direct_resolver(&servers)?;
     let poll_interval = Duration::from_secs(2);
 
@@ -304,7 +308,9 @@ mod tests {
             ns: vec![],
             ips: vec![],
         };
-        let err = resolve_servers("liteapp.fr", &[], &[], &fake).await.unwrap_err();
+        let err = resolve_servers("liteapp.fr", &[], &[], &fake)
+            .await
+            .unwrap_err();
         assert!(
             err.to_string()
                 .contains("no nameservers found for liteapp.fr"),
@@ -319,7 +325,9 @@ mod tests {
             ips: vec![("apollo.ns.cloudflare.com", ip("108.162.1.1"))],
         };
         let api = vec!["apollo.ns.cloudflare.com".to_string()];
-        let got = resolve_servers("liteapp.fr", &api, &[], &fake).await.unwrap();
+        let got = resolve_servers("liteapp.fr", &api, &[], &fake)
+            .await
+            .unwrap();
         assert_eq!(got, vec![ip("108.162.1.1")]);
     }
 
@@ -329,7 +337,9 @@ mod tests {
             ns: vec!["dara.ns.cloudflare.com".to_string()],
             ips: vec![("dara.ns.cloudflare.com", ip("108.162.2.2"))],
         };
-        let got = resolve_servers("liteapp.fr", &[], &[], &fake).await.unwrap();
+        let got = resolve_servers("liteapp.fr", &[], &[], &fake)
+            .await
+            .unwrap();
         assert_eq!(got, vec![ip("108.162.2.2")]);
     }
 

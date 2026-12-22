@@ -511,7 +511,8 @@ impl AuthGate {
         if policy.allow_internal && internal {
             return GateOutcome::Allow(None);
         }
-        let visitor = |s: &ProxySessionRecord| policy.forward_headers.then(|| Visitor::from_session(s));
+        let visitor =
+            |s: &ProxySessionRecord| policy.forward_headers.then(|| Visitor::from_session(s));
         if let Some((_, session)) = self.session(req.headers(), COOKIE_NAME, &host).await {
             if permitted(policy, &session.groups) {
                 return GateOutcome::Allow(visitor(&session));
@@ -561,8 +562,13 @@ impl AuthGate {
             Some(name) => {
                 let secret = self.open_secret(name).await.ok_or_else(unavailable)?;
                 Some(
-                    make_forward_jwt(secret.as_bytes(), visitor, &normalize_host(host), now_unix())
-                        .ok_or_else(unavailable)?,
+                    make_forward_jwt(
+                        secret.as_bytes(),
+                        visitor,
+                        &normalize_host(host),
+                        now_unix(),
+                    )
+                    .ok_or_else(unavailable)?,
                 )
             }
             None => None,
@@ -2004,7 +2010,10 @@ mod tests {
         let b64 = base64::engine::general_purpose::URL_SAFE_NO_PAD;
         let mut mac = <Hmac<Sha256> as KeyInit>::new_from_slice(b"s3cret").unwrap();
         mac.update(format!("{}.{}", parts[0], parts[1]).as_bytes());
-        assert_eq!(b64.decode(parts[2]).unwrap(), mac.finalize().into_bytes().to_vec());
+        assert_eq!(
+            b64.decode(parts[2]).unwrap(),
+            mac.finalize().into_bytes().to_vec()
+        );
         let claims: serde_json::Value =
             serde_json::from_slice(&b64.decode(parts[1]).unwrap()).unwrap();
         assert_eq!(claims["preferred_username"], "alice");

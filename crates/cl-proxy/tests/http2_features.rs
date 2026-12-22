@@ -1323,7 +1323,6 @@ async fn an_h2c_route_still_reports_its_protocol_through_version_checks() {
     }
 }
 
-
 /// A raw HTTP/1.1 backend that answers an upgrade with 101 and echoes bytes.
 /// The request head it saw is sent back on the channel.
 async fn spawn_ws_backend() -> (SocketAddr, mpsc::Receiver<String>) {
@@ -1386,7 +1385,10 @@ async fn an_h2_extended_connect_websocket_is_bridged_to_an_http11_upgrade() {
         .await
         .unwrap();
     assert_eq!(resp.status(), StatusCode::OK);
-    assert_eq!(resp.headers().get("sec-websocket-protocol").unwrap(), "chat");
+    assert_eq!(
+        resp.headers().get("sec-websocket-protocol").unwrap(),
+        "chat"
+    );
     assert!(resp.headers().get("sec-websocket-accept").is_none());
     assert!(resp.headers().get("upgrade").is_none());
 
@@ -1430,9 +1432,17 @@ async fn an_h2_websocket_is_refused_when_the_route_disables_websockets() {
 #[tokio::test]
 async fn an_h2_websocket_on_an_unknown_host_or_dotted_path_is_refused() {
     let (backend, _seen) = spawn_ws_backend().await;
-    let proxy = serve(vec![route(Some("/app"), backend, RouteOptions::permissive())]).await;
+    let proxy = serve(vec![route(
+        Some("/app"),
+        backend,
+        RouteOptions::permissive(),
+    )])
+    .await;
     let mut client = h2_client(&proxy).await;
-    let resp = client.send_request(ws_connect("/other", &[])).await.unwrap();
+    let resp = client
+        .send_request(ws_connect("/other", &[]))
+        .await
+        .unwrap();
     assert_eq!(resp.status(), StatusCode::NOT_FOUND);
     let resp = client
         .send_request(ws_connect("/app/../x", &[]))

@@ -1102,12 +1102,15 @@ async fn dns_setup(
                 client.with_webhook(&zone.name, url, secret)
             }
             DnsProviderKind::Rfc2136 => {
-                let (Some(server), Some(key_name)) = (zone.server.as_deref(), zone.key_name.as_deref())
+                let (Some(server), Some(key_name)) =
+                    (zone.server.as_deref(), zone.key_name.as_deref())
                 else {
                     continue;
                 };
                 let algorithm = zone.algorithm.as_deref().unwrap_or("hmac-sha256");
-                if let Err(e) = client.add_rfc2136(&zone.name, server, key_name, algorithm, &secret_or_empty) {
+                if let Err(e) =
+                    client.add_rfc2136(&zone.name, server, key_name, algorithm, &secret_or_empty)
+                {
                     warn!(zone = %zone.name, error = %e, "unusable rfc2136 settings, the zone is skipped for {context}");
                     continue;
                 }
