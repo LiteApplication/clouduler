@@ -18,7 +18,7 @@ use crate::route::wildcard_matches;
 
 /// Idempotent: only the first call has any effect.
 pub fn ensure_crypto_provider() {
-    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+    let _ = rustls::crypto::ring::default_provider().install_default();
 }
 
 fn signing_key_for(key_pem: &str) -> Result<Arc<dyn rustls::sign::SigningKey>> {
@@ -28,7 +28,7 @@ fn signing_key_for(key_pem: &str) -> Result<Arc<dyn rustls::sign::SigningKey>> {
         }
         e => ProxyError::CertParse(e.to_string()),
     })?;
-    rustls::crypto::aws_lc_rs::sign::any_supported_type(&key_der)
+    rustls::crypto::ring::sign::any_supported_type(&key_der)
         .map_err(|e| ProxyError::CertParse(e.to_string()))
 }
 

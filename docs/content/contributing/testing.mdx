@@ -90,7 +90,7 @@ The base image is cached because installing Alpine and docker takes minutes. The
 
 ### The binary has to be musl
 
-The guest is Alpine. A plain glibc build will not start there: the symptom is a VM that boots and then scrolls `Error relocating` on the serial console. `build-binary.sh` picks, in order: `$CLOUDULER_BIN` if you already have a musl binary, `musl-gcc` on `PATH` (`musl-tools` on Debian and Ubuntu, `musl` on Arch), or docker with a small `rust:alpine` image. The musl Rust target alone is not enough because `ring` and `aws-lc-rs` need a C compiler targeting musl.
+The guest is Alpine. A plain glibc build will not start there: the symptom is a VM that boots and then scrolls `Error relocating` on the serial console. `build-binary.sh` picks, in order: `$CLOUDULER_BIN` if you already have a musl binary, `musl-gcc` on `PATH` (`musl-tools` on Debian and Ubuntu, `musl` on Arch), or docker with a small `rust:alpine` image. The musl Rust target alone is not enough because `ring` needs a C compiler targeting musl.
 
 ### Networking
 

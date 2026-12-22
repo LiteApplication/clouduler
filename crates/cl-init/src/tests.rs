@@ -51,7 +51,7 @@ struct Server {
 /// is what this node already holds on disk, `None` for a fresh keyless node.
 async fn serve(config: &ClusterConfig, key: Option<cl_secret::ClusterKey>) -> Server {
     // main does this at startup; tests never run main.
-    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+    let _ = rustls::crypto::ring::default_provider().install_default();
 
     let n1_id = config.node("n1").expect("founding node in config").id;
     let dir = TempDir::new().expect("tempdir");

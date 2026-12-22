@@ -77,7 +77,7 @@ AR_aarch64_unknown_linux_gnu=aarch64-linux-gnu-ar \
 cargo build --release --target aarch64-unknown-linux-gnu -p clouduler
 ```
 
-The result is `target/aarch64-unknown-linux-gnu/release/clouduler`. The C compiler matters because `ring`, `aws-lc-rs` and `mimalloc` (the global allocator) contain C.
+The result is `target/aarch64-unknown-linux-gnu/release/clouduler`. The C compiler matters because `ring` and `mimalloc` (the global allocator) contain C.
 
 :::note glibc floor
 Both release binaries are dynamically linked against glibc and are built on the `ubuntu-26.04` runners, so the floor is the newest GLIBC symbol version the binary needs, not the runner's glibc itself. Check it with `objdump -T clouduler | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1`. The value 2.39 was measured for an aarch64 release built on an earlier runner image and has not been re-measured since. The single-node quick start notes that the binary runs on Debian 13 but not Debian 12 (glibc 2.36). If you need to run on an older system, build from source on that system.

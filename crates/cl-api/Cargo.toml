@@ -51,7 +51,7 @@ rmcp = { version = "3.9", default-features = false, features = ["server", "trans
 
 # Not in the pre-wired list; added here since only cl-api needs them.
 async-stream.workspace = true
-axum-server = { version = "0.7", features = ["tls-rustls"] }
+axum-server = { version = "0.7", features = ["tls-rustls-no-provider"] }
 bollard.workspace = true
 cookie = "0.18"
 humantime.workspace = true
