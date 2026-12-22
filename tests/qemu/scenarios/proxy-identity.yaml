@@ -1,0 +1,27 @@
+# Identity headers belong to the proxy: X-Remote-* sent by a client never
+# reaches the app, on a route with no auth middleware at all, whatever the
+# case of the name.
+name: proxy-identity
+description: client-sent X-Remote-* headers are stripped by the proxy before the app sees them.
+
+nodes:
+  - { name: n1, role: manager, ip: 10.10.0.1 }
+  - { name: n2, role: manager, ip: 10.10.0.2 }
+  - { name: n3, role: manager, ip: 10.10.0.3 }
+
+steps:
+  - wait_quorum: { timeout: 40 }
+  - deploy_stack: { file: stacks/proxy-identity.yaml, name: ident }
+  - wait_running: { stack: ident, service: echo, timeout: 120 }
+  # Sanity: the route works and the app sees no identity without a client header.
+  - assert_http_route: { host: echo.wan.test, contains: "user=[]", timeout: 90 }
+  - assert_http_route:
+      host: echo.wan.test
+      contains: "user=[] groups=[] email=[] jwt=[]"
+      absent: "evil"
+      headers:
+        X-Remote-User: evil
+        x-remote-groups: admins
+        X-REMOTE-EMAIL: evil@example.org
+        X-Remote-Jwt: forged
+      timeout: 30

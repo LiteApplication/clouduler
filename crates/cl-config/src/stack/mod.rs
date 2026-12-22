@@ -407,6 +407,29 @@ web:
             .expect("publish stack matches the qemu cluster");
     }
 
+    /// Every stack the qemu scenarios deploy is at least a valid stack file, so a
+    /// parser change that rejects one is caught here instead of in a VM.
+    #[test]
+    fn every_qemu_scenario_stack_parses() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/qemu/scenarios/stacks");
+        let mut seen = 0;
+        for entry in std::fs::read_dir(&dir).expect("scenario stacks directory") {
+            let path = entry.unwrap().path();
+            if path.extension().is_none_or(|e| e != "yaml") {
+                continue;
+            }
+            let raw = std::fs::read_to_string(&path).unwrap();
+            // Files that are not stacks (a config's payload) have no services.
+            if !raw.contains("services:") {
+                continue;
+            }
+            StackFile::parse(&raw).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            seen += 1;
+        }
+        assert!(seen >= 10, "found only {seen} stacks");
+    }
+
     #[test]
     fn command_accepts_both_forms() {
         let raw = "services:\n  a:\n    image: x\n    command: [\"echo\", \"hi\"]\n";

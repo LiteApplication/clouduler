@@ -1,0 +1,26 @@
+# A tmpfs with its own mode and owner, a service with its own log caps and one
+# that takes the cluster defaults.
+version: "3.8"
+
+networks:
+  cluster: {}
+
+services:
+  scratch:
+    image: alpine:3.20
+    command: ["sh", "-c", "while true; do sleep 5; done"]
+    restart: always
+    networks: [cluster]
+    volumes:
+      - type: tmpfs
+        target: /scratch
+        tmpfs: { size: 16m, mode: "0750", uid: 1000, gid: 1001 }
+    logging:
+      options:
+        max-size: 1m
+        max-file: "2"
+  plain:
+    image: alpine:3.20
+    command: ["sh", "-c", "while true; do sleep 5; done"]
+    restart: always
+    networks: [cluster]

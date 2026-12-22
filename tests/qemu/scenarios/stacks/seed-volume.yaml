@@ -1,0 +1,17 @@
+# A drive volume seeded from the image: nginx's default page lands in the
+# volume at first start, and the volume is never filled again afterwards.
+version: "3.8"
+
+networks:
+  cluster: {}
+
+services:
+  seedweb:
+    image: nginx:1.27-alpine
+    restart: always
+    networks: [cluster]
+    volumes:
+      - type: volume
+        source: fast/seed-html
+        target: /usr/share/nginx/html
+        seed: image

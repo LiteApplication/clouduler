@@ -1,0 +1,62 @@
+# seed: image fills an empty drive volume from the image before the first
+# start, never again on a restart, and the seeded volume (with the operator's
+# own changes) travels with the container when its node fails.
+name: seed-volume
+description: a seeded volume is filled once, survives a restart untouched and keeps its content after failover.
+
+nodes:
+  - { name: n1, role: manager, ip: 10.10.0.1 }
+  - { name: n2, role: manager, ip: 10.10.0.2 }
+  - { name: n3, role: manager, ip: 10.10.0.3 }
+  - { name: n4, role: worker,  ip: 10.10.0.4, drives: { fast: {} } }
+  - { name: n5, role: worker,  ip: 10.10.0.5, drives: { fast: {} } }
+
+drives:
+  fast: { sync_interval: 10s }
+
+failover:
+  probe_interval: 2s
+  fence_timeout: 6s
+  node_timeout: 12s
+
+steps:
+  - wait_quorum: { timeout: 40 }
+  - deploy_stack: { file: stacks/seed-volume.yaml, name: seedvol }
+  - wait_running: { stack: seedvol, service: seedweb, timeout: 120 }
+  - save_service_node: { service: seedweb, save_as: home }
+  - save_other_node: { not: "${home}", among: [n4, n5], save_as: other }
+  # Seeded from the image before the first start.
+  - assert_exec:
+      node: "${home}"
+      cmd: "cx seedweb cat /usr/share/nginx/html/index.html"
+      matches: "Welcome to nginx"
+      timeout: 60
+  - assert_exec:
+      node: "${home}"
+      cmd: "cx seedweb ls -a /usr/share/nginx/html"
+      matches: "clouduler-seed"
+  # The operator's own change: drop the page, add a file.
+  - assert_exec:
+      node: "${home}"
+      cmd: "cx seedweb sh -c 'rm /usr/share/nginx/html/index.html && echo mine > /usr/share/nginx/html/mine.txt && echo done'"
+      matches: "done"
+  # A restart keeps the volume as it is: nothing is copied again.
+  - restart_stack: { name: seedvol }
+  - wait_running: { stack: seedvol, service: seedweb, timeout: 90 }
+  - assert_exec:
+      node: "${home}"
+      cmd: "cx seedweb sh -c 'cat /usr/share/nginx/html/mine.txt; ls /usr/share/nginx/html'"
+      matches: "mine"
+      absent: "index.html"
+      timeout: 60
+  # Let the replica catch up, then lose the node.
+  - sleep: 40
+  - kill_node: "${home}"
+  - assert_rescheduled: { service: seedweb, not_on: "${home}", timeout: 90 }
+  # The other node starts the container from the replicated volume: no reseed.
+  - assert_exec:
+      node: "${other}"
+      cmd: "cx seedweb sh -c 'cat /usr/share/nginx/html/mine.txt; ls /usr/share/nginx/html'"
+      matches: "mine"
+      absent: "index.html"
+      timeout: 90

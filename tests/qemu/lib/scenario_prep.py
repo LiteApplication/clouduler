@@ -224,6 +224,7 @@ def main():
             "failover": failover,
             "secrets": {"key_file": key_file, "generate_if_missing": False},
             **({"proxy": scenario["proxy"]} if scenario.get("proxy") else {}),
+            **({"logging": scenario["logging"]} if scenario.get("logging") else {}),
         }
 
     # Nodes marked `join: true` are left out of the run's *initial* config -

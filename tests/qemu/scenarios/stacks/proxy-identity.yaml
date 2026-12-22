@@ -1,0 +1,25 @@
+# An nginx that answers with the identity headers it was sent, behind a plain
+# route: the proxy must not let a client's X-Remote-* headers through.
+version: "3.8"
+
+networks:
+  cluster: {}
+
+configs:
+  echo-conf:
+    file: echo.conf
+
+services:
+  echo:
+    image: nginx:1.27-alpine
+    restart: always
+    networks: [cluster]
+    configs:
+      - source: echo-conf
+        target: /etc/nginx/conf.d/default.conf
+    x-clouduler:
+      proxy:
+        - host: echo
+          network: wan
+          port: 80
+          tls: false

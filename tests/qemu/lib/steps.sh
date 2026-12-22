@@ -122,6 +122,29 @@ step_kill_service_node() {
   log "killed node running $svc: $node (saved as \$$save)"
 }
 
+# save_service_node: { service: app, save_as: home } - remembers the node running the service.
+step_save_service_node() {
+  local svc save node
+  svc="$(echo "$1" | jq -r '.service')"
+  save="$(echo "$1" | jq -r '.save_as // "home"')"
+  node="$(instances_everywhere | jq -r --arg v "$svc" \
+    '[.[] | select(.id|contains($v)) | select(.state=="running")][0].node // empty')"
+  [[ -n "$node" ]] || die "no running $svc instance found"
+  echo -n "$node" > "$RUN_DIR/var_$save"
+  log "$svc runs on $node (saved as \$$save)"
+}
+
+# save_other_node: { not: "${home}", among: [n4, n5], save_as: other } - the first of `among` that is not `not`.
+step_save_other_node() {
+  local not save node
+  not="$(echo "$1" | jq -r '.not')"
+  save="$(echo "$1" | jq -r '.save_as // "other"')"
+  node="$(echo "$1" | jq -r --arg n "$not" '[.among[] | select(. != $n)][0] // empty')"
+  [[ -n "$node" ]] || die "no node left among the candidates besides $not"
+  echo -n "$node" > "$RUN_DIR/var_$save"
+  log "other node: $node (saved as \$$save)"
+}
+
 step_kill_leader() {
   local save mgr node
   save="$(echo "$1" | jq -r '.save_as // "victim"')"
@@ -479,23 +502,32 @@ _running_nodes() {
 }
 
 # assert_http_route: { host: app.cl.test, path: /, contains: "..." , timeout: 60 }
+# assert_http_route: { host, path: /, contains: "...", absent: "...", headers: { Name: value }, timeout: 60 }
+# `headers` are sent with the request, `absent` must not be in the body.
 step_assert_http_route() {
-  local host path contains timeout
+  local host path contains absent timeout headers
   host="$(echo "$1" | jq -r '.host')"
   path="$(echo "$1" | jq -r '.path // "/"')"
   contains="$(echo "$1" | jq -r '.contains // empty')"
+  absent="$(echo "$1" | jq -r '.absent // empty')"
   timeout="$(echo "$1" | jq -r '.timeout // 60')"
+  headers="$(echo "$1" | jq -c '.headers // {}')"
 
   wait_for "$host$path answered by the proxy" "$timeout" \
-    "_http_route_ok '$host' '$path' '$contains'"
+    "_http_route_ok '$host' '$path' '$contains' '$absent' '$headers'"
   log "$host$path is served through the reverse proxy"
 }
 
 _http_route_ok() {
-  local host="$1" path="$2" contains="$3" node body
+  local host="$1" path="$2" contains="$3" absent="${4:-}" headers="${5:-}" node body
+  local -a hargs=()
+  [[ -n "$headers" ]] || headers='{}'
+  while IFS= read -r h; do
+    [[ -n "$h" ]] && hargs+=(-H "$h")
+  done < <(jq -r 'to_entries[] | "\(.key): \(.value)"' <<<"$headers")
   for node in $(_running_nodes); do
-    body="$(curl -s -m 5 -H "Host: $host" "http://$(host_addr "$node" http_port)$path" 2>/dev/null)" || continue
-    if [[ -z "$contains" || "$body" == *"$contains"* ]]; then
+    body="$(curl -s -m 5 -H "Host: $host" "${hargs[@]}" "http://$(host_addr "$node" http_port)$path" 2>/dev/null)" || continue
+    if [[ -z "$contains" || "$body" == *"$contains"* ]] && [[ -z "$absent" || "$body" != *"$absent"* ]]; then
       return 0
     fi
   done
@@ -697,6 +729,7 @@ step_assert_router() {
 # remove_stack: { name: ctn-router } / stop_stack / start_stack
 step_remove_stack() { cli stack remove "$(echo "$1" | jq -r '.name')" --via "$(any_manager)" >/dev/null || die "stack remove failed"; log "removed stack"; }
 step_stop_stack()   { cli stack stop "$(echo "$1" | jq -r '.name')" --via "$(any_manager)" >/dev/null || die "stack stop failed"; log "stopped stack"; }
+step_restart_stack() { cli stack restart "$(echo "$1" | jq -r '.name')" --via "$(any_manager)" >/dev/null || die "stack restart failed"; log "restarted stack"; }
 step_start_stack()  { cli stack start "$(echo "$1" | jq -r '.name')" --via "$(any_manager)" >/dev/null || die "stack start failed"; log "started stack"; }
 
 # remove_networks: ["ctn", "narrow"] - drops those networks from the live cluster config.
