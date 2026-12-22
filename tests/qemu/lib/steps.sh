@@ -691,7 +691,9 @@ step_assert_exec() {
   timeout="$(echo "$1" | jq -r '.timeout // 60')"
   local deadline=$(( SECONDS + timeout )) out=""
   while (( SECONDS < deadline )); do
-    out="$(guest_exec "$node" "$_GUEST_PRELUDE$cmd")"
+    # A command that exits non-zero while the thing it checks is not there yet
+    # (a grep that finds nothing) must not end the run under set -e.
+    out="$(guest_exec "$node" "$_GUEST_PRELUDE$cmd")" || true
     if [[ -z "$matches" ]] || grep -Eq -- "$matches" <<<"$out"; then
       if [[ -z "$absent" ]] || ! grep -Eq -- "$absent" <<<"$out"; then
         log "$node: ok (${matches:+matches /$matches/}${absent:+ absent /$absent/})"
