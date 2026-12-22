@@ -735,7 +735,7 @@ async fn watch_volume_mounts(
             let Some(stack) = state.stacks.get(&assignment.instance.stack) else {
                 continue;
             };
-            let Ok(file) = cl_config::StackFile::parse(&stack.spec) else {
+            let Ok(file) = cl_config::StackFile::parse_shared(&stack.spec) else {
                 continue;
             };
             let Some(service) = file.services.get(&assignment.instance.service) else {
@@ -829,7 +829,7 @@ impl SyncHooks for ActionHooks {
                 let Some(stack) = state.stacks.get(&id.stack) else {
                     continue;
                 };
-                let Ok(file) = cl_config::StackFile::parse(&stack.spec) else {
+                let Ok(file) = cl_config::StackFile::parse_shared(&stack.spec) else {
                     continue;
                 };
                 let Some(svc) = file.services.get(&id.service) else {
@@ -909,7 +909,7 @@ impl DriveIntervals {
                 if entry.0 != stack.revision {
                     *entry = (
                         stack.revision,
-                        cl_config::StackFile::parse(&stack.spec).ok().map(Arc::new),
+                        cl_config::StackFile::parse_shared(&stack.spec).ok(),
                     );
                 }
                 Some((name.clone(), entry.1.clone()?))

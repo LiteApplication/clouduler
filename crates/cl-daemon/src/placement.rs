@@ -49,7 +49,7 @@ pub fn instance_addresses(
     // the one it holds on its first managed network.
     if !cfg.managed_networks().is_empty() {
         for (name, stack) in &state.stacks {
-            let Ok(file) = StackFile::parse(&stack.spec) else {
+            let Ok(file) = StackFile::parse_shared(&stack.spec) else {
                 continue;
             };
             if overlay_network_name(&file, cfg).is_some() {
@@ -91,7 +91,7 @@ pub fn managed_addresses(
         return out;
     };
     for (name, stack) in &state.stacks {
-        let Ok(file) = StackFile::parse(&stack.spec) else {
+        let Ok(file) = StackFile::parse_shared(&stack.spec) else {
             continue;
         };
         for assignment in state.assignments.values() {
@@ -117,7 +117,7 @@ pub fn service_placements(state: &ClusterState, cfg: &ClusterConfig) -> Vec<Serv
     let mut out = Vec::new();
 
     for (name, stack) in &state.stacks {
-        let Ok(file) = StackFile::parse(&stack.spec) else {
+        let Ok(file) = StackFile::parse_shared(&stack.spec) else {
             continue;
         };
         for (service, spec) in &file.services {
@@ -153,7 +153,7 @@ fn networks_by_stack(state: &ClusterState, cfg: &ClusterConfig) -> Vec<(String, 
         .stacks
         .iter()
         .filter_map(|(name, stack)| {
-            let file = StackFile::parse(&stack.spec).ok()?;
+            let file = StackFile::parse_shared(&stack.spec).ok()?;
             let network = overlay_network_name(&file, cfg)?;
             Some((overlay_name(name, network), name.clone()))
         })

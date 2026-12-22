@@ -290,16 +290,42 @@ impl StackFile {
     /// Parse without any cluster cross-checks, so a stack file can be linted
     /// on its own. Use `validate` for the full check against a cluster.
     ///
-    /// Successful parses are memoised by exact text: reconcile loops re-parse
-    /// every stored stack each pass, which cost more than cloning (and delayed
-    /// the proxy's first routes after restart). Failures are not cached.
-    pub fn parse(raw: &str) -> Result<Self> {
-        static CACHE: parking_lot::Mutex<Option<std::collections::HashMap<String, StackFile>>> =
-            parking_lot::Mutex::new(None);
-        const CAPACITY: usize = 256;
+    /// Like [`Self::parse`] but returns the shared memoised parse, without
+    /// deep-cloning it. Reconcile loops re-read every stored stack each pass,
+    /// which cost more than the lookup (and delayed the proxy's first routes
+    /// after restart). Memoised by exact text; failures are not cached.
+    pub fn parse_shared(raw: &str) -> Result<std::sync::Arc<Self>> {
+        use std::collections::HashMap;
+        use std::sync::Arc;
 
-        if let Some(hit) = CACHE.lock().as_ref().and_then(|cache| cache.get(raw)) {
-            return Ok(hit.clone());
+        /// Two generations: a lookup that hits the old one promotes the entry,
+        /// so specs no longer stored age out after two rotations.
+        #[derive(Default)]
+        struct Cache {
+            current: HashMap<String, Arc<StackFile>>,
+            previous: HashMap<String, Arc<StackFile>>,
+        }
+        static CACHE: parking_lot::Mutex<Option<Cache>> = parking_lot::Mutex::new(None);
+        const CAPACITY: usize = 512;
+
+        fn insert(cache: &mut Cache, raw: &str, stack: Arc<StackFile>) {
+            if cache.current.len() >= CAPACITY {
+                cache.previous = std::mem::take(&mut cache.current);
+            }
+            cache.current.insert(raw.to_string(), stack);
+        }
+
+        {
+            let mut guard = CACHE.lock();
+            if let Some(cache) = guard.as_mut() {
+                if let Some(hit) = cache.current.get(raw) {
+                    return Ok(hit.clone());
+                }
+                if let Some(hit) = cache.previous.remove(raw) {
+                    insert(cache, raw, hit.clone());
+                    return Ok(hit);
+                }
+            }
         }
 
         let stack: StackFile = serde_yaml::from_str(raw).map_err(|source| ConfigError::Parse {
@@ -307,16 +333,15 @@ impl StackFile {
             source,
         })?;
         stack.validate_syntax()?;
+        let stack = Arc::new(stack);
 
-        let mut guard = CACHE.lock();
-        let cache = guard.get_or_insert_with(Default::default);
-        if cache.len() >= CAPACITY {
-            // Stale specs are never revisited, so wholesale clearing is
-            // enough to keep this bounded.
-            cache.clear();
-        }
-        cache.insert(raw.to_string(), stack.clone());
+        insert(CACHE.lock().get_or_insert_with(Default::default), raw, stack.clone());
         Ok(stack)
+    }
+
+    /// Owned copy of [`Self::parse_shared`], for callers that mutate the result.
+    pub fn parse(raw: &str) -> Result<Self> {
+        Self::parse_shared(raw).map(|shared| (*shared).clone())
     }
 }
 

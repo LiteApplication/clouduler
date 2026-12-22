@@ -13,7 +13,7 @@ pub fn unmet_dependency(state: &ClusterState, instance: &InstanceId) -> Option<S
         return None;
     }
     let stack = state.stacks.get(&instance.stack)?;
-    let file = StackFile::parse(&stack.spec).ok()?;
+    let file = StackFile::parse_shared(&stack.spec).ok()?;
     let service = file.services.get(&instance.service)?;
     service
         .depends_on

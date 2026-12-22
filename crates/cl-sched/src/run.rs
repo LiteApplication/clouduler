@@ -550,7 +550,7 @@ impl Scheduler {
             let Some(stack) = state.stacks.get(&instance.stack) else {
                 continue;
             };
-            let Ok(file) = StackFile::parse(&stack.spec) else {
+            let Ok(file) = StackFile::parse_shared(&stack.spec) else {
                 continue;
             };
             let Some(service) = file.services.get(&instance.service) else {
@@ -714,7 +714,7 @@ impl Scheduler {
             let Some(stack) = state.stacks.get(&instance.stack) else {
                 continue;
             };
-            let Ok(file) = StackFile::parse(&stack.spec) else {
+            let Ok(file) = StackFile::parse_shared(&stack.spec) else {
                 // Cannot tell what the stack wants, so do not guess.
                 known = false;
                 break;
@@ -1123,7 +1123,7 @@ impl Scheduler {
             let Some(stack) = state.stacks.get(&instance.stack) else {
                 continue;
             };
-            let file = match StackFile::parse(&stack.spec) {
+            let file = match StackFile::parse_shared(&stack.spec) {
                 Ok(file) => file,
                 Err(e) => {
                     warn!(stack = %instance.stack, error = %e, "stored stack does not parse");
@@ -1567,7 +1567,7 @@ pub fn exposed_allowed_hosts(state: &ClusterState, file: &StackFile) -> BTreeSet
     }
     let mut out = BTreeSet::new();
     for stack in state.stacks.values() {
-        let Ok(other) = StackFile::parse(&stack.spec) else {
+        let Ok(other) = StackFile::parse_shared(&stack.spec) else {
             continue;
         };
         for service in other.services.values() {
@@ -1606,7 +1606,7 @@ pub fn held_by_paused_drive(
         return None;
     }
     let instance = &assignment.instance;
-    let file = StackFile::parse(&state.stacks.get(&instance.stack)?.spec).ok()?;
+    let file = StackFile::parse_shared(&state.stacks.get(&instance.stack)?.spec).ok()?;
     let service = file.services.get(&instance.service)?;
     service
         .volumes
@@ -1625,7 +1625,7 @@ pub fn volume_requests(state: &ClusterState, live: &ClusterConfig) -> Vec<Reques
         let Some(stack) = state.stacks.get(&instance.stack) else {
             continue;
         };
-        let Ok(file) = StackFile::parse(&stack.spec) else {
+        let Ok(file) = StackFile::parse_shared(&stack.spec) else {
             continue;
         };
         let Some(service) = file.services.get(&instance.service) else {
@@ -1832,7 +1832,7 @@ pub fn stack_priorities(state: &ClusterState) -> reconcile::Priorities {
         .stacks
         .iter()
         .filter_map(|(name, stack)| {
-            let own = StackFile::parse(&stack.spec).ok()?.priority();
+            let own = StackFile::parse_shared(&stack.spec).ok()?.priority();
             Some((name.clone(), state.effective_priority(name, own)))
         })
         .collect()
@@ -1854,7 +1854,7 @@ pub fn desired_instances(
         if !state.emergency_allows(name) {
             continue;
         }
-        match StackFile::parse(&stack.spec) {
+        match StackFile::parse_shared(&stack.spec) {
             Ok(file) => desired.extend(plan::expand(
                 name,
                 &file,
@@ -1882,7 +1882,7 @@ pub fn with_container_routers(
     // network -> (stack, service) of every client
     let mut clients: BTreeMap<String, BTreeSet<(String, String)>> = BTreeMap::new();
     for (name, stack) in &state.stacks {
-        let Ok(file) = StackFile::parse(&stack.spec) else {
+        let Ok(file) = StackFile::parse_shared(&stack.spec) else {
             continue;
         };
         for service in file.services.keys() {

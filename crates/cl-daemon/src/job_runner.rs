@@ -49,7 +49,7 @@ fn scheduled_in(
         if respect_emergency && !state.emergency_allows(name) {
             continue;
         }
-        let Ok(file) = StackFile::parse(&stack.spec) else {
+        let Ok(file) = StackFile::parse_shared(&stack.spec) else {
             continue;
         };
         for (service, svc) in &file.services {
@@ -115,7 +115,7 @@ pub(crate) fn leader_requests(state: &ClusterState, now: i64) -> Vec<Request> {
                 && state
                     .stacks
                     .get(stack)
-                    .is_some_and(|s| StackFile::parse(&s.spec).is_ok())
+                    .is_some_and(|s| StackFile::parse_shared(&s.spec).is_ok())
             {
                 out.push(Request::RemoveJob {
                     stack: stack.to_string(),

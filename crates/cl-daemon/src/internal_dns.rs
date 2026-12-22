@@ -366,7 +366,7 @@ fn nat_clients(state: &ClusterState, cfg: &ClusterConfig) -> BTreeSet<IpAddr> {
         .stacks
         .iter()
         .filter_map(|(name, stack)| {
-            let file = cl_config::StackFile::parse(&stack.spec).ok()?;
+            let file = cl_config::StackFile::parse_shared(&stack.spec).ok()?;
             file.networks
                 .keys()
                 .any(|n| {

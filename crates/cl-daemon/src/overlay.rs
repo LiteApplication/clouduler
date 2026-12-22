@@ -191,7 +191,7 @@ pub fn managed_wants(
         return out;
     }
     for (name, stack) in &state.stacks {
-        let Ok(file) = StackFile::parse(&stack.spec) else {
+        let Ok(file) = StackFile::parse_shared(&stack.spec) else {
             continue;
         };
         for assignment in state.assignments.values() {
@@ -300,7 +300,7 @@ pub fn container_members(
         }
     }
     for (stack, stack_state) in &state.stacks {
-        let Ok(file) = StackFile::parse(&stack_state.spec) else {
+        let Ok(file) = StackFile::parse_shared(&stack_state.spec) else {
             continue;
         };
         for service in file.services.keys() {
@@ -409,7 +409,7 @@ impl Context_ {
         let mut requested: BTreeMap<String, ipnet::Ipv4Net> = BTreeMap::new();
 
         for (name, stack) in &state.stacks {
-            let Ok(file) = StackFile::parse(&stack.spec) else {
+            let Ok(file) = StackFile::parse_shared(&stack.spec) else {
                 continue;
             };
             // Matches how the scheduler picks a network for a container.

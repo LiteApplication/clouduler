@@ -115,7 +115,7 @@ fn overlays_on_network(cfg: &ClusterConfig, state: &ClusterState, network: &str)
         .stacks
         .iter()
         .filter_map(|(name, stack)| {
-            let file = StackFile::parse(&stack.spec).ok()?;
+            let file = StackFile::parse_shared(&stack.spec).ok()?;
             (overlay_network_name(&file, cfg)? == network).then(|| overlay_name(name, network))
         })
         .collect()

@@ -78,7 +78,7 @@ pub fn restricted_stacks(
     state.cluster_config.as_ref()?;
     let mut declared = Vec::new();
     for (name, stack) in &state.stacks {
-        let file = StackFile::parse(&stack.spec).ok()?;
+        let file = StackFile::parse_shared(&stack.spec).ok()?;
         let networks: BTreeMap<String, Vec<AllowedTarget>> = file
             .networks
             .iter()

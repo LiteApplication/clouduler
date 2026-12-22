@@ -236,7 +236,7 @@ pub(crate) fn bridge_peer_ports(
 ) -> Vec<(Protocol, u16)> {
     let mut out = std::collections::BTreeSet::new();
     for (stack, desired) in &state.stacks {
-        let Ok(file) = cl_config::StackFile::parse(&desired.spec) else {
+        let Ok(file) = cl_config::StackFile::parse_shared(&desired.spec) else {
             continue;
         };
         for (service, spec) in &file.services {

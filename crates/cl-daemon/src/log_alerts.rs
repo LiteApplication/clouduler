@@ -359,10 +359,10 @@ pub async fn run(cluster: Arc<ClusterNode>, docker: cl_docker::DockerHandle, nod
         let stacks = &snapshot.stacks;
         // Nothing declares log rules: skip the docker call entirely.
         let mut wanted: HashMap<String, (Target, Vec<LogRule>)> = HashMap::new();
-        let parsed: HashMap<&String, StackFile> = stacks
+        let parsed: HashMap<&String, std::sync::Arc<StackFile>> = stacks
             .iter()
             .filter(|(_, s)| s.spec.contains("logs"))
-            .filter_map(|(n, s)| StackFile::parse(&s.spec).ok().map(|f| (n, f)))
+            .filter_map(|(n, s)| StackFile::parse_shared(&s.spec).ok().map(|f| (n, f)))
             .collect();
         if !parsed.is_empty() {
             let containers = match docker.list_managed().await {
