@@ -44,6 +44,7 @@ const cluster: ClusterState = {
 const clusterConfig: ClusterConfig = {
   auth: { api_keys: true, session_ttl: '12h', oidc: null },
   backup: null,
+  dns: null,
   mcp: { enabled: true },
   cluster: { name: 'test' },
   data_dir: '/var/lib/clouduler',

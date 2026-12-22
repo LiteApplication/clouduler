@@ -84,11 +84,11 @@ export const CONFIG_PAGES: ConfigPage[] = [
   },
   {
     slug: 'cloudflare',
-    label: 'Cloudflare DNS',
+    label: 'DNS',
     icon: 'certificate',
     blurb: 'Keeps DNS records in sync with your zones.',
     group: 'Network & Access',
-    keys: ['cloudflare'],
+    keys: ['cloudflare', 'dns'],
     Component: CloudflareSection,
   },
   {

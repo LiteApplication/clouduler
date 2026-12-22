@@ -49,6 +49,7 @@ import type {
   RememberedIp,
   SelfUpdateLatest,
   SelfUpdateReleases,
+  DnsZoneSecretStatus,
   OidcClientSecretStatus,
   RebalanceResponse,
   RedirectRule,
@@ -417,6 +418,12 @@ export const api = {
   // cloudflare: the token is write-only, so there is no getter for its value
   cloudflareToken: () => get<CloudflareTokenStatus>('/api/cloudflare/token'),
   setCloudflareToken: (token: string) => put<void>('/api/cloudflare/token', { token }),
+
+  // dns zones on other providers: one write-only secret per zone (token or TSIG key)
+  dnsZoneSecret: (zone: string) =>
+    get<DnsZoneSecretStatus>(`/api/dns/zones/${encodeURIComponent(zone)}/secret`),
+  setDnsZoneSecret: (zone: string, secret: string) =>
+    put<void>(`/api/dns/zones/${encodeURIComponent(zone)}/secret`, { secret }),
 
   // oidc: the client secret is write-only, same reasoning as the cloudflare token
   oidcClientSecret: () => get<OidcClientSecretStatus>('/api/oidc/client-secret'),

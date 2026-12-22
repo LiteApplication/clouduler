@@ -34,6 +34,7 @@ import type {
   ClusterStatus,
   Connectivity,
   CloudflareTokenStatus,
+  DnsZoneSecretStatus,
   DriveStatus,
   CertificateState,
   DnsRecordState,
@@ -55,6 +56,7 @@ const state: ClusterState = shapes.state as unknown as ClusterState;
 const identity: Identity = shapes.identity as Identity;
 const config: ClusterConfig = shapes.clusterConfig as unknown as ClusterConfig;
 const cloudflare: CloudflareTokenStatus = shapes.cloudflareTokenStatus;
+const dnsZoneSecret: DnsZoneSecretStatus = shapes.dnsZoneSecretStatus;
 const oidcSecret: OidcClientSecretStatus = shapes.oidcClientSecretStatus;
 const clusterKey: ClusterKeyStatus = shapes.clusterKeyStatus;
 const drives: DriveStatus[] = shapes.drives as unknown as DriveStatus[];
@@ -74,6 +76,7 @@ const READ_BY_UI: Record<string, [object, string[]]> = {
   status: [status, ['has_quorum', 'leader', 'managers_total', 'managers_reachable', 'version', 'state_version']],
   identity: [identity, ['subject', 'role']],
   cloudflareTokenStatus: [cloudflare, ['configured']],
+  dnsZoneSecretStatus: [dnsZoneSecret, ['configured']],
   oidcClientSecretStatus: [oidcSecret, ['configured']],
   clusterKeyStatus: [clusterKey, ['fingerprint', 'held']],
   state: [state, ['nodes', 'stacks', 'assignments', 'unreachable', 'version', 'served']],

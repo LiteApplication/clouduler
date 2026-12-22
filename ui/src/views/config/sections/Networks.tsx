@@ -401,7 +401,7 @@ function NetworkForm({
           {(net.type === 'internal' || net.type === 'private') && (
             <CheckboxField
               id={`net-${name}-publish-dns`}
-              label="Publish to DNS provider (Cloudflare)"
+              label="Publish to DNS"
               value={net.publish_dns ?? true}
               onChange={(v) => updateNetwork(name, { publish_dns: v ? undefined : false })}
               configKey={`networks.${name}.publish_dns`}

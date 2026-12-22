@@ -102,6 +102,7 @@ export interface MockDb {
   gitBackupCommits: GitBackupCommit[];
   gitWebhookSecretSet: boolean;
   cloudflareTokenSet: boolean;
+  dnsZoneSecrets: Record<string, boolean>;
   oidcSecretSet: boolean;
   proxyAuthSecretSet: boolean;
   clusterKey: ClusterKeyStatus;

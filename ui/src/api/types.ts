@@ -29,6 +29,9 @@ import type { ContainerDns } from './generated/ContainerDns';
 import type { ContainerNetwork } from './generated/ContainerNetwork';
 import type { ContainerOpenPort } from './generated/ContainerOpenPort';
 import type { DesiredState } from './generated/DesiredState';
+import type { DnsConfig } from './generated/DnsConfig';
+import type { DnsProviderKind } from './generated/DnsProviderKind';
+import type { DnsZoneConfig } from './generated/DnsZoneConfig';
 import type { DiscordNotify } from './generated/DiscordNotify';
 import type { DiscordNotifyLevels } from './generated/DiscordNotifyLevels';
 import type { DiscordStyle } from './generated/DiscordStyle';
@@ -106,6 +109,9 @@ export type {
   ContainerNetwork,
   ContainerOpenPort,
   DesiredState,
+  DnsConfig,
+  DnsProviderKind,
+  DnsZoneConfig,
   DiscordNotify,
   DiscordNotifyLevels,
   DiscordStyle,
@@ -1000,6 +1006,11 @@ export interface CloudflareTokenStatus {
   configured: boolean;
 }
 
+/** GET /api/dns/zones/{zone}/secret. The value itself is never returned. */
+export interface DnsZoneSecretStatus {
+  configured: boolean;
+}
+
 /** GET /api/oidc/client-secret. The secret value itself is never returned. */
 export interface OidcClientSecretStatus {
   configured: boolean;
@@ -1060,6 +1071,8 @@ export interface ClusterConfig {
   secrets: SecretsConfig;
   auth: AuthConfig;
   cloudflare: CloudflareConfig | null;
+  /** Zones served by deSEC, RFC 2136 or a webhook. Null = none. */
+  dns: DnsConfig | null;
   proxy: ProxyConfig;
   self_update: SelfUpdateConfig | null;
   backup: GitBackupConfig | null;

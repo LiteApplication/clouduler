@@ -1158,6 +1158,12 @@ export function buildHttpRoutes(): HttpRoute[] {
     route('PUT', '/api/cloudflare/token', ({ db }) => {
       db.cloudflareTokenSet = true;
     }),
+    route('GET', '/api/dns/zones/:zone/secret', ({ db, params }) => ({
+      configured: !!db.dnsZoneSecrets[params.zone.toLowerCase()],
+    })),
+    route('PUT', '/api/dns/zones/:zone/secret', ({ db, params }) => {
+      db.dnsZoneSecrets[params.zone.toLowerCase()] = true;
+    }),
     route('GET', '/api/oidc/client-secret', ({ db }) => ({ configured: db.oidcSecretSet })),
     route('PUT', '/api/oidc/client-secret', ({ db }) => {
       db.oidcSecretSet = true;

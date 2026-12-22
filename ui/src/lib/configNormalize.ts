@@ -85,6 +85,17 @@ export function normalizeConfig(cfg: ClusterConfig): ClusterConfig {
         : null,
     },
     cloudflare: cfg.cloudflare ? { ...cfg.cloudflare } : null,
+    dns: cfg.dns
+      ? {
+          zones: cfg.dns.zones.map((z) => ({
+            ...z,
+            server: nullable(z.server),
+            key_name: nullable(z.key_name),
+            algorithm: nullable(z.algorithm),
+            url: nullable(z.url),
+          })),
+        }
+      : null,
     terraform: cfg.terraform ? { ...cfg.terraform } : null,
     proxy: {
       ...cfg.proxy,
