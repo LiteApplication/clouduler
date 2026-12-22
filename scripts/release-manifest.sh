@@ -156,6 +156,10 @@ names = []
 for root, dirs, files in os.walk(dist):
     dirs.sort()
     for f in files:
+        # No source maps; woff2 only (every supported browser picks woff2
+        # from the @fontsource src list, the .woff fallback is never fetched).
+        if f.endswith((".map", ".woff")):
+            continue
         p = os.path.join(root, f)
         names.append(os.path.relpath(p, dist).replace(os.sep, "/"))
 with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:

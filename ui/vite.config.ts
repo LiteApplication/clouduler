@@ -25,7 +25,8 @@ export default defineConfig(({ mode }) => ({
       : {
           outDir: 'dist',
           emptyOutDir: true,
-          sourcemap: true,
+          // Source maps are ~5 MB of the release zip and unused in production.
+          sourcemap: false,
         },
   server: {
     proxy: {
