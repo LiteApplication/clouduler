@@ -4,6 +4,9 @@
 name: scheduled-job
 description: scheduled job containers run on the next tick, finish, and are kept exited with their exit code.
 
+# Lets the steps run commands inside the guests.
+guest_probe: exec-probe.sh
+
 nodes:
   - { name: n1, role: manager, ip: 10.10.0.1 }
   - { name: n2, role: manager, ip: 10.10.0.2 }

@@ -3,6 +3,9 @@
 name: tmpfs-logging
 description: tmpfs mode and owner apply, log caps from the service and the cluster default are set on the container.
 
+# Lets the steps run commands inside the guests.
+guest_probe: exec-probe.sh
+
 nodes:
   - { name: n1, role: manager, ip: 10.10.0.1 }
   - { name: n2, role: manager, ip: 10.10.0.2 }
