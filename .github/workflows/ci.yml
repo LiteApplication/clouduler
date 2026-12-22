@@ -32,6 +32,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - uses: mozilla-actions/sccache-action@v0.0.7
       - run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: release changelog script
+        run: scripts/test-changelog.sh
       # The generated typescript bindings (ui/src/api/generated) are committed;
       # fail when they no longer match the rust types.
       - name: typescript bindings are up to date

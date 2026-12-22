@@ -368,12 +368,24 @@ jobs:
           rm -f "$RUNNER_TEMP/minisign.key"
           ls -l dist
 
+      # The tag annotation holds the changelog written by release.sh; a tag
+      # without one (older releases) gets GitHub's generated notes instead.
+      - name: read the release message
+        if: github.ref_type == 'tag'
+        run: |
+          git fetch --force origin "+refs/tags/$GITHUB_REF_NAME:refs/tags/$GITHUB_REF_NAME"
+          git tag -l --format='%(contents:body)' "$GITHUB_REF_NAME" > "$RUNNER_TEMP/release-notes.md"
+          if [ -s "$RUNNER_TEMP/release-notes.md" ]; then
+            echo "NOTES_FILE=$RUNNER_TEMP/release-notes.md" >> "$GITHUB_ENV"
+          fi
+
       - name: create the release
         if: github.ref_type == 'tag'
         uses: softprops/action-gh-release@v2
         with:
           files: dist/*
-          generate_release_notes: true
+          body_path: ${{ env.NOTES_FILE }}
+          generate_release_notes: ${{ env.NOTES_FILE == '' }}
 
       - name: create the pre-release
         if: github.ref_type == 'branch'

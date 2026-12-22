@@ -207,6 +207,12 @@ if [ "$UI_CHANGED" = 0 ]; then echo "  ui: ${UI_OLD}"; fi
 echo "Backend changed: $([ "$BACKEND_CHANGED" = 1 ] && echo "yes" || echo "no (version bump only)"), new binaries are always built"
 echo "Ui changed:      $([ "$UI_CHANGED" = 1 ] && echo "yes, new ui zip" || echo "no, the release reuses the previous ui zip")"
 
+# The release message: the commits since the last release. It is the tag annotation, which the
+# release workflow publishes as the release body (and the update pages show).
+CHANGELOG="$(scripts/changelog.sh "$LAST_TAG" HEAD)"
+echo "Changelog:"
+if [ -n "$CHANGELOG" ]; then sed 's/^/  /' <<< "$CHANGELOG"; else echo "  (no commits)"; fi
+
 if [ "$DRY_RUN" = 1 ]; then
     echo "Dry run: nothing modified."
     exit 0
@@ -269,7 +275,7 @@ fi
 git add Cargo.toml crates/*/Cargo.toml ui/package.json Cargo.lock ui/package-lock.json ui/src/api/__fixtures__/api-shapes.json ui/src/api/generated
 
 git commit -m "release: v${VERSION}"
-git tag -a "v${VERSION}" -m "v${VERSION}"
+git tag -a "v${VERSION}" -m "v${VERSION}" -m "$CHANGELOG"
 
 git push origin HEAD
 git push origin "v${VERSION}"
