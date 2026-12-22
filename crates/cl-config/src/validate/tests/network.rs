@@ -322,7 +322,7 @@ fn network_domain_must_be_covered_by_a_zone() {
     let err = parse(&[("zones: [example.com]", "zones: [other.com]")]).unwrap_err();
     assert!(err
         .to_string()
-        .contains("not covered by any configured cloudflare zone"));
+        .contains("not covered by any configured dns zone"));
 }
 
 #[test]

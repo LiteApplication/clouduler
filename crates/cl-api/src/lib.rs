@@ -4,6 +4,7 @@ pub mod alerts;
 pub mod auth;
 pub mod auto_update;
 pub mod cloudflare;
+pub mod dns;
 pub mod container_router;
 pub mod docker_stats;
 pub mod drive_recovery;

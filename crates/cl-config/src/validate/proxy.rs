@@ -1,4 +1,6 @@
-use crate::cluster::{ClusterConfig, NetworkKind, ProxyAuthConfig};
+use crate::cluster::{
+    ClusterConfig, DnsConfig, DnsProviderKind, NetworkKind, ProxyAuthConfig,
+};
 use crate::error::{ConfigError, Result};
 use crate::names::is_within;
 
@@ -9,10 +11,10 @@ impl ClusterConfig {
         }
         check_dns_server(self)?;
         check_listen_ports(self)?;
-        if self.proxy.acme.enabled && self.cloudflare.is_none() {
+        if self.proxy.acme.enabled && self.cloudflare.is_none() && self.dns.is_none() {
             return Err(ConfigError::invalid(
                 "proxy.acme.enabled",
-                "certificate issuance is DNS-01 only, so it needs a cloudflare section",
+                "certificate issuance is DNS-01 only, so it needs a cloudflare or dns section",
             ));
         }
         if let Some(auth) = &self.proxy.auth {
@@ -22,14 +24,20 @@ impl ClusterConfig {
     }
 
     pub(super) fn validate_cloudflare(&self) -> Result<()> {
-        let Some(cf) = &self.cloudflare else {
+        if let Some(cf) = &self.cloudflare {
+            if cf.zones.is_empty() {
+                return Err(ConfigError::invalid(
+                    "cloudflare.zones",
+                    "list at least one zone clouduler may write to",
+                ));
+            }
+        }
+        if let Some(dns) = &self.dns {
+            check_dns_zones(self, dns)?;
+        }
+        let zones = self.dns_zone_names();
+        if zones.is_empty() {
             return Ok(());
-        };
-        if cf.zones.is_empty() {
-            return Err(ConfigError::invalid(
-                "cloudflare.zones",
-                "list at least one zone clouduler may write to",
-            ));
         }
         // Every network domain must sit under a zone or its records cannot be written.
         for (name, net) in &self.networks {
@@ -37,23 +45,145 @@ impl ClusterConfig {
                 continue;
             }
             if let Some(domain) = &net.domain {
-                if !cf.zones.iter().any(|z| is_within(domain, z)) {
+                if !zones.iter().any(|z| is_within(domain, z)) {
                     return Err(ConfigError::invalid(
                         format!("networks.{name}.domain"),
-                        format!("{domain} is not covered by any configured cloudflare zone"),
+                        format!("{domain} is not covered by any configured dns zone"),
                     ));
                 }
             }
         }
         let web = self.web_fqdn();
-        if !cf.zones.iter().any(|z| is_within(&web, z)) {
+        if !zones.iter().any(|z| is_within(&web, z)) {
             return Err(ConfigError::invalid(
                 "web.address",
-                format!("{web} is not covered by any configured cloudflare zone"),
+                format!("{web} is not covered by any configured dns zone"),
             ));
         }
         Ok(())
     }
+}
+
+/// The `dns` section: well formed zones, each with exactly the settings its provider takes.
+fn check_dns_zones(cfg: &ClusterConfig, dns: &DnsConfig) -> Result<()> {
+    if dns.zones.is_empty() {
+        return Err(ConfigError::invalid(
+            "dns.zones",
+            "list at least one zone, or remove the dns section",
+        ));
+    }
+    let cloudflare: Vec<String> = cfg
+        .cloudflare
+        .iter()
+        .flat_map(|c| c.zones.iter().map(|z| z.to_ascii_lowercase()))
+        .collect();
+    for (i, zone) in dns.zones.iter().enumerate() {
+        let at = format!("dns.zones[{i}]");
+        let name = zone.name.to_ascii_lowercase();
+        if !is_zone_name(&name) {
+            return Err(ConfigError::invalid(
+                format!("{at}.name"),
+                format!("{} is not a domain name", zone.name),
+            ));
+        }
+        if cloudflare.contains(&name) || dns.zones[..i].iter().any(|z| z.name.eq_ignore_ascii_case(&name)) {
+            return Err(ConfigError::invalid(
+                format!("{at}.name"),
+                format!("{name} is already served by another provider"),
+            ));
+        }
+        let unexpected = |field: &str, set: bool| -> Result<()> {
+            if set {
+                Err(ConfigError::invalid(
+                    format!("{at}.{field}"),
+                    format!("{field} does not apply to {}", zone.provider.as_str()),
+                ))
+            } else {
+                Ok(())
+            }
+        };
+        let blank = |v: &Option<String>| v.as_deref().is_none_or(|s| s.trim().is_empty());
+        match zone.provider {
+            DnsProviderKind::Rfc2136 => {
+                let Some(server) = zone.server.as_deref().filter(|s| !s.trim().is_empty()) else {
+                    return Err(ConfigError::invalid(
+                        format!("{at}.server"),
+                        "rfc2136 needs the zone's primary server",
+                    ));
+                };
+                if server.contains("://") || server.contains(char::is_whitespace) || server.contains('/') {
+                    return Err(ConfigError::invalid(
+                        format!("{at}.server"),
+                        "use host or host:port, without a scheme",
+                    ));
+                }
+                if blank(&zone.key_name) {
+                    return Err(ConfigError::invalid(
+                        format!("{at}.key_name"),
+                        "rfc2136 needs the TSIG key name",
+                    ));
+                }
+                if let Some(alg) = &zone.algorithm {
+                    if !["hmac-sha256", "hmac-sha384", "hmac-sha512"]
+                        .contains(&alg.to_ascii_lowercase().as_str())
+                    {
+                        return Err(ConfigError::invalid(
+                            format!("{at}.algorithm"),
+                            "use hmac-sha256, hmac-sha384 or hmac-sha512",
+                        ));
+                    }
+                }
+                unexpected("url", zone.url.is_some())?;
+            }
+            DnsProviderKind::Webhook => {
+                match zone.url.as_deref() {
+                    Some(url) if is_http_url(url) => {}
+                    _ => {
+                        return Err(ConfigError::invalid(
+                            format!("{at}.url"),
+                            "webhook needs an http(s) url",
+                        ))
+                    }
+                }
+                unexpected("server", zone.server.is_some())?;
+                unexpected("key_name", zone.key_name.is_some())?;
+                unexpected("algorithm", zone.algorithm.is_some())?;
+            }
+            DnsProviderKind::Desec => {
+                if let Some(url) = &zone.url {
+                    if !is_http_url(url) {
+                        return Err(ConfigError::invalid(
+                            format!("{at}.url"),
+                            "use an http(s) url, or leave it out for desec.io",
+                        ));
+                    }
+                }
+                unexpected("server", zone.server.is_some())?;
+                unexpected("key_name", zone.key_name.is_some())?;
+                unexpected("algorithm", zone.algorithm.is_some())?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn is_http_url(url: &str) -> bool {
+    (url.starts_with("http://") || url.starts_with("https://"))
+        && !url.contains(char::is_whitespace)
+        && url.len() > "https://".len()
+}
+
+/// Dotted labels of letters, digits and hyphens.
+fn is_zone_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 253
+        && name.split('.').all(|label| {
+            !label.is_empty()
+                && label.len() <= 63
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+        })
 }
 
 fn check_dns_server(cfg: &ClusterConfig) -> Result<()> {

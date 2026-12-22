@@ -135,6 +135,7 @@ pub fn new_cluster(plan: &ClusterPlan) -> Result<ClusterConfig> {
         secrets: Default::default(),
         auth: Default::default(),
         cloudflare: None,
+        dns: None,
         proxy: Default::default(),
         self_update: None,
         backup: None,

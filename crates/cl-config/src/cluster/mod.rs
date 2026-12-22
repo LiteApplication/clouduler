@@ -49,6 +49,9 @@ pub struct ClusterConfig {
     pub auth: AuthConfig,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cloudflare: Option<CloudflareConfig>,
+    /// Zones served by other DNS providers (deSEC, RFC 2136, webhook).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dns: Option<DnsConfig>,
     #[serde(default)]
     pub proxy: ProxyConfig,
     /// Git-based cluster self-update. Write-once through the web ui.

@@ -155,6 +155,7 @@ pub(crate) async fn harness() -> Harness {
         secrets: Default::default(),
         auth: Default::default(),
         cloudflare: None,
+        dns: None,
         proxy: Default::default(),
         self_update: None,
         backup: None,

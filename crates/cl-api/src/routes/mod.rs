@@ -3,6 +3,7 @@ pub mod auth;
 pub mod auth_keys;
 pub mod certs;
 pub mod cloudflare;
+pub mod dns;
 pub mod cluster;
 pub mod config;
 pub mod drives;
@@ -89,6 +90,7 @@ pub fn router() -> Router<AppState> {
         .merge(key_distribution::router())
         .merge(config::router())
         .merge(cloudflare::router())
+        .merge(dns::router())
         .merge(oauth::router())
         .merge(crate::mcp::router())
         .merge(oidc::router())

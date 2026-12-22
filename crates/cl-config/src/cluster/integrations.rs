@@ -145,3 +145,62 @@ pub struct CloudflareConfig {
     /// secret (set from the web ui), not stored here.
     pub zones: Vec<String>,
 }
+
+/// DNS zones served by a provider other than Cloudflare. Cloudflare zones stay under `cloudflare`, so existing
+/// configs read as before; both lists feed the same record publishing and certificate issuance.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(deny_unknown_fields)]
+pub struct DnsConfig {
+    pub zones: Vec<DnsZoneConfig>,
+}
+
+/// One zone and how to reach its provider. The secret (API token, TSIG key) is a sealed cluster secret set from the
+/// web ui, never stored here.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(deny_unknown_fields)]
+pub struct DnsZoneConfig {
+    pub name: String,
+    pub provider: DnsProviderKind,
+    /// `rfc2136`: the zone's primary, `host` or `host:port` (default port 53).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<String>,
+    /// `rfc2136`: the TSIG key name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key_name: Option<String>,
+    /// `rfc2136`: `hmac-sha256` (default), `hmac-sha384` or `hmac-sha512`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub algorithm: Option<String>,
+    /// `webhook`: the endpoint. `desec`: the API base url when it is not desec.io.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(rename_all = "lowercase")]
+pub enum DnsProviderKind {
+    Desec,
+    Rfc2136,
+    Webhook,
+}
+
+impl ClusterConfig {
+    /// Every zone clouduler publishes into: Cloudflare's, then the other providers'.
+    pub fn dns_zone_names(&self) -> Vec<String> {
+        let cloudflare = self.cloudflare.iter().flat_map(|c| c.zones.iter().cloned());
+        let others = self.dns.iter().flat_map(|d| d.zones.iter().map(|z| z.name.clone()));
+        cloudflare.chain(others).collect()
+    }
+}
+
+impl DnsProviderKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            DnsProviderKind::Desec => "desec",
+            DnsProviderKind::Rfc2136 => "rfc2136",
+            DnsProviderKind::Webhook => "webhook",
+        }
+    }
+}

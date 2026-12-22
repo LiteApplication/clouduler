@@ -42,6 +42,7 @@ pub use version::{set_version, version};
 pub use bundle::{BundledFile, StackBundle};
 pub use cluster::{
     managed_gateway, qualify, AuthConfig, CloudflareConfig, ClusterConfig, ClusterMeta,
+    DnsConfig, DnsProviderKind, DnsZoneConfig,
     ContainerDns, ContainerNetwork, ContainerOpenPort, ContainerView, DnsPublishMode, Drive,
     DriveMode, EgressFallback, Failback, FailoverConfig, GitBackupConfig, ImageUpdatesConfig,
     InterfaceAddress, ManagedOpenPort, McpConfig, Network, NetworkKind, Node, NodeAddress,

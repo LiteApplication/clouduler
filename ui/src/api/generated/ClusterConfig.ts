@@ -2,6 +2,7 @@
 import type { AuthConfig } from "./AuthConfig";
 import type { CloudflareConfig } from "./CloudflareConfig";
 import type { ClusterMeta } from "./ClusterMeta";
+import type { DnsConfig } from "./DnsConfig";
 import type { Drive } from "./Drive";
 import type { FailoverConfig } from "./FailoverConfig";
 import type { GitBackupConfig } from "./GitBackupConfig";
@@ -23,7 +24,11 @@ export type ClusterConfig = { cluster: ClusterMeta, networks: { [key in string]:
  * Cluster wide default for where nodes keep their data. Individual nodes
  * can override it.
  */
-data_dir: string, failover: FailoverConfig, secrets: SecretsConfig, auth: AuthConfig, cloudflare?: CloudflareConfig | null, proxy: ProxyConfig, 
+data_dir: string, failover: FailoverConfig, secrets: SecretsConfig, auth: AuthConfig, cloudflare?: CloudflareConfig | null, 
+/**
+ * Zones served by other DNS providers (deSEC, RFC 2136, webhook).
+ */
+dns?: DnsConfig | null, proxy: ProxyConfig, 
 /**
  * Git-based cluster self-update. Write-once through the web ui.
  */

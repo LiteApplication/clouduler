@@ -446,6 +446,7 @@ async fn api_shapes_match_the_fixture_the_ui_typechecks_against() {
         ("clusterConfig", "/api/config"),
         ("networkStatus", "/api/networks/tailnet/status"),
         ("cloudflareTokenStatus", "/api/cloudflare/token"),
+        ("dnsZoneSecretStatus", "/api/dns/zones/example.net/secret"),
         ("oidcClientSecretStatus", "/api/oidc/client-secret"),
         ("clusterKeyStatus", "/api/secrets/key"),
         ("selfUpdateGithubToken", "/api/self-update/github-token"),

@@ -451,3 +451,67 @@ async fn alert_settings_mask_urls_and_a_masked_echo_keeps_the_secret() {
         .secrets
         .contains_key(&cl_alert::settings::auth_secret("main")));
 }
+
+/// A zone served by another provider keeps its token or TSIG key as a sealed secret of its own: write-only, rotatable,
+/// and one per zone.
+#[tokio::test]
+async fn a_dns_zone_secret_is_write_only_and_per_zone() {
+    let h = harness().await;
+    let status = |zone: &'static str| {
+        h.router.clone().oneshot(
+            Request::builder()
+                .uri(format!("/api/dns/zones/{zone}/secret"))
+                .header("authorization", format!("Bearer {}", h.admin_key))
+                .body(Body::empty())
+                .unwrap(),
+        )
+    };
+    let configured = |resp: axum::response::Response| async move {
+        let body: serde_json::Value = serde_json::from_slice(
+            &http_body_util::BodyExt::collect(resp.into_body())
+                .await
+                .unwrap()
+                .to_bytes(),
+        )
+        .unwrap();
+        assert!(body.get("secret").is_none(), "the value is never returned");
+        body["configured"].as_bool().unwrap()
+    };
+
+    assert!(!configured(status("example.net").await.unwrap()).await);
+    let put = |secret: &str| {
+        h.router.clone().oneshot(
+            Request::builder()
+                .method("PUT")
+                .uri("/api/dns/zones/example.net/secret")
+                .header("authorization", format!("Bearer {}", h.admin_key))
+                .header("content-type", "application/json")
+                .body(Body::from(format!(r#"{{"secret":"{secret}"}}"#)))
+                .unwrap(),
+        )
+    };
+    assert_eq!(put("one").await.unwrap().status(), StatusCode::NO_CONTENT);
+    assert_eq!(put("two").await.unwrap().status(), StatusCode::NO_CONTENT);
+    assert!(configured(status("example.net").await.unwrap()).await);
+    assert!(
+        !configured(status("example.org").await.unwrap()).await,
+        "another zone has its own secret"
+    );
+    assert_eq!(put("").await.unwrap().status(), StatusCode::BAD_REQUEST);
+
+    let bad = h
+        .router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("PUT")
+                .uri("/api/dns/zones/a%2Fb/secret")
+                .header("authorization", format!("Bearer {}", h.admin_key))
+                .header("content-type", "application/json")
+                .body(Body::from(r#"{"secret":"x"}"#))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
+}

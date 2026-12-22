@@ -921,6 +921,9 @@
       "zone": ""
     }
   ],
+  "dnsZoneSecretStatus": {
+    "configured": false
+  },
   "drives": [
     {
       "active_server": "n0",
