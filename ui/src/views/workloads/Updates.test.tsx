@@ -118,10 +118,10 @@ describe('Updates page', () => {
     listUpdates.mockResolvedValue([behind('web'), row('db')]);
     renderPage();
     await screen.findByText('db');
-    await userEvent.click(screen.getByRole('button', { name: /^Behind \d/ }));
+    await userEvent.click(screen.getByRole('button', { name: /^Behind\s*\d/ }));
     expect(screen.getByText('web')).toBeInTheDocument();
     expect(screen.queryByText('db')).not.toBeInTheDocument();
-    await userEvent.click(screen.getByRole('button', { name: /^Behind \d/, pressed: true }));
+    await userEvent.click(screen.getByRole('button', { name: /^Behind\s*\d/, pressed: true }));
     expect(screen.getByText('db')).toBeInTheDocument();
   });
 
