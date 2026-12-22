@@ -513,9 +513,17 @@ mod tests {
         fs::create_dir(tmp.path().join("sub")).unwrap();
         fs::create_dir(tmp.path().join("sub").join(SEED_STAGING)).unwrap();
         let manifest = scan(tmp.path(), false).unwrap();
-        let mut names: Vec<_> = manifest.files.keys().chain(manifest.dirs.keys()).cloned().collect();
+        let mut names: Vec<_> = manifest
+            .files
+            .keys()
+            .chain(manifest.dirs.keys())
+            .cloned()
+            .collect();
         names.sort();
-        assert_eq!(names, [".clouduler-seed.json", "sub", "sub/.clouduler-seed.tmp"]);
+        assert_eq!(
+            names,
+            [".clouduler-seed.json", "sub", "sub/.clouduler-seed.tmp"]
+        );
     }
 
     #[test]

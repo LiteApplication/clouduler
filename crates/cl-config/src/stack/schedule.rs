@@ -127,9 +127,9 @@ impl Compiled {
                 let mut best: Option<i64> = None;
                 for hour in self.cron.hours() {
                     for minute in self.cron.minutes() {
-                        let ambiguous = self
-                            .tz
-                            .to_ambiguous_zoned(date.at(hour as i8, minute as i8, 0, 0));
+                        let ambiguous =
+                            self.tz
+                                .to_ambiguous_zoned(date.at(hour as i8, minute as i8, 0, 0));
                         let folded = matches!(ambiguous.offset(), AmbiguousOffset::Fold { .. });
                         let Ok(zoned) = ambiguous.clone().compatible() else {
                             continue;
