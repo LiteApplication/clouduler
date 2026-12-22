@@ -34,11 +34,19 @@ fn unix_now() -> i64 {
         .unwrap_or(0)
 }
 
-/// Every scheduled service of every deployed stack, with its parsed stack.
+/// Every scheduled service of every deployed stack the cluster is allowed to run now.
 fn scheduled(state: &ClusterState) -> Vec<(String, String, cl_config::Schedule)> {
+    scheduled_in(state, true)
+}
+
+/// Like `scheduled`; `respect_emergency` false lists the stacks emergency mode holds back too.
+fn scheduled_in(
+    state: &ClusterState,
+    respect_emergency: bool,
+) -> Vec<(String, String, cl_config::Schedule)> {
     let mut out = Vec::new();
     for (name, stack) in &state.stacks {
-        if !state.emergency_allows(name) {
+        if respect_emergency && !state.emergency_allows(name) {
             continue;
         }
         let Ok(file) = StackFile::parse(&stack.spec) else {
@@ -90,6 +98,9 @@ pub(crate) fn leader_requests(state: &ClusterState, now: i64) -> Vec<Request> {
         }
     }
 
+    // Emergency mode holds other stacks back without changing their schedules: their history
+    // and claimed ticks must survive it, or a tick could fire twice once it ends.
+    let jobs = scheduled_in(state, false);
     for (key, job) in &state.jobs {
         let Some((stack, service)) = key.split_once('.') else {
             continue;
@@ -427,6 +438,18 @@ mod tests {
         assert!(stuck
             .iter()
             .any(|r| matches!(r, Request::FinishJobRun { ok: false, .. })));
+    }
+
+    #[test]
+    fn emergency_mode_does_not_forget_the_history_of_held_back_stacks() {
+        let mut s = state();
+        for r in leader_requests(&s, 1_230) {
+            s.apply(&r);
+        }
+        s.emergency_stacks = ["other".to_string()].into();
+        assert!(leader_requests(&s, 1_300)
+            .iter()
+            .all(|r| !matches!(r, Request::RemoveJob { .. })));
     }
 
     #[test]
