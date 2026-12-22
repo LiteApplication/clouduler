@@ -792,33 +792,32 @@ impl RaftStateMachine<TypeConfig> for StateMachineStore {
 
 impl RaftSnapshotBuilder<TypeConfig> for StateMachineStore {
     async fn build_snapshot(&mut self) -> Result<Snapshot, StorageError> {
-        // The read lock is held across the disk write: `install_snapshot` takes the
-        // write lock, so an older snapshot cannot overwrite a newer installed one.
-        let sm = self.sm.read().await;
-        let data = encode(&*sm)?;
-        let meta = SnapshotMeta {
-            last_log_id: sm.last_applied,
-            last_membership: sm.membership.clone(),
-            // The version just distinguishes successive snapshots.
-            snapshot_id: format!(
-                "{}-{}",
-                sm.last_applied.map(|id| id.index).unwrap_or(0),
-                sm.data.version
-            ),
-        };
-
+        // The read lock is held across encoding and the disk write: `install_snapshot`
+        // takes the write lock, so an older snapshot cannot overwrite a newer installed
+        // one. The owned guard moves into the blocking task so the (potentially large)
+        // JSON encoding runs off the async runtime without cloning the state.
+        let sm = self.sm.clone().read_owned().await;
         let db = self.db.clone();
-        let stored = StoredSnapshot {
-            meta: meta.clone(),
-            data,
-        };
         // Hand the buffer back out of the blocking task instead of cloning it.
         let stored = blocking(move || {
+            let data = encode(&*sm)?;
+            let meta = SnapshotMeta {
+                last_log_id: sm.last_applied,
+                last_membership: sm.membership.clone(),
+                // The version just distinguishes successive snapshots.
+                snapshot_id: format!(
+                    "{}-{}",
+                    sm.last_applied.map(|id| id.index).unwrap_or(0),
+                    sm.data.version
+                ),
+            };
+            let stored = StoredSnapshot { meta, data };
             write_meta(&db, KEY_SNAPSHOT, &stored)?;
+            drop(sm);
             Ok(stored)
         })
         .await?;
-        drop(sm);
+        let meta = stored.meta.clone();
 
         Ok(Snapshot {
             meta,
