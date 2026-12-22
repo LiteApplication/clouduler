@@ -115,7 +115,8 @@ walkdir = "2"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
 [profile.release]
-lto = "thin"
+lto = "fat"
+codegen-units = 1
 strip = true
 
 # Fast-to-build profile for the QEMU harness (tests/qemu/build-binary.sh):
