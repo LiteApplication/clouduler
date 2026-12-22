@@ -13,6 +13,7 @@ pub mod instances;
 pub mod jobs;
 pub mod key_distribution;
 pub mod links;
+pub mod logging;
 pub mod nodes;
 pub mod oauth;
 pub mod objects;
@@ -77,6 +78,7 @@ pub fn router() -> Router<AppState> {
         .merge(remembered_ips::router())
         .merge(cluster::router())
         .merge(links::router())
+        .merge(logging::router())
         .merge(nodes::router())
         .merge(stacks::router())
         .merge(jobs::router())

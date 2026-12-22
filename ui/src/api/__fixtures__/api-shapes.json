@@ -1055,6 +1055,17 @@
     }
   ],
   "lastRebalance": null,
+  "logShipStatus": {
+    "dropped": 0,
+    "enabled": false,
+    "kind": null,
+    "last_error": null,
+    "last_error_at": null,
+    "last_ok_at": null,
+    "node": "n0",
+    "sent": 0,
+    "target": null
+  },
   "networkStatus": {
     "nodes": {
       "n0": "10.244.0.3"

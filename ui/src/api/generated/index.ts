@@ -82,6 +82,7 @@ export type { LinkSample } from './LinkSample';
 export type { LinkState } from './LinkState';
 export type { LogDriver } from './LogDriver';
 export type { LogShipConfig } from './LogShipConfig';
+export type { LogShipStatus } from './LogShipStatus';
 export type { LogSinkKind } from './LogSinkKind';
 export type { LoggingConfig } from './LoggingConfig';
 export type { ManagedOpenPort } from './ManagedOpenPort';

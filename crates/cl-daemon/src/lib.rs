@@ -21,6 +21,7 @@ pub mod internal_address;
 pub mod internal_dns;
 pub mod job_runner;
 pub mod log_alerts;
+pub mod log_ship;
 pub mod managed;
 pub mod migration;
 pub mod netaccess;

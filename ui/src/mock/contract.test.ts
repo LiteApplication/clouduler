@@ -99,6 +99,7 @@ const OPTIONS: Record<string, ShapeOptions> = {
   },
   certificates: { optional: ['[].error', '[].error_at'] },
   cloudflareTokenStatus: {},
+  logShipStatus: {},
   dnsZoneSecretStatus: {},
   clusterConfig: {
     maps: ['.networks', '.drives', '.nodes', '.nodes.*.network', '.nodes.*.drives'],
@@ -167,6 +168,7 @@ const ENDPOINTS: Endpoint[] = [
   { fixture: 'alerts', path: () => '/api/alerts' },
   { fixture: 'certificates', path: () => '/api/certificates' },
   { fixture: 'cloudflareTokenStatus', path: () => '/api/cloudflare/token' },
+  { fixture: 'logShipStatus', path: () => '/api/logging/status' },
   { fixture: 'dnsZoneSecretStatus', path: () => '/api/dns/zones/example.net/secret' },
   { fixture: 'clusterConfig', path: () => '/api/config' },
   { fixture: 'clusterKeyStatus', path: () => '/api/secrets/key' },

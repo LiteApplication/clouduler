@@ -48,6 +48,7 @@ import type { FailoverConfig } from './generated/FailoverConfig';
 import type { GitBackupConfig } from './generated/GitBackupConfig';
 import type { ImageUpdatesConfig } from './generated/ImageUpdatesConfig';
 import type { LoggingConfig } from './generated/LoggingConfig';
+import type { LogShipStatus } from './generated/LogShipStatus';
 import type { LogShipConfig } from './generated/LogShipConfig';
 import type { InstanceId } from './generated/InstanceId';
 import type { LinkSample } from './generated/LinkSample';
@@ -128,6 +129,7 @@ export type {
   GitBackupConfig,
   ImageUpdatesConfig,
   LoggingConfig,
+  LogShipStatus,
   LogShipConfig,
   InstanceId,
   LinkSample,

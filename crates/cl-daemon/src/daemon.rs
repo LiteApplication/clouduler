@@ -526,6 +526,16 @@ pub async fn run(
         "log-alerts",
         crate::log_alerts::run(cluster.clone(), docker.clone(), node_name.clone()),
     );
+    background.spawn(
+        "log-ship",
+        crate::log_ship::run(
+            cluster.clone(),
+            docker.clone(),
+            node_name.clone(),
+            config_rx.clone(),
+            key_rx.clone(),
+        ),
+    );
     let backup_runner = crate::backup_runner::start_runner(
         cluster.clone(),
         node_name.clone(),

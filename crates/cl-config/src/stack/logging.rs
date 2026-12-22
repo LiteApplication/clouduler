@@ -40,12 +40,17 @@ mod tests {
     use crate::stack::StackFile;
 
     fn parse(logging: &str) -> crate::error::Result<StackFile> {
-        StackFile::parse(&format!("services:\n  a:\n    image: x\n    logging:\n{logging}"))
+        StackFile::parse(&format!(
+            "services:\n  a:\n    image: x\n    logging:\n{logging}"
+        ))
     }
 
     #[test]
     fn compose_logging_block_is_parsed_and_checked() {
-        let f = parse("      driver: json-file\n      options:\n        max-size: 5m\n        max-file: 2\n").unwrap();
+        let f = parse(
+            "      driver: json-file\n      options:\n        max-size: 5m\n        max-file: 2\n",
+        )
+        .unwrap();
         let l = f.services["a"].logging.clone().unwrap();
         assert_eq!(l.options["max-file"], "2");
         assert!(parse("      driver: syslog\n").is_err());

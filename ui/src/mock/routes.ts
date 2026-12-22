@@ -1155,6 +1155,17 @@ export function buildHttpRoutes(): HttpRoute[] {
 
     // ---- cloudflare / oidc / proxy auth (write-only secrets)
     route('GET', '/api/cloudflare/token', ({ db }) => ({ configured: db.cloudflareTokenSet })),
+    route('GET', '/api/logging/status', ({ db }) => ({
+      node: Object.keys(db.config.nodes)[0] ?? 'n0',
+      enabled: false,
+      kind: null,
+      target: null,
+      sent: 0,
+      dropped: 0,
+      last_ok_at: null,
+      last_error: null,
+      last_error_at: null,
+    })),
     route('PUT', '/api/cloudflare/token', ({ db }) => {
       db.cloudflareTokenSet = true;
     }),

@@ -194,10 +194,7 @@ pub struct EffectiveLogging {
 impl LoggingConfig {
     /// The log settings for a service: the cluster defaults, then the service's
     /// own `logging:`. The size caps are only inherited by drivers that take them.
-    pub fn effective(
-        &self,
-        service: Option<&crate::stack::ServiceLogging>,
-    ) -> EffectiveLogging {
+    pub fn effective(&self, service: Option<&crate::stack::ServiceLogging>) -> EffectiveLogging {
         let driver = service
             .and_then(|s| s.driver.clone())
             .unwrap_or_else(|| self.driver.as_str().to_string());
@@ -220,7 +217,10 @@ impl LoggingConfig {
             ));
         }
         if self.max_file == 0 {
-            return Err(ConfigError::invalid("logging.max_file", "must be at least 1"));
+            return Err(ConfigError::invalid(
+                "logging.max_file",
+                "must be at least 1",
+            ));
         }
         if let Some(ship) = &self.ship {
             ship.validate()?;
@@ -241,7 +241,9 @@ impl LogShipConfig {
                 };
                 if !(url.starts_with("http://") || url.starts_with("https://"))
                     || url.contains(char::is_whitespace)
-                    || url.split_once("://").is_some_and(|(_, rest)| rest.is_empty())
+                    || url
+                        .split_once("://")
+                        .is_some_and(|(_, rest)| rest.is_empty())
                 {
                     return bad("url", "must be an http:// or https:// URL");
                 }
@@ -363,7 +365,10 @@ pub fn validate_service_logging(
             let hint = if allowed.is_empty() {
                 format!("the {effective} driver takes no options")
             } else {
-                format!("not an option of {effective}, use one of {}", allowed.join(", "))
+                format!(
+                    "not an option of {effective}, use one of {}",
+                    allowed.join(", ")
+                )
             };
             return Err(ConfigError::invalid(field, hint));
         }
@@ -375,7 +380,10 @@ pub fn validate_service_logging(
                 ));
             }
             "max-file" if value.parse::<u32>().map_or(true, |n| n == 0) => {
-                return Err(ConfigError::invalid(field, "must be a whole number, at least 1"));
+                return Err(ConfigError::invalid(
+                    field,
+                    "must be a whole number, at least 1",
+                ));
             }
             "compress" if value != "true" && value != "false" => {
                 return Err(ConfigError::invalid(field, "must be true or false"));
@@ -446,5 +454,4 @@ mod tests {
         let e = cfg.effective(Some(&service_logging("driver: none")));
         assert!(e.options.is_empty());
     }
-
 }

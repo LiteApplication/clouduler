@@ -950,13 +950,16 @@ dependencies = [
  "regex",
  "reqwest 0.12.28",
  "rtnetlink",
+ "rustls",
  "serde_json",
  "serde_yaml",
  "socket2",
  "tempfile",
  "tokio",
+ "tokio-rustls",
  "tracing",
  "uuid",
+ "webpki-roots 1.0.11",
 ]
 
 [[package]]

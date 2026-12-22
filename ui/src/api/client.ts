@@ -20,6 +20,7 @@ import type {
   BulkResult,
   CertificateState,
   CloudflareTokenStatus,
+  LogShipStatus,
   ClusterConfig,
   ClusterKeyStatus,
   NetworkStatus,
@@ -417,6 +418,8 @@ export const api = {
 
   // cloudflare: the token is write-only, so there is no getter for its value
   cloudflareToken: () => get<CloudflareTokenStatus>('/api/cloudflare/token'),
+  // log shipping: counters of the node that answers
+  logShipStatus: () => get<LogShipStatus>('/api/logging/status'),
   setCloudflareToken: (token: string) => put<void>('/api/cloudflare/token', { token }),
 
   // dns zones on other providers: one write-only secret per zone (token or TSIG key)
