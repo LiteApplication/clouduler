@@ -113,7 +113,7 @@ services:
 - `seed: image` copies the image's directory once, while the volume is empty. A volume that already has content is left alone.
 - `seed: on_image_change` also copies again when the image changes (a new tag or a new digest behind `:latest`), and replaces the volume's whole content, so keep nothing of your own in it.
 
-Owners and modes are kept, and the volume's root takes the directory's owner and mode. The copy runs on the node that is about to start the container, before it starts. A `.clouduler-seed.json` file in the volume root records what was copied, so replication, failover and migration carry it along and the next node does not copy again. An interrupted copy is redone on the next start. When several services mount the volume, only the one that seeded it refreshes it. A `seed` needs a read-write mount of a volume of its own, not the whole drive.
+Owners and modes are kept, and the volume's root takes the directory's owner and mode. The copy runs on the node that is about to start the container, before it starts. A `.clouduler-seed.json` file in the volume root records what was copied, so replication, failover and migration carry it along and the next node does not copy again. An interrupted copy is redone on the next start. When several services mount the volume, only the one that seeded it refreshes it. If the image directory is a symlink, the link is followed. A `seed` needs a read-write mount of a volume of its own, not the whole drive.
 
 ## Look at drives and volumes
 

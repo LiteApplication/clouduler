@@ -148,6 +148,56 @@ fn unpack_archive(archive: &Path, staging: &Path) -> Result<PathBuf> {
     }
 }
 
+/// Symlinks followed before giving up, like the kernel's own limit.
+const MAX_LINK_HOPS: usize = 40;
+
+/// Where the archive's only entry points, when that entry is a symlink:
+/// docker archives a symlinked path as the link itself.
+fn symlink_target(archive: &Path) -> std::io::Result<Option<String>> {
+    let mut tar = tar::Archive::new(std::fs::File::open(archive)?);
+    let Some(entry) = tar.entries()?.next() else {
+        return Ok(None);
+    };
+    let entry = entry?;
+    if entry.header().entry_type() != tar::EntryType::Symlink {
+        return Ok(None);
+    }
+    Ok(entry
+        .link_name()?
+        .map(|target| target.to_string_lossy().into_owned()))
+}
+
+/// The absolute path a symlink at `link` with the given target leads to.
+fn resolve_link(link: &str, target: &str) -> String {
+    let joined = if target.starts_with('/') {
+        PathBuf::from(target)
+    } else {
+        Path::new(link)
+            .parent()
+            .unwrap_or_else(|| Path::new("/"))
+            .join(target)
+    };
+    let mut parts: Vec<std::ffi::OsString> = Vec::new();
+    for part in joined.components() {
+        match part {
+            std::path::Component::Normal(p) => parts.push(p.to_os_string()),
+            std::path::Component::ParentDir => {
+                parts.pop();
+            }
+            _ => {}
+        }
+    }
+    let mut out = String::new();
+    for p in parts {
+        out.push('/');
+        out.push_str(&p.to_string_lossy());
+    }
+    if out.is_empty() {
+        out.push('/');
+    }
+    out
+}
+
 /// Empty the volume (keeping our own files), then move the unpacked content in
 /// and give the volume's root the image directory's owner and mode.
 fn install(
@@ -237,7 +287,7 @@ impl Docker {
             .map_err(io_err)?;
         }
         let result = self
-            .fetch_image_dir(image, &seed.container_path, &archive)
+            .fetch_following_links(image, &seed.container_path, &archive)
             .await;
         let result = match result {
             Ok(()) => {
@@ -261,6 +311,27 @@ impl Docker {
             }
             other => other,
         }
+    }
+
+    /// Like `fetch_image_dir`, but when `path` is a symlink in the image, fetch
+    /// what it points to, as docker does when it fills a named volume.
+    async fn fetch_following_links(&self, image: &str, path: &str, out: &Path) -> Result<()> {
+        let mut path = path.to_string();
+        for _ in 0..MAX_LINK_HOPS {
+            self.fetch_image_dir(image, &path, out).await?;
+            let archive = out.to_path_buf();
+            let target = tokio::task::spawn_blocking(move || symlink_target(&archive))
+                .await
+                .map_err(|e| DockerError::Other(e.to_string()))?
+                .map_err(io_err)?;
+            match target {
+                Some(target) => path = resolve_link(&path, &target),
+                None => return Ok(()),
+            }
+        }
+        Err(DockerError::Other(format!(
+            "the image path {path} is a chain of too many symlinks"
+        )))
     }
 
     /// Write docker's tar of `path` in `image` to `out`, through a container
@@ -326,6 +397,25 @@ mod tests {
             b.append_data(&mut h, format!("app/{name}"), *body).unwrap();
         }
         b.into_inner().unwrap()
+    }
+
+    #[test]
+    fn a_symlinked_image_path_is_followed() {
+        let d = tempfile::tempdir().unwrap();
+        let archive = d.path().join("l.tar");
+        let mut b = tar::Builder::new(Vec::new());
+        let mut h = tar::Header::new_gnu();
+        h.set_entry_type(tar::EntryType::Symlink);
+        h.set_size(0);
+        b.append_link(&mut h, "app", "../srv/app").unwrap();
+        std::fs::write(&archive, b.into_inner().unwrap()).unwrap();
+        let target = symlink_target(&archive).unwrap().unwrap();
+        assert_eq!(resolve_link("/opt/app", &target), "/srv/app");
+        assert_eq!(resolve_link("/opt/app", "/data"), "/data");
+        assert_eq!(resolve_link("/app", "../../x"), "/x");
+
+        std::fs::write(&archive, tar_of(&[("f", b"x", 0o644)])).unwrap();
+        assert_eq!(symlink_target(&archive).unwrap(), None);
     }
 
     #[test]
