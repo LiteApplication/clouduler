@@ -52,7 +52,9 @@ use cl_raft::{ProxySessionRecord, ProxyTokenRecord, Request as RaftRequest};
 use cl_secret::{ClusterKey, Sealed};
 use http::{HeaderValue, Uri};
 use hyper::body::Incoming;
-use hyper::header::{ACCEPT, CACHE_CONTROL, CONTENT_TYPE, COOKIE, HOST, LOCATION, SET_COOKIE};
+use hyper::header::{
+    HeaderName, ACCEPT, CACHE_CONTROL, CONTENT_TYPE, COOKIE, HOST, LOCATION, SET_COOKIE,
+};
 use hyper::HeaderMap;
 use hyper::{Method, Request, Response, StatusCode};
 use openidconnect::core::{CoreAuthenticationFlow, CoreClient, CoreProviderMetadata};
@@ -168,8 +170,20 @@ const FORWARD_JWT_TTL: u64 = 60;
 
 /// Removes any client-sent identity header. Run on every route, so a client
 /// can never pretend to be someone, with or without the middleware.
+///
+/// Every `X-Remote-*` header goes, whatever its spelling: CGI-style backends
+/// (PHP, WSGI) fold `X_Remote_User` into the same variable as `X-Remote-User`,
+/// so an underscore variant would spoof the identity just the same.
 pub fn strip_identity_headers(headers: &mut HeaderMap) {
     for name in IDENTITY_HEADERS {
+        headers.remove(name);
+    }
+    let spoofable: Vec<HeaderName> = headers
+        .keys()
+        .filter(|k| k.as_str().replace('_', "-").starts_with("x-remote-"))
+        .cloned()
+        .collect();
+    for name in spoofable {
         headers.remove(name);
     }
 }
@@ -1993,6 +2007,24 @@ mod tests {
         strip_identity_headers(&mut h);
         assert_eq!(h.len(), 1);
         assert!(h.contains_key("x-other"));
+    }
+
+    #[test]
+    fn strip_identity_headers_removes_underscore_and_unknown_x_remote_variants() {
+        let mut h = HeaderMap::new();
+        for n in [
+            "x_remote_user",
+            "x-remote_groups",
+            "x-remote-admin",
+            "x_remote_jwt",
+        ] {
+            h.append(n, HeaderValue::from_static("evil"));
+            h.append(n, HeaderValue::from_static("evil2"));
+        }
+        h.insert("x-remotely", HeaderValue::from_static("kept"));
+        strip_identity_headers(&mut h);
+        assert_eq!(h.len(), 1, "{h:?}");
+        assert!(h.contains_key("x-remotely"));
     }
 
     #[test]
