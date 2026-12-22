@@ -25,12 +25,12 @@ jobs:
   rust:
     runs-on: ubuntu-26.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
-      - uses: mozilla-actions/sccache-action@v0.0.7
+      - uses: mozilla-actions/sccache-action@v0.0.11
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - name: release changelog script
         run: scripts/test-changelog.sh
@@ -70,7 +70,7 @@ jobs:
   deny:
     runs-on: ubuntu-26.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: EmbarkStudios/cargo-deny-action@v2
         with:
           # Advisories use the RustSec database fetched fresh on every run, so a
@@ -83,8 +83,8 @@ jobs:
       run:
         working-directory: ui
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -109,7 +109,7 @@ jobs:
     # looks exactly like a broken scenario.
     timeout-minutes: 240
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-unknown-linux-musl
@@ -124,7 +124,7 @@ jobs:
           sudo apt-get install -y qemu-system-x86 musl-tools e2fsprogs
       # .cargo/config.toml sets [build] rustc-wrapper = "sccache" globally, so
       # build-binary.sh's cargo invocation needs sccache on PATH too.
-      - uses: mozilla-actions/sccache-action@v0.0.7
+      - uses: mozilla-actions/sccache-action@v0.0.11
       # GitHub's runners expose /dev/kvm on some images and not others. The
       # harness falls back to TCG on its own, which is slow but works.
       - run: sudo chmod 666 /dev/kvm || echo "no kvm, the suite will run under TCG"
@@ -134,7 +134,7 @@ jobs:
       - run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
 
       - name: cache the alpine base image
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: tests/qemu/cache
           key: qemu-rootfs-${{ hashFiles('tests/qemu/build-image.sh', 'tests/qemu/lib/guest-init.sh') }}
@@ -153,7 +153,7 @@ jobs:
 
       - name: keep the logs from a failed run
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: qemu-logs
           path: tests/qemu/work/**/*.serial.log

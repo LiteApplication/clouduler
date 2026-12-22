@@ -30,21 +30,21 @@ jobs:
           - target: aarch64-unknown-linux-gnu
             runner: ubuntu-26.04-arm
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: release-${{ matrix.target }}
-      - uses: mozilla-actions/sccache-action@v0.0.7
+      - uses: mozilla-actions/sccache-action@v0.0.11
       - run: cargo build --release --target ${{ matrix.target }} -p clouduler
       # This is the binary the tag run for the same commit would build, so
       # hand it over instead of making the tag run compile it again.
       - run: |
           mkdir -p dist
           cp target/${{ matrix.target }}/release/clouduler dist/clouduler-${{ matrix.target }}
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: warm-clouduler-${{ matrix.target }}
           path: dist/clouduler-${{ matrix.target }}

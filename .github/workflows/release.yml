@@ -49,7 +49,7 @@ jobs:
       ui_version: ${{ steps.plan.outputs.ui_version }}
       prev_tag: ${{ steps.prev.outputs.prev_tag }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # The newest release that publishes a manifest.json. The release being
       # built is skipped (a re-run). The transition release (nothing has a
@@ -142,7 +142,7 @@ jobs:
           - target: aarch64-unknown-linux-gnu
             runner: ubuntu-26.04-arm
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # A tag whose commit was already built in release mode by
       # warm-release-cache.yml takes that binary as is.
@@ -174,7 +174,7 @@ jobs:
           shared-key: ${{ github.ref_type == 'tag' && 'release-' || 'debug-' }}${{ matrix.target }}
           save-if: ${{ github.ref_type == 'branch' }}
 
-      - uses: mozilla-actions/sccache-action@v0.0.7
+      - uses: mozilla-actions/sccache-action@v0.0.11
         if: steps.warm.outputs.hit != 'true'
 
       # tags: release build; master: debug build
@@ -197,7 +197,7 @@ jobs:
             cp target/${{ matrix.target }}/debug/clouduler dist/clouduler-${{ matrix.target }}
           fi
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: clouduler-${{ matrix.target }}
           path: dist/clouduler-${{ matrix.target }}
@@ -209,9 +209,9 @@ jobs:
     if: needs.plan.outputs.build_ui == 'true'
     runs-on: ubuntu-26.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 22
           cache: npm
@@ -228,7 +228,7 @@ jobs:
           mkdir -p dist
           scripts/release-manifest.sh zip-ui ui/dist dist/clouduler-ui.zip
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: clouduler-ui
           path: dist/clouduler-ui.zip
@@ -245,7 +245,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       PREV_TAG: ${{ needs.plan.outputs.prev_tag }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: install blake3
         run: |
@@ -270,7 +270,7 @@ jobs:
           fi
           ls -l dist
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: reused
           path: dist/*
@@ -284,7 +284,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: install blake3
         run: |
@@ -292,7 +292,7 @@ jobs:
           "$RUNNER_TEMP/b3/bin/pip" install --quiet blake3
           echo "B3_PYTHON=$RUNNER_TEMP/b3/bin/python" >> "$GITHUB_ENV"
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
@@ -381,7 +381,7 @@ jobs:
 
       - name: create the release
         if: github.ref_type == 'tag'
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           files: dist/*
           body_path: ${{ env.NOTES_FILE }}
@@ -389,7 +389,7 @@ jobs:
 
       - name: create the pre-release
         if: github.ref_type == 'branch'
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ env.PRE_TAG }}
           target_commitish: ${{ github.sha }}
