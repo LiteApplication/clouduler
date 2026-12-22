@@ -1,0 +1,116 @@
+---
+title: Logs
+sidebar_position: 21
+---
+
+# Logs
+
+Every container Clouduler starts keeps its logs on the node, capped in size, so a chatty service cannot fill the disk. You can change the cap for the whole cluster or for one service, and you can have every node ship its containers' logs to Loki or a syslog server.
+
+## Size limits
+
+Containers get Docker's `json-file` driver, rotated at 10 MB and keeping 3 files. Change the defaults with a `logging:` section in [cluster.yaml](/docs/reference/cluster-yaml#logging):
+
+```yaml title="cluster.yaml"
+logging:
+  driver: local      # json-file (default) or local
+  max_size: 50m
+  max_file: 5
+```
+
+A service can override them with the Compose `logging:` key. What it leaves out comes from the cluster section:
+
+```yaml title="stack.yaml (excerpt)"
+services:
+  noisy:
+    image: example/noisy
+    logging:
+      options:
+        max-size: 5m
+  quiet:
+    image: example/quiet
+    logging:
+      driver: none
+```
+
+The drivers a service may name are the ones that keep `clouduler logs` and `docker logs` working:
+
+| Driver | What you get |
+|---|---|
+| `json-file` | The default. Options: `max-size`, `max-file`, `compress`, `tag`, `labels`, `labels-regex`, `env`, `env-regex`. |
+| `local` | Docker's compact format. Options: `max-size`, `max-file`, `compress`. |
+| `journald` | Logs go to the node's journal. Options: `tag`, `labels`, `labels-regex`, `env`, `env-regex`. |
+| `none` | Nothing is kept. `clouduler logs` is empty and nothing is shipped for the service. |
+
+Remote drivers such as `syslog`, `fluentd` or `gelf` are refused when the stack is validated, because they can leave a container with no readable logs. Ship logs with the section below instead.
+
+:::note Applies to new containers
+Docker fixes a container's log settings when the container is created. A change to `logging` in the stack takes effect when you redeploy the stack, as for any other service change. A change to `logging` in cluster.yaml reaches a container the next time it is created. Containers started before you upgraded keep Docker's own default until then.
+:::
+
+## Ship logs elsewhere
+
+Add `logging.ship` to send every line your containers print to an external sink. Each node tails the containers it runs, so nothing is sent through another node.
+
+<UiCli>
+<UiCli.Ui>
+
+Open **Settings**, **General**, panel **Logs**. Turn on **Send logs elsewhere**, pick **Loki** or **Syslog**, fill in the address and apply.
+
+</UiCli.Ui>
+<UiCli.Cli>
+
+```yaml title="cluster.yaml"
+logging:
+  ship:
+    type: loki
+    url: https://loki.example.org
+    tenant: home
+    auth_secret: loki-auth
+    labels:
+      env: prod
+```
+
+```bash
+clouduler check
+clouduler config reload
+```
+
+</UiCli.Cli>
+</UiCli>
+
+### Loki
+
+Lines are pushed to `<url>/loki/api/v1/push`. Each line carries the labels `stack`, `service`, `instance`, `node` and `stream` (`stdout` or `stderr`), plus the `labels` you list. `tenant` becomes the `X-Scope-OrgID` header.
+
+For a Loki that needs a login, create a cluster secret that holds the whole `Authorization` header value, for example `Bearer abc123` or `Basic dXNlcjpwYXNz`, and name it in `auth_secret`. See [Configs and secrets](/docs/features/configs-and-secrets).
+
+### Syslog
+
+```yaml title="cluster.yaml"
+logging:
+  ship:
+    type: syslog
+    address: logs.example.org:6514
+    protocol: tls       # udp (default), tcp or tls
+    facility: local3    # default: user
+```
+
+Messages follow RFC 5424. The app name is `stack.service`, the process id is the instance, and the structured data `[clouduler@32473 stack service instance node]` repeats the labels, with your extra `labels` appended. `stdout` lines are severity `info` and `stderr` lines are `err`. Over TCP and TLS messages are framed by octet counting (RFC 6587). UDP messages are cut at 1800 bytes so they fit one packet; stream messages at 16 KB. TLS verifies the server against the public CA bundle built into Clouduler.
+
+### What happens when the sink is slow or down
+
+Shipping never slows a container down. Lines wait in a queue of 10,000 per node and are sent in batches, every second or every 500 lines. A failed batch is tried again after 1 s and 3 s, then dropped. When the queue is full, new lines are dropped. Every dropped line is counted.
+
+Shipping starts from now: lines a container printed before the sink was turned on are not sent, and neither is anything a node printed while it was down. A container that appears later is shipped from its first line. A line is cut at 16 KB.
+
+`enabled: false` keeps the settings and ships nothing. Changes apply within about 5 seconds, with no restart.
+
+### Check that it works
+
+The **Logs** panel shows what the node serving the page has sent and dropped, and the last error. The same numbers are at `GET /api/logging/status`. They count lines since the daemon started, per node.
+
+## Related
+
+- [cluster.yaml reference](/docs/reference/cluster-yaml#logging), [Stack spec](/docs/reference/stack-spec)
+- [Alerts](/docs/features/alerts) (match a log line and raise an alert), [Live config](/docs/features/live-config)

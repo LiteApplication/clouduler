@@ -52,6 +52,8 @@ graph LR
 | `proxy.auth.*` | Live | Read on each request. |
 | `self_update.*`, `backup.*`, `mcp.enabled` | Live | `mcp.enabled` is read on every request. |
 | `terraform.*` | Live | Read on every runner pass. A run that has started keeps the values it began with. |
+| `logging.driver`, `max_size`, `max_file` | Live | Read when a container is created. Existing containers keep their settings until recreated. |
+| `logging.ship.*` | Live | Each node picks it up within about 5 seconds. |
 | Alert settings | Live | Stored in raft, not in `cluster.yaml`. |
 | Stack changes | On deploy | Not part of `cluster.yaml`. Redeploy the stack. |
 

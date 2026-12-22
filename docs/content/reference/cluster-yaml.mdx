@@ -487,6 +487,24 @@ The API token (and the secret of each `dns` zone) is a sealed secret set from **
   {"key": "terraform.init_network", "type": "docker network name", "default": "bridge", "reload": "live", "description": "The network the init container runs on, for provider downloads. It needs internet access.", "quirks": "Overlay networks have no internet access. plan and apply do not use this network: they share the target container's."}
 ]} />
 
+### logging
+
+<OptionTable rows={[
+  {"key": "logging.driver", "type": "json-file | local", "default": "json-file", "reload": "live", "description": "Docker log driver for containers that do not set logging: themselves.", "quirks": "Read when a container is created, so existing containers keep theirs until they are recreated."},
+  {"key": "logging.max_size", "type": "size", "default": "10m", "reload": "live", "description": "Size at which a container's log file rotates.", "quirks": "Digits with an optional k, m or g. Zero is refused."},
+  {"key": "logging.max_file", "type": "int", "default": "3", "reload": "live", "description": "Rotated log files kept per container.", "quirks": "At least 1."},
+  {"key": "logging.ship", "type": "object", "default": "absent (off)", "reload": "live", "description": "Sends every container's log lines to an external sink. See [Logs](/docs/features/logging).", "quirks": "Unknown keys are an error."},
+  {"key": "logging.ship.type", "type": "loki | syslog", "reload": "live", "description": "The kind of sink.", "quirks": "Required."},
+  {"key": "logging.ship.enabled", "type": "bool", "default": "true", "reload": "live", "description": "False keeps the settings and ships nothing."},
+  {"key": "logging.ship.url", "type": "URL", "reload": "live", "description": "Loki base URL. The push path /loki/api/v1/push is added.", "quirks": "Required for loki, http or https. Not allowed for syslog."},
+  {"key": "logging.ship.tenant", "type": "string", "reload": "live", "description": "Loki tenant, sent as X-Scope-OrgID.", "quirks": "Loki only."},
+  {"key": "logging.ship.auth_secret", "type": "secret name", "reload": "live", "description": "Cluster secret holding the whole Authorization header value, such as Bearer abc.", "quirks": "Loki only."},
+  {"key": "logging.ship.address", "type": "host:port", "reload": "live", "description": "Syslog server.", "quirks": "Required for syslog. Not allowed for loki."},
+  {"key": "logging.ship.protocol", "type": "udp | tcp | tls", "default": "udp", "reload": "live", "description": "How syslog messages are sent.", "quirks": "tls verifies the server against the public CA bundle."},
+  {"key": "logging.ship.facility", "type": "facility name", "default": "user", "reload": "live", "description": "Syslog facility: kern, user, mail, daemon, auth, syslog, lpr, news, uucp, cron, authpriv, ftp or local0 to local7."},
+  {"key": "logging.ship.labels", "type": "map", "reload": "live", "description": "Extra labels on every line (structured data for syslog).", "quirks": "Names are letters, digits and _. stack, service, instance and node are reserved."}
+]} />
+
 ## Validation errors you may see
 
 Validation stops at the first failure, so you see exactly one error, printed as `Error: invalid config at <path>: <message>`.
@@ -513,6 +531,8 @@ Validation stops at the first failure, so you see exactly one error, printed as 
 | `failover.fence_timeout: must be shorter than node_timeout (10s), or a container can run on two nodes at once` | Fix the timers. |
 | `failover.probe_interval: must be shorter than fence_timeout (15s), or a node cannot be missed before it fences` | Fix the timers. |
 | `failover.stop_grace: must be at most 600s` | Also rejected: zero. |
+| `logging.max_size: "lots" is not a size like 10m, 500k or 1g` | Digits with an optional k, m or g. `logging.max_file` must be at least 1. |
+| `logging.ship.url: is required for a loki sink` | Also `logging.ship.address: is required for a syslog sink`, and `must be host:port`. `auth_secret` and `tenant` are loki only. |
 | `failover.shutdown_push_timeout: must be at most 2h` | Zero is allowed and skips the push. |
 | `auth.api_keys: cannot be disabled without an oidc provider, that would lock everyone out` | Configure OIDC first. |
 | `drives.fast.served_by: only a served drive has a serving node, set mode: served` | Add `mode: served`. |
