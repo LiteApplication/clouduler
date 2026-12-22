@@ -358,8 +358,11 @@ record pointing somewhere, or nothing but a certificate exists for it.
 `clouduler::proxy::run_dns_reconcile` publishes these automatically: every 60
 seconds, on the leader only, it computes the desired record set from
 `ClusterConfig` and replicated state (`cl_dns::records_for`/`plan`/`apply`),
-diffs it against each Cloudflare zone's live records, and converges. Gated
-only on a `cloudflare` section with a readable token being present — unlike
+diffs it against each zone's live records, and converges. Zones are Cloudflare's
+(`cloudflare.zones`, token `_clouduler_cloudflare_token`) and those of the other
+providers (`dns.zones`: `desec`, `rfc2136`, `webhook`, each with its own sealed
+secret `_clouduler_dns_<zone>`); a zone whose secret is unset is skipped. Gated
+only on a `cloudflare` or `dns` section with a readable secret being present — unlike
 certificate issuance, it does not additionally require `proxy.acme.enabled`,
 since a plain A record has nothing to do with TLS.
 
@@ -512,7 +515,7 @@ qemu harness, which should point at a local Pebble server via a custom
 ### What is issued, and by whom
 
 Issuance and renewal run only on the leader, and only when `proxy.acme.enabled`
-is set and a Cloudflare token is readable. Several nodes ordering the same
+is set and a zone's token or key is readable. Several nodes ordering the same
 certificate at once would burn the CA's rate limit and race each other writing
 the result back. Every five minutes the leader:
 
@@ -520,7 +523,7 @@ the result back. Every five minutes the leader:
    ui's own fqdn, that has none stored yet;
 2. runs `renewal_tick` over everything that does have one.
 
-Cloudflare zone ids are resolved from `cloudflare.zones` at the start of every
+Zone ids are resolved from `cloudflare.zones` and `dns.zones` at the start of every
 issuance/renewal pass, not cached across ticks: the token is a replicated
 cluster secret rather than a file read once at startup, so it can be set or
 rotated from the web ui while the daemon is already running. The longest
@@ -555,7 +558,7 @@ so its ACME challenge can be answered with a `_acme-challenge` TXT record.
 That doesn't hold for a domain bought and pointed at the cluster without ever
 being added to Cloudflare — `zones.zone_id_for` finds nothing for it, and by
 default `issue_missing`/`renewal_tick` record
-`ReconcileStatus::Error("no cloudflare zone covers this hostname")` and give
+`ReconcileStatus::Error("no dns zone covers this hostname")` and give
 up rather than guess.
 
 Writing the hostname in a stack's `x-clouduler.proxy` (or a static route)

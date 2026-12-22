@@ -5,9 +5,11 @@ sidebar_position: 6
 
 # DNS publishing
 
-When you publish a service as `vault.example.com`, something has to turn that name into the address of one of your nodes. Clouduler can do this for you: it writes the A, AAAA and CNAME records into your Cloudflare zone and keeps them correct as services move, nodes fail and stacks are removed.
+When you publish a service as `vault.example.com`, something has to turn that name into the address of one of your nodes. Clouduler can do this for you: it writes the A, AAAA and CNAME records into your DNS zone and keeps them correct as services move, nodes fail and stacks are removed.
 
 It only ever deletes records it created itself. Everything else in your zone is left alone.
+
+Four providers are built in: [Cloudflare](#cloudflare), [deSEC](#desec), [RFC 2136](#rfc-2136-tsig) (BIND, Knot, PowerDNS and anything else that takes signed dynamic updates) and a generic [webhook](#webhook). Each zone uses exactly one. Certificates use the same zones, see [Proxy and TLS](/docs/features/proxy-and-tls).
 
 ## How it works
 
@@ -16,10 +18,10 @@ It only ever deletes records it created itself. Everything else in your zone is 
    - On a public network the records come from the node's public address block: `ipv4` becomes an A record, `ipv6` an AAAA record, `domain` a CNAME.
 2. **Which nodes.** The `proxy.dns_publish` mode decides which nodes are listed (see below).
 3. **Reconcile.** Every 60 seconds the leader compares the desired records with the live zone. It deletes records it owns that are no longer wanted, creates missing ones, then updates changed ones. A "Reconcile DNS" button runs it immediately.
-4. **Ownership tag.** For each name Clouduler also writes a TXT record at `_clouduler.<fqdn>` with content like `"cluster=homelab;key=..."`, and sets the record comment to `managed by clouduler (homelab)`. Only records carrying the tag are ever deleted.
-5. **Zone matching.** The longest configured zone that covers a hostname is used. A hostname outside every zone is skipped with the status `no cloudflare zone covers this hostname`.
+4. **Ownership tag.** For each name Clouduler also writes a TXT record at `_clouduler.<fqdn>` with content like `"cluster=homelab;key=..."`, On Cloudflare it also sets the record comment to `managed by clouduler (homelab)`; the other providers have no comments, so the TXT record alone is the tag. Only records carrying the tag are ever deleted.
+5. **Zone matching.** The longest configured zone that covers a hostname is used. A hostname outside every zone is skipped with the status `no dns zone covers this hostname`.
 
-DNS publishing and certificate issuance share the same Cloudflare token and zone list. See [Proxy and TLS](/docs/features/proxy-and-tls).
+DNS publishing and certificate issuance share the same zone list and the same credentials. See [Proxy and TLS](/docs/features/proxy-and-tls).
 
 ### Set it up
 
@@ -27,15 +29,15 @@ DNS publishing and certificate issuance share the same Cloudflare token and zone
 <UiCli.Ui>
 
 1. Create a Cloudflare API token ([guide](/docs/guides/cloudflare-api-token)).
-2. Open **Settings > Network** and the **Cloudflare DNS** page. Switch on **Manage DNS with Cloudflare**, list your **DNS zones**, paste the **API token** and press **Save token**.
-3. On **Settings > Network > Networks**, set a **DNS domain** on each network that serves routes. Leave **Publish to DNS provider (Cloudflare)** on for the networks whose names you want in Cloudflare.
+2. Open **Settings > Network** and the **DNS** page. Press **Add zone**, enter the **Zone** and pick its **Provider**. For Cloudflare, paste the **Cloudflare API token** and press **Save token**. For another provider, fill in its fields, paste its secret (**API token**, **TSIG key** or **Bearer secret**) and press **Save**.
+3. On **Settings > Network > Networks**, set a **DNS domain** on each network that serves routes. Leave **Publish to DNS** on for the networks whose names you want published.
 4. Apply. Open **DNS** (`/dns`) to watch the records.
 
 <UiScreen scenario="lan-3-nodes" route="/dns" caption="DNS: certificates, DNS records and the TLS fingerprint." alt="DNS view" />
 
 The **DNS records** panel lists every record Clouduler manages with its state. **Reconcile DNS** runs a pass now. **Copy fingerprint** under **TLS fingerprint** copies the dashboard certificate fingerprint you need for `clouduler init --join`.
 
-<UiScreen scenario="lan-3-nodes" route="/settings/network?page=cloudflare" caption="Settings, Network, Cloudflare DNS." alt="Cloudflare DNS settings" />
+<UiScreen scenario="lan-3-nodes" route="/settings/network?page=cloudflare" caption="Settings, Network, DNS." alt="DNS settings" />
 
 </UiCli.Ui>
 <UiCli.Cli>
@@ -45,6 +47,11 @@ cloudflare:
   zones:
     - example.com
 
+dns:                        # zones on other providers, see below
+  zones:
+    - name: example.net
+      provider: desec
+
 networks:
   wan:
     type: public
@@ -53,7 +60,7 @@ networks:
     type: private
     subnet: 192.168.1.0/24
     domain: lan.example.com
-    publish_dns: true       # default; false keeps this network's names out of Cloudflare
+    publish_dns: true       # default; false keeps this network's names out of DNS
 
 proxy:
   dns_publish: all-nodes    # or owning-node
@@ -64,10 +71,87 @@ clouduler config reload
 clouduler status           # "certificates & dns" section lists pending and failed records
 ```
 
-The token has no CLI command; set it in the UI.
+Tokens and keys have no CLI command; set them in the UI.
 
 </UiCli.Cli>
 </UiCli>
+
+## Providers
+
+Each zone has one provider. Cloudflare zones are listed under `cloudflare.zones`, exactly as before. Every other zone is an entry of `dns.zones` with a `provider`. A zone name appears once across both lists, and the longest matching zone still wins, so a delegated sub-zone can use a different provider from its parent.
+
+Secrets never go in `cluster.yaml`. Each zone's secret is a sealed cluster secret set from **Settings > Network > DNS**, next to the zone. It is saved at once rather than on **Apply**, can be rotated by saving a new one, and is stored under the reserved name `_clouduler_dns_<zone>` (the Cloudflare token stays `_clouduler_cloudflare_token`). A zone whose secret is not set yet is skipped, with an info line in the log, until it arrives.
+
+| `provider` | Settings | Secret |
+|---|---|---|
+| (Cloudflare) | `cloudflare.zones` | API token |
+| `desec` | none, `url` only for a self-hosted deSEC | deSEC API token |
+| `rfc2136` | `server`, `key_name`, `algorithm` | TSIG key, base64 |
+| `webhook` | `url` | Bearer secret, optional |
+
+### Cloudflare
+
+The original provider, unchanged. See the [API token guide](/docs/guides/cloudflare-api-token).
+
+### deSEC
+
+```yaml title="cluster.yaml"
+dns:
+  zones:
+    - name: example.dedyn.io
+      provider: desec
+```
+
+The secret is a deSEC token with access to the zone. Records are written through the deSEC REST API. deSEC enforces a minimum TTL per zone; Clouduler never asks for less, so a record can carry a longer TTL than the 60 seconds used on other providers for certificate challenges.
+
+### RFC 2136 (TSIG)
+
+```yaml title="cluster.yaml"
+dns:
+  zones:
+    - name: corp.example
+      provider: rfc2136
+      server: ns1.corp.example:53     # the zone's primary; the port defaults to 53
+      key_name: clouduler
+      algorithm: hmac-sha256          # or hmac-sha384, hmac-sha512; default hmac-sha256
+```
+
+Clouduler sends signed dynamic updates (RFC 2136, TSIG per RFC 8945) to `server` over TCP. The secret is the base64 key exactly as `tsig-keygen` prints it. On BIND, for example:
+
+```
+key "clouduler" { algorithm hmac-sha256; secret "..."; };
+zone "corp.example" {
+  type primary;
+  file "corp.example.zone";
+  allow-transfer { key clouduler; };
+  update-policy { grant clouduler zonesub ANY; };
+};
+```
+
+The key must be allowed to do two things: update the zone, and transfer it (AXFR). The transfer is how Clouduler lists the zone's records to find the ones it owns, and without it reconciling fails with a refused transfer. Looking up a single name does not need a transfer.
+
+The server must be reachable from the leader node on TCP. A private zone often has no public nameservers, so the certificate propagation check asks `server` directly when it finds no `NS` records for the zone.
+
+### Webhook
+
+```yaml title="cluster.yaml"
+dns:
+  zones:
+    - name: example.org
+      provider: webhook
+      url: https://dns-hook.internal/clouduler
+```
+
+For any DNS service Clouduler has no driver for. Clouduler sends every operation as a `POST` of a JSON object to `url`, with `Authorization: Bearer <secret>` when a secret is set. `name` is always a fully qualified name without the trailing dot, and TXT `content` is plain text without surrounding quotes.
+
+| `action` | Body | Reply |
+|---|---|---|
+| `list` | `{"action":"list","zone":"example.org"}`, plus `"name"` and `"type"` when only those are wanted | `{"records":[{"id":"1","name":"vault.example.org","type":"A","content":"192.0.2.10","ttl":300}]}` |
+| `create` | `{"action":"create","zone":"example.org","record":{"name":"...","type":"A","content":"...","ttl":300}}` | `{"id":"2"}` (optional) |
+| `update` | `{"action":"update","zone":"example.org","id":"1","record":{...}}` | `{"id":"1"}` (optional) |
+| `delete` | `{"action":"delete","zone":"example.org","id":"1"}` | any `2xx`; `404` also counts as deleted |
+
+Any non-`2xx` reply is an error and the start of its body is shown in the DNS status. `list` must return every record of the zone (or every one of the name and type asked for): Clouduler only deletes what it finds there. `ttl` is `1` for "automatic". An `id` is anything you like; when you leave it out, Clouduler uses `TYPE|name|content`, and a `delete` then also carries that `record`. Requests are retried on `429` and `5xx`.
 
 ## Publish modes
 
@@ -94,7 +178,7 @@ Switching modes is safe: records that are no longer wanted are deleted first on 
 - **Order.** Deletes first, then creates, then updates. Benign duplicate errors from Cloudflare (codes 81057, 81044, 81058) are treated as "already there".
 - **Error attribution.** A failure that affects the whole zone (for example bad credentials) is shown against the zone. A per-record failure is shown against the affected hostnames only.
 - **The dashboard hostname** is published from the leader.
-- **Retries.** The Cloudflare client makes at most 5 attempts (4 retries, with exponential backoff) on 429 and 5xx responses.
+- **Retries.** The Cloudflare, deSEC and webhook clients make at most 5 attempts (4 retries, with exponential backoff) on 429 and 5xx responses; a `Retry-After` header is honoured.
 
 ## Names for clients without Cloudflare
 
@@ -132,19 +216,28 @@ The server answers according to the network the client is on. A client on a subn
   {"key": "proxy.dns_server.networks", "type": "list of network names", "default": "[] (every subnetted network the node has an address on, and every container network with proxy: true)", "reload": "live", "description": "Networks to listen on, at the node's address on each (a container network: its segment address). A public network is served only when listed.", "quirks": "Errors: no network named NAME; NAME has no node address to listen on (also a container network without proxy: true)."},
   {"key": "proxy.dns_server.port", "type": "port", "default": "53", "reload": "live", "description": "UDP and TCP port of the cluster DNS server. Below 1024 needs root.", "quirks": "Must not be 0."},
   {"key": "proxy.dns_server.upstream", "type": "list of IP addresses", "default": "[] (the host's resolvers except Tailscale MagicDNS)", "reload": "live", "description": "Resolvers that names the cluster does not own are forwarded to, tried in order on port 53.", "quirks": "Empty uses /etc/resolv.conf without 100.100.100.100 and fd7a:115c:a1e0::53, which tailnet split DNS can route back to this server and loop; if that leaves none, 1.1.1.1 and 1.0.0.1. Must be IP addresses, not loopback, unspecified or multicast, no duplicates. Changing it restarts the listeners."},
-  {"key": "networks.<name>.publish_dns", "type": "bool", "default": "true", "reload": "live", "description": "When false, the network's names are not written to Cloudflare. Only proxy.dns_server answers them.", "quirks": "false is allowed only on internal and private networks. A public network is always published."},
+  {"key": "networks.<name>.publish_dns", "type": "bool", "default": "true", "reload": "live", "description": "When false, the network's names are not written to a DNS provider. Only proxy.dns_server answers them.", "quirks": "false is allowed only on internal and private networks. A public network is always published."},
   {"key": "cloudflare", "type": "object", "default": "absent", "reload": "live", "description": "Enables Cloudflare DNS management. The API token is a sealed cluster secret set from the UI.", "quirks": "When present, zones must be non-empty."},
-  {"key": "cloudflare.zones", "type": "list of zone names", "reload": "live", "description": "Zones Clouduler may write records into. The longest matching zone wins.", "quirks": "A change wakes the DNS and certificate loops at once, no restart and no waiting for the next tick. Required when cloudflare is set. Every network domain and the dashboard hostname must sit inside one."},
+  {"key": "cloudflare.zones", "type": "list of zone names", "reload": "live", "description": "Zones Clouduler may write records into. The longest matching zone wins.", "quirks": "A change wakes the DNS and certificate loops at once, no restart and no waiting for the next tick. Required when cloudflare is set. Every network domain and the dashboard hostname must sit inside one of the zones of any provider."},
+  {"key": "dns", "type": "object", "default": "absent", "reload": "live", "description": "Zones served by a provider other than Cloudflare. Secrets are sealed cluster secrets set from the UI.", "quirks": "When present, zones must be non-empty."},
+  {"key": "dns.zones[].name", "type": "zone name", "reload": "live", "description": "The zone. The longest matching zone wins.", "quirks": "Unique across dns.zones and cloudflare.zones: NAME is already served by another provider."},
+  {"key": "dns.zones[].provider", "type": "enum", "reload": "live", "description": "desec, rfc2136 or webhook. Cloudflare zones go in cloudflare.zones.", "quirks": "Any other value is a parse error."},
+  {"key": "dns.zones[].server", "type": "host or host:port", "reload": "live", "description": "rfc2136: the zone's primary server, port 53 by default.", "quirks": "Required for rfc2136, refused for the others. No scheme."},
+  {"key": "dns.zones[].key_name", "type": "string", "reload": "live", "description": "rfc2136: the TSIG key name.", "quirks": "Required for rfc2136, refused for the others."},
+  {"key": "dns.zones[].algorithm", "type": "enum", "default": "hmac-sha256", "reload": "live", "description": "rfc2136: hmac-sha256, hmac-sha384 or hmac-sha512.", "quirks": "Refused for the other providers."},
+  {"key": "dns.zones[].url", "type": "url", "reload": "live", "description": "webhook: the endpoint. desec: the API base when it is not desec.io.", "quirks": "Required for webhook, refused for rfc2136. Must be http or https."},
 ]} />
 
 ## Troubleshooting
 
 | Symptom | Likely cause | What to do |
 |---|---|---|
-| Record never appears | Hostname outside every `cloudflare.zones` entry, the network has no `domain`, or no node has an address on the hostname's network (`nodes.<name>.network.<network>`). | Check **DNS** status for `no cloudflare zone covers this hostname` or `no node has an address on network ...`. Add the zone or the node address. Either one also raises the **DNS records could not be updated** alert. |
-| `cloudflare auth failed: ...` | Bad or under-privileged token. The token is not verified when saved. | Rotate the token under **Settings > Network > Cloudflare DNS**. It needs Zone, DNS and Edit permissions. |
-| `zone X not found` | The zone name does not exist in the account behind the token. | Fix the zone list or token. |
-| `cloudflare api error CODE: MESSAGE` | Cloudflare rejected a record. | Read the code; several failures are summarised as `N records failed to apply: ...`. |
+| Record never appears | Hostname outside every zone (`cloudflare.zones` and `dns.zones`), the network has no `domain`, or no node has an address on the hostname's network (`nodes.<name>.network.<network>`). | Check **DNS** status for `no dns zone covers this hostname` or `no node has an address on network ...`. Add the zone or the node address. Either one also raises the **DNS records could not be updated** alert. |
+| `dns provider auth failed: ...` (`cloudflare auth failed` before this release) | Bad or under-privileged token. The token is not verified when saved. | Rotate the token under **Settings > Network > DNS**. Cloudflare needs Zone, DNS and Edit permissions. |
+| `zone X not found` | The zone name does not exist in the account behind the token (or, for RFC 2136, the server does not serve it). | Fix the zone list, token or server. |
+| `dns provider auth failed: ...` | Bad or under-privileged token, or a wrong TSIG key or webhook secret. | Rotate the secret under **Settings > Network > DNS**. |
+| `dns api error CODE: MESSAGE` | The provider rejected a record. For a webhook, `MESSAGE` is the start of its reply body. | Read the code; several failures are summarised as `N records failed to apply: ...`. |
+| RFC 2136: zone transfer refused | The TSIG key may update the zone but not transfer it. | Allow AXFR for the key. |
 | `this node holds no cluster key` when saving a token | The node you are using has no cluster key. | Use a node that holds the key. |
 | Old records remain | They were not created by Clouduler, or the tag is missing. | Delete them in Cloudflare yourself. |
 | A name resolves to the wrong place | Another record (CNAME or hand-made) conflicts. | Remove or fix the foreign record, then press **Reconcile DNS**. |
@@ -152,7 +245,7 @@ The server answers according to the network the client is on. A client on a subn
 ## Quirks and gotchas
 
 <Quirk title="Names on private networks can end up in public DNS" severity="warn">
-Internal and private networks publish to Cloudflare by default (`publish_dns` defaults to true), so `vault.lan.example.com` becomes a public record pointing at a 192.168.x.x address. That is harmless for access (the proxy gates it, see [Proxy and TLS](/docs/features/proxy-and-tls)) but reveals your naming. Set `publish_dns: false` on those networks to keep them out. A public network cannot be set to false.
+Internal and private networks publish to your DNS provider by default (`publish_dns` defaults to true), so `vault.lan.example.com` becomes a public record pointing at a 192.168.x.x address. That is harmless for access (the proxy gates it, see [Proxy and TLS](/docs/features/proxy-and-tls)) but reveals your naming. Set `publish_dns: false` on those networks to keep them out. A public network cannot be set to false.
 </Quirk>
 
 <Quirk title="Public hostnames are reachable through a private-network shortcut" severity="warn">

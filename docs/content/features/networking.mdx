@@ -96,7 +96,7 @@ Networks live in the cluster config, not in a stack. Each node says how it is at
 <UiCli>
 <UiCli.Ui>
 
-Open **Settings**, tab **Network**, page **Networks**, and click **Add network**. Rename the card with the pencil button, then choose **Network type**: Internal, Private, Public, Egress, WireGuard, NAT or Container. Depending on the type you also fill in **Address range** (CIDR), a **Managed (VXLAN)** toggle for a private network, **DNS domain**, and **Publish to DNS provider (Cloudflare)**. Save the page; risky changes ask for confirmation.
+Open **Settings**, tab **Network**, page **Networks**, and click **Add network**. Rename the card with the pencil button, then choose **Network type**: Internal, Private, Public, Egress, WireGuard, NAT or Container. Depending on the type you also fill in **Address range** (CIDR), a **Managed (VXLAN)** toggle for a private network, **DNS domain**, and **Publish to DNS**. Save the page; risky changes ask for confirmation.
 
 Then, in the node settings, a **Network addresses** section has a field for each network the node is on: **Address on NETWORK** for internal and private (an unmanaged private network also shows an **Open ports** editor, enabled once the address is set), **Public IPv4**, **Public IPv6**, **Alias hostname** and **Open ports** for public, and **Interface**, **Use a backup interface**, **Fallback interface**, **Health check address** and **Open ports** for egress. A nat or container network shows no field at all.
 
@@ -121,7 +121,7 @@ networks:
     type: private
     subnet: 192.168.1.0/24
     domain: lan.example.com
-    publish_dns: false    # keep lan.example.com out of Cloudflare
+    publish_dns: false    # keep lan.example.com out of DNS
   wan:                    # public: no subnet
     type: public
     domain: example.com
@@ -178,8 +178,8 @@ There is no CLI command for networks themselves.
 <OptionTable rows={[
   {"key": "networks.NAME.type", "type": "enum", "reload": "live", "required": true, "description": "One of internal, private, public, egress, wireguard, nat, container.", "quirks": "Exactly one internal network is required."},
   {"key": "networks.NAME.subnet", "type": "CIDR", "reload": "live", "description": "Address range for node IPs. Required for internal and private, forbidden for egress, wireguard, nat and public. On a container network it is the address space routed through the router, not a range nodes have addresses in.", "quirks": "Every node IP on the network must be inside it (internal and private). The container overlay skips this range. A container network's range never reserves overlay space."},
-  {"key": "networks.NAME.domain", "type": "DNS name", "reload": "live", "description": "Names under it resolve to node addresses on this network. Required for proxy routes and DNS on a public network. Forbidden for egress, wireguard, nat and container.", "quirks": "No leading or trailing dot, unique across networks. When Cloudflare is configured the domain must be inside a configured zone: DOMAIN is not covered by any configured cloudflare zone."},
-  {"key": "networks.NAME.publish_dns", "type": "bool", "default": "true", "reload": "live", "description": "false keeps the network's hostnames out of Cloudflare; only the cluster DNS server answers them.", "quirks": "Only internal and private networks may set false. A public network always publishes."},
+  {"key": "networks.NAME.domain", "type": "DNS name", "reload": "live", "description": "Names under it resolve to node addresses on this network. Required for proxy routes and DNS on a public network. Forbidden for egress, wireguard, nat and container.", "quirks": "No leading or trailing dot, unique across networks. When a DNS provider is configured the domain must be inside a configured zone: DOMAIN is not covered by any configured dns zone."},
+  {"key": "networks.NAME.publish_dns", "type": "bool", "default": "true", "reload": "live", "description": "false keeps the network's hostnames out of DNS; only the cluster DNS server answers them.", "quirks": "Only internal and private networks may set false. A public network always publishes."},
   {"key": "networks.NAME.access", "type": "list of network names", "reload": "live", "description": "Networks this one may reach. Only on internal, private and container networks. See [Network access](#network-access).", "quirks": "A network always reaches itself and every public network. Absent means no host firewall for this source; `[]` or a list turns enforcement on."},
   {"key": "networks.NAME.managed", "type": "bool", "default": "false", "reload": "live", "description": "Private networks only: Clouduler builds a cluster-wide VXLAN overlay over the subnet and allocates container addresses. See [Managed private networks](#managed-private-networks).", "quirks": "Needs an IPv4 subnet of /16 to /29 that overlaps nothing else. Flipping it, or changing the subnet, is refused while a deployed stack lists the network."},
   {"key": "networks.NAME.container", "type": "map", "reload": "live", "description": "The router, the routed range and what the router side may reach. Required for, and only allowed on, a container network. Options in [Container networks](#container-networks).", "quirks": "A container network takes the routed range in its own `subnet`, plus any further ranges in `subnets`, and may not declare a node address."}

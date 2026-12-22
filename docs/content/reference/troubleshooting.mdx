@@ -170,9 +170,9 @@ Open **DNS > Certificates** in the UI, or run `clouduler status`. The ACME pass 
 | Message | Cause and fix |
 |---|---|
 | `no issued certificate yet, serving a self-signed fallback` | Normal until issuance succeeds. |
-| `no cloudflare zone covers this name, not issuing` / status `no cloudflare zone covers this hostname` | The hostname is outside every listed zone. Add the zone to **DNS zones**. Certificates need the Cloudflare section and token even for HTTP-01. |
-| `no cloudflare token yet, ... will not run` in the log | ACME is on but no token is saved. Save it. |
-| `cloudflare auth failed: ...` | Bad token, or it lacks Zone / DNS / Edit. Create a new token and use **Rotate token**. |
+| `no dns zone covers this name, not issuing` / status `no dns zone covers this hostname` | The hostname is outside every listed zone. Add the zone on the **DNS** page. Certificates need a configured zone and its credentials even for HTTP-01. |
+| `no cloudflare token yet, cloudflare zones are skipped for ...` or `no dns secret yet, the zone is skipped for ...` in the log | The zone's token or key is not saved. Save it on the **DNS** page. |
+| `dns provider auth failed: ...` | Bad token, TSIG key or webhook secret; for Cloudflare, a token that lacks Zone / DNS / Edit. Create a new one and use **Rotate**. |
 | `zone X not found` | The zone name is not in the account behind the token. |
 | `this node holds no cluster key` when saving the token | Save it from a node that has `/etc/clouduler/secrets.key`. |
 | Let's Encrypt rate limiting | Production rate-limits failures. Set **ACME directory URL** to the staging address while testing, then clear the field to switch. Leaving it empty uses production. |
@@ -184,7 +184,7 @@ Details: [Proxy and TLS](/docs/features/proxy-and-tls), [Cloudflare API token gu
 
 | Symptom | Cause and fix |
 |---|---|
-| `cloudflare api error CODE: MESSAGE` or `N records failed to apply: ...` | Cloudflare refused a record. Read the code in the message. |
+| `dns api error CODE: MESSAGE` or `N records failed to apply: ...` | The DNS provider refused a record. Read the code in the message. |
 | No records after a leader change | DNS and certificate work run only on the raft leader. Expect a short pause. |
 | Records missing after switching `proxy.dns_publish` to `owning-node` | The switch deletes records for nodes that no longer own a service. Change it while nothing is mid-failover. |
 | `vault.lan.example.com` appears in public DNS pointing at a 192.168.x.x address | `publish_dns` defaults to true on internal and private networks. Set `publish_dns: false` on them. |
@@ -320,7 +320,7 @@ Details: [MCP server](/docs/features/mcp), [MCP clients guide](/docs/guides/mcp-
 
 ## FAQ
 
-**Do I need Cloudflare?** For certificates and public DNS, yes: the whole ACME pass is gated on the Cloudflare section and token. Without it the cluster keeps its self-signed certificate and joins are pinned by fingerprint.
+**Do I need Cloudflare?** No, but you need some DNS provider for certificates and public DNS: Cloudflare, deSEC, an RFC 2136 server or a webhook. The whole ACME pass is gated on a configured zone and its credentials. Without one the cluster keeps its self-signed certificate and joins are pinned by fingerprint.
 
 **Is the cluster traffic encrypted?** No. Raft, replication and the overlay are authenticated with the cluster key but plain TCP afterwards, so run them over a trusted network or a VPN. See [Ports and firewall](/docs/reference/ports-and-firewall).
 
