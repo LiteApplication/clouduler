@@ -40,11 +40,11 @@ steps:
   - assert_serial: { node: n1, contains: "net=cluster name=admin.cl.test -> 10.10.0.1,10.10.0.2,10.10.0.3,", timeout: 60 }
   - assert_serial: { node: n1, contains: "net=cluster name=intranet.lan.test -> REFUSED", timeout: 60 }
   # Over the lan range it is a lan client: the lan host and the public host
-  # resolve to the lan addresses of the nodes that have one (the public host
-  # falls back to n3's public address, n3 being off the lan), the cluster host
-  # is refused.
+  # resolve to the lan addresses of the nodes that have one (n3 is off the lan
+  # and every proxy relays to the owner, so no public address is handed to a
+  # lan client), the cluster host is refused.
   - assert_serial: { node: n1, contains: "net=lan name=intranet.lan.test -> 192.168.50.1,192.168.50.2,", timeout: 60 }
-  - assert_serial: { node: n1, contains: "net=lan name=app.wan.test -> 192.168.50.1,192.168.50.2,203.0.113.3,", timeout: 60 }
+  - assert_serial: { node: n1, contains: "net=lan name=app.wan.test -> 192.168.50.1,192.168.50.2,", timeout: 60 }
   - assert_serial: { node: n1, contains: "net=lan name=admin.cl.test -> REFUSED", timeout: 60 }
   # Over the public range it is a public client: public addresses, and the
   # names of the two private networks are refused outright, as is anything
@@ -55,7 +55,7 @@ steps:
   - assert_serial: { node: n1, contains: "net=wan name=nope.invalid -> REFUSED", timeout: 60 }
 
   # n2 is the same shape as n1 (asking n3, and n1 over the lan).
-  - assert_serial: { node: n2, contains: "net=lan name=app.wan.test -> 192.168.50.1,192.168.50.2,203.0.113.3,", timeout: 60 }
+  - assert_serial: { node: n2, contains: "net=lan name=app.wan.test -> 192.168.50.1,192.168.50.2,", timeout: 60 }
   - assert_serial: { node: n2, contains: "net=wan name=app.wan.test -> 203.0.113.1,203.0.113.2,203.0.113.3,", timeout: 60 }
   - assert_serial: { node: n2, contains: "net=wan name=intranet.lan.test -> REFUSED", timeout: 60 }
 
@@ -69,6 +69,7 @@ steps:
   # private address.
   - assert_serial_absent: { node: n1, regex: "net=(cluster|wan) name=intranet.lan.test -> [0-9]" }
   - assert_serial_absent: { node: n1, regex: "net=(lan|wan) name=admin.cl.test -> [0-9]" }
+  - assert_serial_absent: { node: n1, regex: "net=lan name=app.wan.test -> .*203\\.0\\.113\\." }
   - assert_serial_absent: { node: n1, regex: "net=wan name=app.wan.test -> .*(10\\.10\\.|192\\.168\\.)" }
   - assert_serial_absent: { node: n2, regex: "net=(cluster|wan) name=intranet.lan.test -> [0-9]" }
   - assert_serial_absent: { node: n3, regex: "net=wan name=(intranet.lan|admin.cl).test -> [0-9]" }
