@@ -26,7 +26,7 @@ flowchart LR
 2. The **scheduler** turns each service into one or more **instances** (named `STACK.SERVICE.INDEX`, for example `vaultwarden.app.0`) and picks a node for each. See [Placement](/docs/features/placement).
 3. The node's daemon creates the container and keeps it running. If the node dies, the instance is placed somewhere else. See [Failover](/docs/features/failover).
 
-You can deploy from the web UI or the CLI. Both do the same thing; the difference is how much they check first (see [validation](#validation-differs-between-the-ui-and-the-cli)).
+You can deploy from the web UI or the CLI. Both do the same thing; validation is the same in both (see [validation](#validation-is-the-same-in-the-ui-and-the-cli)).
 
 ## Deploy a stack
 
