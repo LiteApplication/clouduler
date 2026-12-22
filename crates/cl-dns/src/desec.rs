@@ -3,6 +3,7 @@
 //! its value list and writes it back.
 
 use std::collections::HashMap;
+use std::sync::{Arc, OnceLock};
 
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
@@ -17,6 +18,20 @@ const DEFAULT_BASE_URL: &str = "https://desec.io/api/v1";
 const AUTO_TTL: u32 = 300;
 /// deSEC's default minimum, used until the zone says otherwise.
 const DEFAULT_MIN_TTL: u32 = 3600;
+
+/// One lock per zone (per API base), shared by every client of it: an RRset
+/// is changed by reading it, editing the values and writing it all back, so
+/// two writers (a certificate challenge and a record publish) would otherwise
+/// each drop the other's value.
+fn zone_lock(base_url: &str, zone: &str) -> Arc<tokio::sync::Mutex<()>> {
+    static LOCKS: OnceLock<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> = OnceLock::new();
+    LOCKS
+        .get_or_init(|| Mutex::new(HashMap::new()))
+        .lock()
+        .entry(format!("{base_url}|{zone}"))
+        .or_default()
+        .clone()
+}
 
 pub struct Desec {
     http: reqwest::Client,
@@ -225,6 +240,12 @@ impl Desec {
     }
 
     pub async fn create_record(&self, zone: &str, input: &RecordInput) -> Result<Record> {
+        let lock = zone_lock(&self.base_url, zone);
+        let _guard = lock.lock().await;
+        self.create_locked(zone, input).await
+    }
+
+    async fn create_locked(&self, zone: &str, input: &RecordInput) -> Result<Record> {
         let sub = subname(zone, &input.name)?;
         let kind = type_str(input.kind);
         let ttl = self.wire_ttl(zone, input.ttl);
@@ -269,12 +290,14 @@ impl Desec {
     }
 
     pub async fn update_record(&self, zone: &str, id: &str, input: &RecordInput) -> Result<Record> {
+        let lock = zone_lock(&self.base_url, zone);
+        let _guard = lock.lock().await;
         let (old_kind, old_name, old_content) = parse_id(id)?;
         let same_set =
             old_kind == type_str(input.kind) && old_name.eq_ignore_ascii_case(&input.name);
         if !same_set {
-            self.delete_record(zone, id).await?;
-            return self.create_record(zone, input).await;
+            self.delete_locked(zone, id).await?;
+            return self.create_locked(zone, input).await;
         }
         let sub = subname(zone, &input.name)?;
         let kind = type_str(input.kind);
@@ -294,6 +317,12 @@ impl Desec {
     }
 
     pub async fn delete_record(&self, zone: &str, id: &str) -> Result<()> {
+        let lock = zone_lock(&self.base_url, zone);
+        let _guard = lock.lock().await;
+        self.delete_locked(zone, id).await
+    }
+
+    async fn delete_locked(&self, zone: &str, id: &str) -> Result<()> {
         let (kind_str, name, content) = parse_id(id)?;
         let sub = subname(zone, &name)?;
         let kind = parse_type(&kind_str);
@@ -443,6 +472,81 @@ mod tests {
         let d = Desec::new("tok", Some(&server.uri()));
         d.check_zone("example.net").await.unwrap();
         d
+    }
+
+    /// An RRset store that answers like deSEC, slowly enough that unserialized
+    /// read-modify-write cycles would overlap.
+    struct Store(std::sync::Mutex<Option<Vec<String>>>);
+
+    impl wiremock::Respond for Store {
+        fn respond(&self, req: &wiremock::Request) -> ResponseTemplate {
+            let mut set = self.0.lock().unwrap();
+            let body: serde_json::Value = serde_json::from_slice(&req.body).unwrap_or_default();
+            let records = || -> Vec<String> {
+                body["records"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|v| v.as_str().unwrap().to_string())
+                    .collect()
+            };
+            match req.method.as_str() {
+                "GET" => match &*set {
+                    Some(records) => ResponseTemplate::new(200)
+                        .set_delay(std::time::Duration::from_millis(100))
+                        .set_body_json(serde_json::json!({
+                            "subname": "a", "type": "TXT", "ttl": 3600, "records": records,
+                        })),
+                    None => {
+                        ResponseTemplate::new(404).set_delay(std::time::Duration::from_millis(100))
+                    }
+                },
+                _ => {
+                    *set = Some(records());
+                    ResponseTemplate::new(200).set_body_json(serde_json::json!({}))
+                }
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn concurrent_writes_to_one_rrset_do_not_drop_each_other() {
+        struct Shared(Arc<Store>);
+        impl wiremock::Respond for Shared {
+            fn respond(&self, req: &wiremock::Request) -> ResponseTemplate {
+                self.0.respond(req)
+            }
+        }
+        let server = MockServer::start().await;
+        let shared = Arc::new(Store(std::sync::Mutex::new(None)));
+        Mock::given(path("/domains/example.net/rrsets/a/TXT/"))
+            .respond_with(Shared(shared.clone()))
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/domains/example.net/rrsets/"))
+            .respond_with(Shared(shared.clone()))
+            .mount(&server)
+            .await;
+        let a = Desec::new("tok", Some(&server.uri()));
+        let b = Desec::new("tok", Some(&server.uri()));
+        let make = |content: &str| RecordInput {
+            name: "a.example.net".to_string(),
+            kind: RecordType::TXT,
+            content: content.to_string(),
+            ttl: 3600,
+            proxied: false,
+            comment: None,
+        };
+        let (one, two) = (make("one"), make("two"));
+        let (x, y) = tokio::join!(
+            a.create_record("example.net", &one),
+            b.create_record("example.net", &two),
+        );
+        x.unwrap();
+        y.unwrap();
+        let records = shared.0.lock().unwrap().clone().unwrap();
+        assert_eq!(records.len(), 2, "{records:?}");
     }
 
     #[tokio::test]
