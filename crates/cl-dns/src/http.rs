@@ -20,7 +20,10 @@ pub(crate) struct Reply {
 }
 
 pub(crate) fn client() -> reqwest::Client {
+    // No redirects: a provider that answers 3xx must not send the token or the
+    // request body on to another host.
     reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(30))
         .connect_timeout(Duration::from_secs(10))
         .build()

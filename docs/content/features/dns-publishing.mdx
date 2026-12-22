@@ -178,7 +178,7 @@ Switching modes is safe: records that are no longer wanted are deleted first on 
 - **Order.** Deletes first, then creates, then updates. Benign duplicate errors from Cloudflare (codes 81057, 81044, 81058) are treated as "already there".
 - **Error attribution.** A failure that affects the whole zone (for example bad credentials) is shown against the zone. A per-record failure is shown against the affected hostnames only.
 - **The dashboard hostname** is published from the leader.
-- **Retries.** The Cloudflare, deSEC and webhook clients make at most 5 attempts (4 retries, with exponential backoff) on 429 and 5xx responses; a `Retry-After` header is honoured.
+- **Retries.** The Cloudflare, deSEC and webhook clients make at most 5 attempts (4 retries, with exponential backoff) on 429 and 5xx responses; a `Retry-After` header is honoured. Redirects are never followed, so a `3xx` from the provider or webhook is an error.
 
 ## Names for clients without Cloudflare
 

@@ -118,6 +118,7 @@ impl Cloudflare {
     pub fn with_base_url(token: impl Into<String>, base_url: impl Into<String>) -> Self {
         Cloudflare {
             http: reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
                 .timeout(Duration::from_secs(30))
                 .connect_timeout(Duration::from_secs(10))
                 .build()

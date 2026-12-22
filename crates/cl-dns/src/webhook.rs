@@ -353,6 +353,30 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_redirect_is_not_followed() {
+        let elsewhere = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(ResponseTemplate::new(200))
+            .expect(0)
+            .mount(&elsewhere)
+            .await;
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .respond_with(
+                ResponseTemplate::new(307).insert_header("Location", elsewhere.uri().as_str()),
+            )
+            .mount(&server)
+            .await;
+        let hook = Webhook::new(server.uri(), Some("s3cret".to_string()));
+        let err = hook
+            .create_record("example.org", &input())
+            .await
+            .unwrap_err();
+        assert!(matches!(err, DnsError::Api { code: 307, .. }), "{err}");
+        assert!(elsewhere.received_requests().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
     async fn a_rejected_secret_is_an_auth_error() {
         let server = MockServer::start().await;
         Mock::given(method("POST"))
