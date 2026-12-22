@@ -19,6 +19,9 @@ use crate::reconcile::{StepErrors, Target, LABEL_REVISION};
 
 /// How long a stopped job container gets to shut down once its timeout passed.
 const KILL_GRACE: Duration = Duration::from_secs(10);
+/// How long a started run may have no container at all (an image pull, a slow create) before it
+/// counts as vanished.
+const MISSING_GRACE_SECS: i64 = 5 * 60;
 
 /// What this node should do about one job instance right now.
 #[derive(Debug, PartialEq, Eq)]
@@ -91,11 +94,19 @@ pub(crate) fn decide(
             };
             done(ok, c.exit_code, message, false)
         }
-        None => match (step_error, timed_out) {
-            (Some(e), _) => done(false, None, e.to_string(), false),
-            (None, true) => done(false, None, timeout_message(), false),
-            _ => Step::Hold,
-        },
+        None => {
+            let vanished = run
+                .started_at
+                .is_some_and(|at| now.saturating_sub(at) > MISSING_GRACE_SECS);
+            match (step_error, timed_out) {
+                (Some(e), _) => done(false, None, e.to_string(), false),
+                (None, true) => done(false, None, timeout_message(), false),
+                (None, false) if vanished => {
+                    done(false, None, "the container disappeared".to_string(), false)
+                }
+                _ => Step::Hold,
+            }
+        }
     }
 }
 
@@ -376,5 +387,25 @@ mod tests {
             decide(Some(&r), None, None, &schedule(), 400),
             Step::Finish { ok: false, .. }
         ));
+    }
+
+    #[test]
+    fn a_container_that_vanished_mid_run_fails_the_run_without_waiting_for_the_timeout() {
+        let r = run(JobRunStatus::Running, Some(100));
+        let long = Schedule {
+            timeout: Some(Duration::from_secs(3600)),
+            ..schedule()
+        };
+        let Step::Finish { ok, message, .. } = decide(
+            Some(&r),
+            None,
+            None,
+            &long,
+            100 + MISSING_GRACE_SECS + 1,
+        ) else {
+            panic!("expected a finish");
+        };
+        assert!(!ok);
+        assert!(message.contains("disappeared"));
     }
 }
