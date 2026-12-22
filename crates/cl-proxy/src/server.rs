@@ -1209,9 +1209,12 @@ async fn proxy_websocket(
                 return;
             }
         };
-        let mut client_io = TokioIo::new(client_io);
-        let mut backend_io = TokioIo::new(backend_io);
-        if let Err(e) = tokio::io::copy_bidirectional(&mut client_io, &mut backend_io).await {
+        let client_io = TokioIo::new(client_io);
+        let backend_io = TokioIo::new(backend_io);
+        if let Err(e) =
+            crate::relay::relay_idle(client_io, backend_io, crate::relay::WEBSOCKET_IDLE_TIMEOUT)
+                .await
+        {
             debug!(error = %e, "websocket relay ended");
         }
     });

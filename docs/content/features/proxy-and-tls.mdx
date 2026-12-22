@@ -241,6 +241,8 @@ On an `http2` route:
 
 For an HTTP/2 visitor the proxy routes on `:authority` (a conflicting `Host` header is ignored), joins the browser's one-cookie-per-header `Cookie` headers into one, and drops connection-specific headers such as `Connection`, `Keep-Alive` and `Proxy-Connection`. The proxy advertises RFC 8441 extended CONNECT, so a websocket opened on an HTTP/2 stream is accepted on any route with `websockets` on. The same route, auth and path checks apply. The container always sees a normal HTTP/1.1 `Upgrade: websocket` request with a key the proxy generates, and the proxy turns its `101` into a `200` on the stream. Server push is not implemented.
 
+A websocket (over HTTP/1.1 or HTTP/2) is closed after an hour in which neither side sent a byte. Pings reset the timer.
+
 The proxy's health check still uses HTTP/1.1, so the container must answer HTTP/1.1 on that port as well, or the route will look unhealthy.
 
 ## Redirects and static backends

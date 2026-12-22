@@ -18,6 +18,7 @@ mod error;
 mod health;
 mod http01;
 mod middleware;
+mod relay;
 mod route;
 mod server;
 
