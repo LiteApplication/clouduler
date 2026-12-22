@@ -207,7 +207,7 @@ With `forward_headers: true`, a request that passed the login reaches the app wi
 | Header | Value |
 |---|---|
 | `X-Remote-User` | The username claim (`proxy.auth.username_claim`), or the subject if the token has none. |
-| `X-Remote-Groups` | The groups claim, comma-separated. A group name with a comma in it cannot be told apart. |
+| `X-Remote-Groups` | The groups claim, comma-separated. A comma or `%` inside a group name is sent as `%2C` or `%25`, so split on commas first, then decode. |
 | `X-Remote-Email` | The `email` claim. Left out when the provider sent none. Needs the `email` scope, which is in the default scopes. |
 | `X-Remote-Jwt` | Only with `jwt_secret`: an HS256 token the app can verify. |
 

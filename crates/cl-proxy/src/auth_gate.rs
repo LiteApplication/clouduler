@@ -593,7 +593,7 @@ impl AuthGate {
             }
         };
         set("x-remote-user", &visitor.username);
-        set("x-remote-groups", &visitor.groups.join(","));
+        set("x-remote-groups", &groups_header(&visitor.groups));
         if !visitor.email.is_empty() {
             set("x-remote-email", &visitor.email);
         }
@@ -1826,8 +1826,25 @@ fn message_page(
     )
 }
 
+/// The `X-Remote-Groups` value: names joined by commas, with `%` and `,`
+/// inside a name percent-encoded so a name can't pass for two.
+fn groups_header(groups: &[String]) -> String {
+    groups
+        .iter()
+        .map(|g| g.replace('%', "%25").replace(',', "%2C"))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_group_name_with_a_comma_stays_one_entry() {
+        let groups = vec!["admins".to_string(), "a,b".to_string(), "100%".to_string()];
+        assert_eq!(super::groups_header(&groups), "admins,a%2Cb,100%25");
+        assert_eq!(super::groups_header(&[]), "");
+    }
+
     use super::*;
     use crate::route::Route;
 
