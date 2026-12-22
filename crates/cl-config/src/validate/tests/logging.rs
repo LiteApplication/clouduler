@@ -34,6 +34,7 @@ fn ship_sinks_are_validated() {
         "type: loki\n    url: http://l\n    labels: { stack: x }",
         "type: loki\n    url: http://l\n    labels: { bad-name: x }",
         "type: loki\n    url: http://l\n    address: h:1",
+        "type: loki\n    url: http://l\n    auth_secret: _clouduler_cloudflare_token",
     ] {
         assert!(
             with(&format!("logging:\n  ship:\n    {bad}\n")).is_err(),

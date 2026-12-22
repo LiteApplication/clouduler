@@ -275,6 +275,11 @@ impl LogShipConfig {
             if name.is_empty() {
                 return bad("auth_secret", "must not be empty");
             }
+            // The secret is sent to the sink as a header: a reserved one (the cluster's own
+            // tokens and keys, which no API reads back) must not be exportable this way.
+            if name.starts_with("_clouduler") {
+                return bad("auth_secret", "must name one of your own secrets");
+            }
         }
         for key in self.labels.keys() {
             let mut chars = key.chars();
