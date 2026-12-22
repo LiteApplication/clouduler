@@ -87,6 +87,7 @@ export const CONFIG_SLUG_TAB: Record<string, string> = {
   cluster: 'general',
   failover: 'general',
   terraform: 'general',
+  logging: 'general',
   review: 'general',
   networks: 'network',
   web: 'network',

@@ -97,6 +97,21 @@ export function normalizeConfig(cfg: ClusterConfig): ClusterConfig {
         }
       : null,
     terraform: cfg.terraform ? { ...cfg.terraform } : null,
+    logging: cfg.logging
+      ? {
+          ...cfg.logging,
+          ship: cfg.logging.ship
+            ? {
+                ...cfg.logging.ship,
+                url: nullable(cfg.logging.ship.url),
+                tenant: nullable(cfg.logging.ship.tenant),
+                address: nullable(cfg.logging.ship.address),
+                auth_secret: nullable(cfg.logging.ship.auth_secret),
+                labels: cfg.logging.ship.labels ?? {},
+              }
+            : null,
+        }
+      : cfg.logging,
     proxy: {
       ...cfg.proxy,
       acme: {

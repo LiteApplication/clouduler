@@ -12,6 +12,7 @@ import {
   FailoverSection,
   GitBackupSection,
   McpSection,
+  LoggingSection,
   TerraformSection,
   NetworksSection,
   ProxySection,
@@ -153,6 +154,15 @@ export const CONFIG_PAGES: ConfigPage[] = [
     group: 'General',
     keys: ['terraform'],
     Component: TerraformSection,
+  },
+  {
+    slug: 'logging',
+    label: 'Logs',
+    icon: 'terminal',
+    blurb: 'How much container log is kept, and where it is sent.',
+    group: 'General',
+    keys: ['logging'],
+    Component: LoggingSection,
   },
 ];
 

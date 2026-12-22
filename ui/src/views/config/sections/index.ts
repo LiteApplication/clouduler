@@ -14,6 +14,7 @@ export { SecretsSection } from './Secrets';
 export { GitBackupSection } from './GitBackup';
 export { TerraformSection } from './Terraform';
 export { McpSection } from './Mcp';
+export { LoggingSection } from './Logging';
 export { AuthSection } from './Auth';
 export { ServiceLoginSection } from './ServiceLogin';
 export { ProxySection } from './Proxy';
