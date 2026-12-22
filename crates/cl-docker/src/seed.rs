@@ -95,6 +95,9 @@ fn has_content(dir: &Path) -> std::io::Result<bool> {
 }
 
 fn decide(dir: &Path, seed: &VolumeSeed, image_id: &str) -> std::io::Result<Decision> {
+    // A volume nobody has mounted yet has no directory: docker would create it
+    // at the bind mount, which comes after the seed.
+    std::fs::create_dir_all(dir)?;
     match read_marker(dir) {
         Some(marker) => {
             if marker["complete"].as_bool() != Some(true) {
@@ -397,6 +400,15 @@ mod tests {
             b.append_data(&mut h, format!("app/{name}"), *body).unwrap();
         }
         b.into_inner().unwrap()
+    }
+
+    #[test]
+    fn a_volume_directory_that_does_not_exist_yet_is_seeded() {
+        let d = tempfile::tempdir().unwrap();
+        let dir = d.path().join("fast").join("new-volume");
+        let s = seed(&dir, SeedMode::Empty, "web");
+        assert_eq!(decide(&dir, &s, "sha256:a").unwrap(), Decision::Seed);
+        assert!(dir.is_dir());
     }
 
     #[test]
