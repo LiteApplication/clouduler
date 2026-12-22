@@ -7,6 +7,7 @@ import type { SelfUpdateCheck, SelfUpdateRunState } from '../api/types';
 import { useAuth } from '../auth/AuthContext';
 import { Banner, useConfirm, useToast } from '../ds';
 import { useClusterState } from '../state/store';
+import { ReleaseNotes } from '../views/infra/ReleaseNotes';
 import { isNewer } from './version';
 
 const CHECK_CONFIG = '_clouduler_self_update_check';
@@ -41,9 +42,15 @@ export function UpdateBanner() {
   if (!behind) return null;
 
   const start = async () => {
+    const notes = await api.selfUpdateReleases().then((r) => r.notes?.[tag]).catch(() => undefined);
     const ok = await confirm({
       title: `Update to ${tag}?`,
-      body: 'Nodes download the release, then restart one at a time once all are ready.',
+      body: (
+        <div className="stack">
+          <p>Nodes download the release, then restart one at a time once all are ready.</p>
+          <ReleaseNotes tag={tag} notes={notes} />
+        </div>
+      ),
       confirmLabel: `Update all nodes to ${tag}`,
       confirmVariant: 'primary',
     });
