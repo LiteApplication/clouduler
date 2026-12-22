@@ -45,7 +45,7 @@ impl GitBackup {
             Err(_) => {
                 let mut opts = RepositoryInitOptions::new();
                 opts.bare(true);
-                opts.initial_head(branch);
+                opts.initial_head(branch)?;
                 let repo = Repository::init_opts(dir, &opts)?;
                 // Bare repos need objects/tmp for libgit2's temp file operations.
                 let tmp = dir.join("objects").join("tmp");
@@ -1148,7 +1148,7 @@ pub fn clone_with_agent(url: &str, branch: &str, dir: &Path) -> Result<()> {
     fetch_options.remote_callbacks(callbacks);
     let mut builder = git2::build::RepoBuilder::new();
     builder.fetch_options(fetch_options);
-    builder.branch(branch);
+    builder.branch(branch)?;
     builder.clone(url, dir)?;
     Ok(())
 }

@@ -61,7 +61,7 @@ humantime-serde.workspace = true
 mime_guess = "2"
 # For `git2::Oid` only, in `routes::git_backup` - the git2 IO itself all lives
 # in `cl-backup`.
-git2 = { version = "0.21", default-features = false, features = ["vendored-libgit2", "vendored-openssl", "ssh"] }
+git2 = { version = "0.22", default-features = false, features = ["vendored-libgit2", "vendored-openssl", "ssh"] }
 
 [features]
 # Derive TypeScript bindings for the wire types (see docs/content/contributing/typescript-bindings).
