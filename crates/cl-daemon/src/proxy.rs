@@ -1087,16 +1087,19 @@ async fn dns_setup(
         }
     }
     for zone in cfg.dns.iter().flat_map(|d| &d.zones) {
-        let Some(secret) = dns_zone_secret(cluster, key, &zone.name).await else {
+        let secret = dns_zone_secret(cluster, key, &zone.name).await;
+        // A webhook may be open on a private network; every other provider needs its secret.
+        if secret.is_none() && zone.provider != DnsProviderKind::Webhook {
             info!(zone = %zone.name, "no dns secret yet, the zone is skipped for {context}");
             continue;
-        };
+        }
+        let secret_or_empty = secret.clone().unwrap_or_default();
         let url = zone.url.as_deref();
         client = match zone.provider {
-            DnsProviderKind::Desec => client.with_desec(&zone.name, &secret, url),
+            DnsProviderKind::Desec => client.with_desec(&zone.name, &secret_or_empty, url),
             DnsProviderKind::Webhook => {
                 let Some(url) = url else { continue };
-                client.with_webhook(&zone.name, url, Some(secret))
+                client.with_webhook(&zone.name, url, secret)
             }
             DnsProviderKind::Rfc2136 => {
                 let (Some(server), Some(key_name)) = (zone.server.as_deref(), zone.key_name.as_deref())
@@ -1104,7 +1107,7 @@ async fn dns_setup(
                     continue;
                 };
                 let algorithm = zone.algorithm.as_deref().unwrap_or("hmac-sha256");
-                if let Err(e) = client.add_rfc2136(&zone.name, server, key_name, algorithm, &secret) {
+                if let Err(e) = client.add_rfc2136(&zone.name, server, key_name, algorithm, &secret_or_empty) {
                     warn!(zone = %zone.name, error = %e, "unusable rfc2136 settings, the zone is skipped for {context}");
                     continue;
                 }
