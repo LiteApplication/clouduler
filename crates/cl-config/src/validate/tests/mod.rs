@@ -4,6 +4,7 @@ mod backup;
 mod container;
 mod drive;
 mod failover;
+mod logging;
 mod managed;
 mod network;
 mod node;

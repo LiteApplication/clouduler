@@ -3,6 +3,7 @@ mod defaults;
 mod drive;
 mod failover;
 mod integrations;
+mod logging;
 mod network;
 mod node;
 mod proxy;
@@ -14,6 +15,7 @@ use defaults::*;
 pub use drive::*;
 pub use failover::*;
 pub use integrations::*;
+pub use logging::*;
 pub use network::*;
 pub use node::*;
 pub use proxy::*;
@@ -70,6 +72,9 @@ pub struct ClusterConfig {
     /// Per-service OpenTofu modules. Absent means the feature is off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub terraform: Option<TerraformConfig>,
+    /// Container log retention and shipping.
+    #[serde(default)]
+    pub logging: LoggingConfig,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

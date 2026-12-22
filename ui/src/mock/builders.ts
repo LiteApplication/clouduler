@@ -404,6 +404,7 @@ export class ScenarioBuilder {
       },
       mcp: { enabled: true },
       updates: { check_interval: '6h' },
+      logging: { driver: 'json-file', max_size: '10m', max_file: 3 },
     } as unknown as ClusterConfig;
 
     const names = this.nodeInputs.map((n) => n.name);
@@ -451,6 +452,7 @@ export class ScenarioBuilder {
       gitBackupCommits: [],
       gitWebhookSecretSet: false,
       cloudflareTokenSet: false,
+      dnsZoneSecrets: {},
       oidcSecretSet: false,
       proxyAuthSecretSet: false,
       clusterKey: { fingerprint: fakeDigest('key').slice(7, 23), held: true },

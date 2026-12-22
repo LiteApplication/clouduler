@@ -836,6 +836,11 @@
       "shutdown_push_timeout": "15m",
       "stop_grace": "30s"
     },
+    "logging": {
+      "driver": "json-file",
+      "max_file": 3,
+      "max_size": "10m"
+    },
     "mcp": {
       "enabled": true
     },

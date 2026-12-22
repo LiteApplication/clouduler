@@ -50,6 +50,9 @@ pub use cluster::{
     PublicAddress, SecretsConfig, SelfUpdateConfig, TerraformConfig, WebConfig, DEFAULT_RPC_PORT,
     DEFAULT_STOP_GRACE, DEFAULT_TERRAFORM_IMAGE, DEFAULT_WEB_BACKEND_PORT, MAX_STOP_GRACE,
     MIN_IMAGE_CHECK_INTERVAL,
+    validate_service_logging, EffectiveLogging, LogDriver, LogShipConfig, LogSinkKind,
+    LoggingConfig, SyslogFacility, SyslogProtocol, DEFAULT_LOG_MAX_FILE, DEFAULT_LOG_MAX_SIZE,
+    LOG_DRIVERS,
 };
 pub use error::{ConfigError, Result};
 pub use netalloc::{
@@ -63,7 +66,7 @@ pub use stack::{
     ByteSize, Command, CompiledSchedule, CorsPolicy, Deploy, DeployMode, DeployRestartPolicy,
     DeviceCount, DeviceMapping, DeviceRequest, DockerSocket, DockerSocketMode, ExposePort,
     GpuRequirement, Headers, Healthcheck, HealthcheckTest, LogRule, LogStream, Middleware,
-    ObjectRef, Placement, PortMapping, PortRange, Protocol, ProxyRoute, PublishMode, RedirectRegex,
+    ObjectRef, ServiceLogging, Placement, PortMapping, PortRange, Protocol, ProxyRoute, PublishMode, RedirectRegex,
     Reservations, ResourceSpec, Resources, RestartPolicy, Schedule, Service, ServiceAction,
     ServiceExtensions, StackAlerts, StackConfig, StackDefaults, StackFile, StackLink, StackNetwork,
     StackRequirements, StackSecret, StackVolume, TerraformService, TfConfigBinding,

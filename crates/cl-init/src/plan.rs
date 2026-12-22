@@ -146,6 +146,7 @@ pub fn new_cluster(plan: &ClusterPlan) -> Result<ClusterConfig> {
         mcp: McpConfig { enabled: false },
         updates: Default::default(),
         terraform: None,
+        logging: Default::default(),
     };
 
     config

@@ -10,6 +10,7 @@ mod derived;
 mod devices;
 mod extensions;
 mod healthcheck;
+mod logging;
 mod objects;
 mod port;
 mod requirements;
@@ -34,6 +35,7 @@ pub use extensions::{
     SERVED_URL_PREFIX,
 };
 pub use healthcheck::{Healthcheck, HealthcheckTest};
+pub use logging::ServiceLogging;
 pub use objects::{ObjectRef, SECRET_DIR};
 pub use port::{PortMapping, PortRange, Protocol, PublishMode};
 pub use requirements::{BoundPort, GpuRequirement, StackRequirements};
@@ -195,6 +197,9 @@ pub struct Service {
     /// own `STOPSIGNAL` (usually `SIGTERM`) when unset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stop_signal: Option<String>,
+    /// Log driver and options, over the cluster's `logging` defaults.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub logging: Option<ServiceLogging>,
     /// Cluster configs mounted into this service.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub configs: Vec<ObjectRef>,

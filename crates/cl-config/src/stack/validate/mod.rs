@@ -38,6 +38,7 @@ impl StackFile {
         self.validate_alerts()?;
         self.validate_terraform()?;
         self.validate_schedules()?;
+        self.validate_logging()?;
         Ok(())
     }
 

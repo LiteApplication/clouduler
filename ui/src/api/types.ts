@@ -44,6 +44,8 @@ import type { EgressFallback } from './generated/EgressFallback';
 import type { FailoverConfig } from './generated/FailoverConfig';
 import type { GitBackupConfig } from './generated/GitBackupConfig';
 import type { ImageUpdatesConfig } from './generated/ImageUpdatesConfig';
+import type { LoggingConfig } from './generated/LoggingConfig';
+import type { LogShipConfig } from './generated/LogShipConfig';
 import type { InstanceId } from './generated/InstanceId';
 import type { LinkSample } from './generated/LinkSample';
 import type { ManagedOpenPort } from './generated/ManagedOpenPort';
@@ -119,6 +121,8 @@ export type {
   FailoverConfig,
   GitBackupConfig,
   ImageUpdatesConfig,
+  LoggingConfig,
+  LogShipConfig,
   InstanceId,
   LinkSample,
   ManagedOpenPort,
@@ -1063,6 +1067,7 @@ export interface ClusterConfig {
   terraform?: TerraformConfig | null;
   mcp: McpConfig;
   updates?: ImageUpdatesConfig;
+  logging?: LoggingConfig;
 }
 
 // ---- validation ----

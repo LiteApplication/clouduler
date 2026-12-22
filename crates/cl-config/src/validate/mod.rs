@@ -26,6 +26,7 @@ impl ClusterConfig {
         self.validate_cloudflare()?;
         self.validate_proxy()?;
         self.validate_backup()?;
+        self.logging.validate()?;
         Ok(())
     }
 

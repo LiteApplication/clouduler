@@ -162,6 +162,7 @@ pub(crate) async fn harness() -> Harness {
         mcp: cl_config::McpConfig { enabled: true },
         updates: Default::default(),
         terraform: None,
+        logging: Default::default(),
     };
 
     let node = Arc::new(node);

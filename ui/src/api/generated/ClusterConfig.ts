@@ -7,6 +7,7 @@ import type { Drive } from "./Drive";
 import type { FailoverConfig } from "./FailoverConfig";
 import type { GitBackupConfig } from "./GitBackupConfig";
 import type { ImageUpdatesConfig } from "./ImageUpdatesConfig";
+import type { LoggingConfig } from "./LoggingConfig";
 import type { McpConfig } from "./McpConfig";
 import type { Network } from "./Network";
 import type { Node } from "./Node";
@@ -49,4 +50,8 @@ updates: ImageUpdatesConfig,
 /**
  * Per-service OpenTofu modules. Absent means the feature is off.
  */
-terraform?: TerraformConfig | null, };
+terraform?: TerraformConfig | null, 
+/**
+ * Container log retention and shipping.
+ */
+logging: LoggingConfig, };
