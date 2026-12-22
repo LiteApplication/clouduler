@@ -52,8 +52,10 @@ pub struct TmpfsOptions {
     pub gid: Option<u32>,
 }
 
-/// A tmpfs `mode`: written as octal digits (`1777`, `"0755"`, `"0o755"`),
-/// held as the permission bits.
+/// A tmpfs `mode`: written as octal digits (`1777`, `"0755"`, or quoted
+/// `"0o755"`), held as the permission bits. Hex is refused when quoted; an
+/// unquoted `0x1ff` reaches us as the number 511 and cannot be told apart
+/// from plain `511`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct OctalMode(u32);
 
@@ -72,15 +74,25 @@ impl<'de> Deserialize<'de> for OctalMode {
             Int(u64),
             Str(String),
         }
-        let digits = match Repr::deserialize(d)? {
-            Repr::Int(n) => n.to_string(),
-            Repr::Str(s) => s,
+        let (digits, unquoted) = match Repr::deserialize(d)? {
+            Repr::Int(n) => (n.to_string(), true),
+            Repr::Str(s) => (s, false),
         };
         let digits = digits.trim();
+        if digits.starts_with("0x") || digits.starts_with("0X") {
+            return Err(serde::de::Error::custom(format!(
+                "tmpfs mode `{digits}` is hex, write octal digits such as 1777 or 0755"
+            )));
+        }
         let digits = digits.strip_prefix("0o").unwrap_or(digits);
         let bits = u32::from_str_radix(digits, 8).map_err(|_| {
+            let hint = if unquoted {
+                " (YAML reads an unquoted 0o755 or 0x1ff as a decimal number, quote the mode or write plain octal digits)"
+            } else {
+                ""
+            };
             serde::de::Error::custom(format!(
-                "tmpfs mode `{digits}` is not an octal number such as 1777 or 0755"
+                "tmpfs mode `{digits}` is not an octal number such as 1777 or 0755{hint}"
             ))
         })?;
         if bits > 0o7777 {
@@ -471,7 +483,7 @@ mod tests {
 
     #[test]
     fn tmpfs_mode_must_be_octal_and_in_range() {
-        for bad in ["899", "\"rwx\"", "17777"] {
+        for bad in ["899", "\"rwx\"", "17777", "\"0x1ff\"", "0o755"] {
             assert!(
                 serde_yaml::from_str::<VolumeMount>(&format!(
                     "{{ type: tmpfs, target: /t, tmpfs: {{ mode: {bad} }} }}"
