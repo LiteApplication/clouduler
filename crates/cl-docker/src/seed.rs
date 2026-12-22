@@ -117,6 +117,11 @@ fn decide(dir: &Path, seed: &VolumeSeed, image_id: &str) -> std::io::Result<Deci
     }
 }
 
+fn running_as_root() -> bool {
+    use std::os::unix::fs::MetadataExt;
+    std::fs::metadata("/proc/self").is_ok_and(|m| m.uid() == 0)
+}
+
 /// Unpack docker's archive of the image directory into the staging directory
 /// and return the directory that holds the image's files.
 fn unpack_archive(archive: &Path, staging: &Path) -> Result<PathBuf> {
@@ -124,6 +129,10 @@ fn unpack_archive(archive: &Path, staging: &Path) -> Result<PathBuf> {
     let mut tar = tar::Archive::new(file);
     tar.set_preserve_permissions(true);
     tar.set_unpack_xattrs(true);
+    // Without this every file lands owned by the daemon (root), and an app
+    // running as the image's own user cannot write to its seeded volume.
+    // Only root may chown, so anywhere else the owner is left alone.
+    tar.set_preserve_ownerships(running_as_root());
     let out = staging.join("x");
     std::fs::create_dir_all(&out).map_err(io_err)?;
     tar.unpack(&out).map_err(io_err)?;
@@ -402,6 +411,36 @@ mod tests {
             Decision::Skip("image unchanged")
         );
         assert_eq!(decide(&vol, &s, "sha256:c").unwrap(), Decision::Seed);
+    }
+
+    #[test]
+    fn unpacking_keeps_the_owner_of_the_image_files() {
+        use std::os::unix::fs::MetadataExt;
+        if !running_as_root() {
+            return; // only root can chown
+        }
+        let d = tempfile::tempdir().unwrap();
+        let archive = d.path().join("a.tar");
+        let mut b = tar::Builder::new(Vec::new());
+        let mut dir = tar::Header::new_gnu();
+        dir.set_entry_type(tar::EntryType::Directory);
+        dir.set_mode(0o750);
+        dir.set_size(0);
+        dir.set_uid(1234);
+        dir.set_gid(4321);
+        b.append_data(&mut dir, "app/", std::io::empty()).unwrap();
+        let mut h = tar::Header::new_gnu();
+        h.set_size(1);
+        h.set_mode(0o644);
+        h.set_uid(1234);
+        h.set_gid(4321);
+        b.append_data(&mut h, "app/f", &b"x"[..]).unwrap();
+        std::fs::write(&archive, b.into_inner().unwrap()).unwrap();
+        let source = unpack_archive(&archive, &d.path().join("st")).unwrap();
+        let m = std::fs::metadata(source.join("f")).unwrap();
+        assert_eq!((m.uid(), m.gid()), (1234, 4321));
+        let m = std::fs::metadata(&source).unwrap();
+        assert_eq!((m.uid(), m.gid()), (1234, 4321));
     }
 
     #[test]
