@@ -134,14 +134,15 @@ It refuses to run unless the version looks like `x.y.z` (an optional `-suffix` i
 1. Compares the source hash of the backend (`crates/`, `Cargo.lock`, `Cargo.toml`) and of the UI (`ui/`) between the last release tag and HEAD, with `scripts/release-manifest.sh source-hash backend|ui [REV]`. Version lines are ignored, except the `clouduler` crate's own, so every release changes the backend hash and the binaries are always rebuilt. `--dry-run` prints the verdict for both.
 2. Sets the version in the root `Cargo.toml`. The `clouduler` crate is always bumped (its version is the backend version the cluster reports), other crates only when they changed, and `ui/package.json` only when the UI changed. It also refreshes `Cargo.lock` and `ui/package-lock.json`.
 3. Regenerates the API fixture with `UPDATE_API_FIXTURES=1 cargo test -p cl-api api_shapes` (see [Testing](/docs/contributing/testing#the-apiui-contract)) and the TypeScript bindings.
-4. Commits as `release: vX.Y.Z`, tags `vX.Y.Z`, and pushes the branch and the tag.
+4. Writes the changelog with `scripts/changelog.sh`: one line per commit subject since the last release tag, without the `release: v` commits, grouped under Added (subjects starting with Add), Fixed (Fix) and Changed (everything else). `--dry-run` prints it. `scripts/test-changelog.sh` checks the script.
+5. Commits as `release: vX.Y.Z`, tags `vX.Y.Z` with the changelog as the tag message, and pushes the branch and the tag.
 
 Pushing a `v*` tag triggers the `release` workflow. A release publishes five assets: `clouduler-x86_64-unknown-linux-gnu`, `clouduler-aarch64-unknown-linux-gnu`, `clouduler-ui.zip`, `manifest.json` and `manifest.json.minisig`. The manifest lists, for the backend and for the UI, the version, the source hash and the blake3 of each asset. The workflow runs these jobs:
 
 - `plan` finds the newest full release that has a `manifest.json` and compares its source hashes with the ones of the tagged tree. A component is rebuilt only when its hash differs, or when the previous release lacks the manifest or the asset (the first release after this scheme, for example, rebuilds both).
 - `build` compiles the two binaries when the backend changed. `ui` builds and zips the UI (a deterministic zip) when the UI changed.
 - `reuse` downloads the unchanged component's assets from the previous release and checks their blake3 against the previous manifest. A mismatch fails the run.
-- `publish` computes the blake3 of the final four assets, writes `manifest.json`, and creates the release with generated notes.
+- `publish` computes the blake3 of the final four assets, writes `manifest.json`, and creates the release. Its message is the changelog from the tag message (GitHub's generated notes for a tag without one); the update dialog shows it. Pre-releases use generated notes.
 
 - The `sign the manifest` step then signs `manifest.json` with minisign and adds `manifest.json.minisig` to the assets, before the release is created. Releases are immutable, so the signature cannot be attached afterwards. The step fails when the key secret is missing.
 

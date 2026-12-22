@@ -69,6 +69,7 @@ Then open the **Updates** page (`/updates`) and use its **Clouduler** panel to r
 
 - **Clouduler** panel: **Running**, **Available** (with a `newer` tag) and **Rolling out**, with each node's architecture and phase (`idle`, `fetching`, `ready`, `restarting`, `done`, or the failure).
 - When more than one release lies ahead, the panel shows the planned path (for example `v0.17.3 → v0.18.2 → v0.19.0`). **Start update** opens a dialog with two options: **Update step by step** (the default) to the final release, or **Update to vX only**, which installs just the first step of the path now.
+- The dialog lists a collapsed **notes** entry for each step of the path: the release message from GitHub, shown as plain text. A release without a message has none.
 - **Update step by step** installs every step in turn from your browser. For each step it starts a run for that exact tag, waits for the run to finish (errors while the leader restarts are tolerated, for up to 30 minutes per step), and checks that the cluster reports the new version before starting the next. The panel shows `Step 2 of 3: v0.18.2`. **Stop after this step** lets the current step finish and then stops; **Cancel update** cancels the running step. If a step fails, the chain stops and the banner names the step and the reason. Leaving the page ends the chain; the step already started keeps running on the cluster, and you can resume from the panel, which recomputes the path from the running version.
 
 Click **Start update** (or **Start update to TAG** when only one step lies ahead). With one step the dialog `Update to TAG?` says "Nodes download the release, then restart one at a time once all are ready." While a run is active the button becomes **Cancel update** ("Nodes that already restarted stay on the new version."). A failed run shows **The update stopped** with the reason. When current, the page says `Already on the latest version.`
@@ -116,7 +117,7 @@ To track the official Clouduler releases, set the repository to `https://github.
 ```bash title="Self-update through the API"
 KEY=clk_...   # an API key
 curl -H "Authorization: Bearer $KEY" https://cloud.example.com/api/self-update/latest
-curl -H "Authorization: Bearer $KEY" https://cloud.example.com/api/self-update/releases   # {"tags": ["v0.19.0", "v0.18.2", ...]}
+curl -H "Authorization: Bearer $KEY" https://cloud.example.com/api/self-update/releases   # {"tags": ["v0.19.0", "v0.18.2", ...], "notes": {"v0.19.0": "### Added\n- ..."}}
 curl -X POST -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" -d '{"tag": "v0.17.3"}' https://cloud.example.com/api/self-update/run
 curl -H "Authorization: Bearer $KEY" https://cloud.example.com/api/self-update/run   # until finished_at is set
 curl -X POST -H "Authorization: Bearer $KEY" https://cloud.example.com/api/self-update/cancel
