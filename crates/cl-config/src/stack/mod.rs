@@ -335,7 +335,11 @@ impl StackFile {
         stack.validate_syntax()?;
         let stack = Arc::new(stack);
 
-        insert(CACHE.lock().get_or_insert_with(Default::default), raw, stack.clone());
+        insert(
+            CACHE.lock().get_or_insert_with(Default::default),
+            raw,
+            stack.clone(),
+        );
         Ok(stack)
     }
 

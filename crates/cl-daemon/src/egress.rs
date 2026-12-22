@@ -281,7 +281,8 @@ pub fn start(
             // Only once raft has handed us a config and it names this node: a
             // node missing from a stale or fallback config would otherwise
             // look like "implements nothing" and have everything swept.
-            if cluster.read(|s| s.cluster_config.is_some()).await && cfg.nodes.contains_key(&node_name)
+            if cluster.read(|s| s.cluster_config.is_some()).await
+                && cfg.nodes.contains_key(&node_name)
             {
                 sweep_orphans(&cfg, &docker, &interfaces).await;
             }

@@ -324,14 +324,14 @@ pub async fn run(
             act.followers.clear();
             continue;
         };
-        let containers = match docker.list_managed().await {
+        let containers = match docker.list_managed_cached().await {
             Ok(c) => c,
             Err(e) => {
                 warn!(error = %e, "log shipping could not list containers");
                 continue;
             }
         };
-        let running: Vec<_> = containers.into_iter().filter(|c| c.running).collect();
+        let running: Vec<_> = containers.iter().filter(|c| c.running).collect();
         act.followers
             .retain(|id, f| !f.handle.is_finished() && running.iter().any(|c| &c.id == id));
         act.last.retain(|id, _| running.iter().any(|c| &c.id == id));

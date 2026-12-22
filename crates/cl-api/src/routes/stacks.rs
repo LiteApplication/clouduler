@@ -643,7 +643,10 @@ pub(crate) fn is_reserved_webhook_secret(name: &str) -> bool {
 
 async fn read_webhook_token(state: &AppState, stack: &str) -> Option<String> {
     let secret = webhook_secret_name(stack);
-    let entry = state.cluster.read(|s| s.secrets.get(&secret).cloned()).await?;
+    let entry = state
+        .cluster
+        .read(|s| s.secrets.get(&secret).cloned())
+        .await?;
     let key_guard = state.key.read().await;
     let key = key_guard.as_ref()?;
     let opened = Sealed::from_blob(entry.sealed).open(key, &secret).ok()?;

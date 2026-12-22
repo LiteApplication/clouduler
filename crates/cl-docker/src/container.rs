@@ -926,9 +926,28 @@ impl Docker {
         untar_single_file(&archive, container_path)
     }
 
+    /// Always asks the engine, and refreshes the cache `list_managed_cached` reads.
     pub async fn list_managed(&self) -> Result<Vec<ContainerState>> {
-        self.list_with_label(format!("{LABEL_MANAGED}={MANAGED_VALUE}"))
-            .await
+        let list = self
+            .list_with_label(format!("{LABEL_MANAGED}={MANAGED_VALUE}"))
+            .await?;
+        self.managed_cache.put(std::sync::Arc::new(list.clone()));
+        Ok(list)
+    }
+
+    /// `list_managed` for the monitoring loops (log watches, shipping, wan): an
+    /// answer up to `MANAGED_CACHE_TTL` old is reused, so they share one engine call.
+    /// The reconcile loop must keep using `list_managed`, it acts on what it reads.
+    pub async fn list_managed_cached(&self) -> Result<std::sync::Arc<Vec<ContainerState>>> {
+        if let Some(list) = self.managed_cache.get(MANAGED_CACHE_TTL) {
+            return Ok(list);
+        }
+        let list = std::sync::Arc::new(
+            self.list_with_label(format!("{LABEL_MANAGED}={MANAGED_VALUE}"))
+                .await?,
+        );
+        self.managed_cache.put(list.clone());
+        Ok(list)
     }
 
     /// Every container (running or not) that has the label `label` (any value).
@@ -951,6 +970,9 @@ impl Docker {
         Ok(summaries.into_iter().map(ContainerState::from).collect())
     }
 }
+
+/// How long `list_managed_cached` reuses an answer.
+const MANAGED_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(2);
 
 #[cfg(test)]
 mod tests {

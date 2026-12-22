@@ -365,14 +365,14 @@ pub async fn run(cluster: Arc<ClusterNode>, docker: cl_docker::DockerHandle, nod
             .filter_map(|(n, s)| StackFile::parse_shared(&s.spec).ok().map(|f| (n, f)))
             .collect();
         if !parsed.is_empty() {
-            let containers = match docker.list_managed().await {
+            let containers = match docker.list_managed_cached().await {
                 Ok(c) => c,
                 Err(e) => {
                     warn!(error = %e, "log watches could not list containers");
                     continue;
                 }
             };
-            for c in containers.into_iter().filter(|c| c.running) {
+            for c in containers.iter().filter(|c| c.running) {
                 let (Some(stack), Some(service), Some(inst)) = (
                     c.labels.get(cl_docker::LABEL_STACK),
                     c.labels.get(cl_docker::LABEL_SERVICE),

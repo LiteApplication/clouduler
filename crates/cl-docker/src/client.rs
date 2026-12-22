@@ -15,6 +15,35 @@ pub struct Docker {
     /// its inspection never changes, and each inspect makes containerd compute
     /// snapshot usage, which is very slow on a loaded node.
     pub(crate) image_cache: ImageCache,
+    /// The last `list_managed` answer, shared by the loops that poll it.
+    pub(crate) managed_cache: ManagedCache,
+}
+
+/// A short-lived copy of the managed container list, shared between clones of a
+/// [`Docker`] so independent polling loops do not each ask the engine.
+#[derive(Clone, Default)]
+pub(crate) struct ManagedCache(std::sync::Arc<std::sync::Mutex<Option<CachedList>>>);
+
+type CachedList = (
+    std::time::Instant,
+    std::sync::Arc<Vec<crate::ContainerState>>,
+);
+
+impl ManagedCache {
+    pub(crate) fn get(
+        &self,
+        ttl: std::time::Duration,
+    ) -> Option<std::sync::Arc<Vec<crate::ContainerState>>> {
+        let guard = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        guard
+            .as_ref()
+            .filter(|(at, _)| at.elapsed() < ttl)
+            .map(|(_, list)| list.clone())
+    }
+
+    pub(crate) fn put(&self, list: std::sync::Arc<Vec<crate::ContainerState>>) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some((std::time::Instant::now(), list));
+    }
 }
 
 /// Shared between clones of a [`Docker`]. Only successes are stored.
@@ -63,6 +92,7 @@ impl Docker {
         Ok(Self {
             inner,
             image_cache: ImageCache::default(),
+            managed_cache: ManagedCache::default(),
         })
     }
 

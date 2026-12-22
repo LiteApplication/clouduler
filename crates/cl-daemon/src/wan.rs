@@ -41,6 +41,10 @@ use crate::restrict::{restricted_stacks, RestrictedStack};
 /// container of a restricted stack can reach anything it likes.
 const SOURCE_INTERVAL: Duration = Duration::from_secs(1);
 
+/// Container addresses are only read from the networks again when the container
+/// list changed, or after this long without a read as a safety net.
+const SOURCE_REFRESH: Duration = Duration::from_secs(15);
+
 /// A name's grant lasts at least this long, however short the record's TTL:
 /// applications keep connecting to addresses they resolved a while ago, and
 /// a lookup renews the grant anyway.
@@ -366,6 +370,8 @@ pub fn start(
     tokio::spawn(async move {
         let mut ticker = tokio::time::interval(SOURCE_INTERVAL);
         let mut seen = Signature::default();
+        // What the containers looked like at the last network read, and when.
+        let mut last_read: Option<(ContainerFingerprint, Instant)> = None;
         loop {
             ticker.tick().await;
             let state = cluster.snapshot().await;
@@ -388,9 +394,26 @@ pub fn start(
             let Some(docker) = docker.get().await else {
                 continue;
             };
-            match read_sources(&docker, &cfg, &wanted).await {
-                Ok(sources) => wan.set_sources(sources),
+            let containers = match docker.list_managed_cached().await {
+                Ok(c) => c,
                 Err(e) => {
+                    debug!(error = %e, "cannot read the containers on the wan bridges, keeping the last answer");
+                    continue;
+                }
+            };
+            let fingerprint = fingerprint_of(&containers, &wanted);
+            if let Some((prev, at)) = &last_read {
+                if *prev == fingerprint && at.elapsed() < SOURCE_REFRESH {
+                    continue;
+                }
+            }
+            match read_sources(&docker, &cfg, &containers, &wanted).await {
+                Ok(sources) => {
+                    wan.set_sources(sources);
+                    last_read = Some((fingerprint, Instant::now()));
+                }
+                Err(e) => {
+                    last_read = None;
                     debug!(error = %e, "cannot read the containers on the wan bridges, keeping the last answer")
                 }
             }
@@ -398,18 +421,39 @@ pub fn start(
     })
 }
 
+/// The parts of the container list (and of what is wanted) that decide the
+/// addresses on the wan bridges.
+type ContainerFingerprint = Vec<String>;
+
+fn fingerprint_of(
+    containers: &[cl_docker::ContainerState],
+    wanted: &BTreeSet<Key>,
+) -> ContainerFingerprint {
+    let mut out: Vec<String> = containers
+        .iter()
+        .map(|c| {
+            format!(
+                "{}|{}|{:?}|{:?}|{:?}",
+                c.id, c.running, c.status, c.networks, c.started_at
+            )
+        })
+        .collect();
+    out.sort();
+    out.push(format!("{wanted:?}"));
+    out
+}
+
 async fn read_sources(
     docker: &Docker,
     cfg: &ClusterConfig,
+    containers: &[cl_docker::ContainerState],
     wanted: &BTreeSet<Key>,
 ) -> cl_docker::Result<BTreeMap<Key, Vec<IpAddr>>> {
-    let owners: BTreeMap<String, (String, String)> = docker
-        .list_managed()
-        .await?
-        .into_iter()
+    let owners: BTreeMap<String, (String, String)> = containers
+        .iter()
         .filter_map(|c| {
             Some((
-                c.id,
+                c.id.clone(),
                 (
                     c.labels.get(LABEL_STACK)?.clone(),
                     c.labels.get(LABEL_SERVICE)?.clone(),
@@ -459,6 +503,22 @@ mod tests {
 
     fn ip(s: &str) -> IpAddr {
         s.parse().unwrap()
+    }
+
+    #[test]
+    fn fingerprint_changes_with_the_containers_and_the_wanted_scopes() {
+        let c = |id: &str, running| cl_docker::ContainerState {
+            id: id.to_string(),
+            running,
+            ..Default::default()
+        };
+        let none = BTreeSet::new();
+        let a = fingerprint_of(&[c("a", true), c("b", true)], &none);
+        assert_eq!(a, fingerprint_of(&[c("b", true), c("a", true)], &none));
+        assert_ne!(a, fingerprint_of(&[c("a", true)], &none));
+        assert_ne!(a, fingerprint_of(&[c("a", true), c("b", false)], &none));
+        let wanted = BTreeSet::from([("s".to_string(), None, "n".to_string())]);
+        assert_ne!(a, fingerprint_of(&[c("a", true), c("b", true)], &wanted));
     }
 
     fn v4(s: &str) -> Ipv4Addr {
