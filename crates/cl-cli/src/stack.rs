@@ -452,7 +452,7 @@ pub async fn restart(cfg: &ClusterConfig, name: &str, via: Option<&str>) -> Resu
         match result {
             Ok(()) => restarted += 1,
             Err(e) => {
-                eprintln!("{}: {e}", assignment.instance);
+                eprintln!("{}: {e:#}", assignment.instance);
                 failed.push(assignment.instance.to_string());
             }
         }
