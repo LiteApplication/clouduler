@@ -43,9 +43,11 @@ impl Rfc2136 {
             "" | "hmac-sha256" => TsigAlgorithm::HmacSha256,
             "hmac-sha384" => TsigAlgorithm::HmacSha384,
             "hmac-sha512" => TsigAlgorithm::HmacSha512,
-            other => return Err(DnsError::Invalid(format!(
+            other => {
+                return Err(DnsError::Invalid(format!(
                 "unsupported TSIG algorithm {other} (use hmac-sha256, hmac-sha384 or hmac-sha512)"
-            ))),
+            )))
+            }
         };
         let name = Name::from_ascii(key_name)
             .map_err(|e| DnsError::Invalid(format!("bad TSIG key name {key_name}: {e}")))?;
@@ -176,8 +178,8 @@ impl Rfc2136 {
             .map_err(|e| DnsError::Resolve(format!("bad reply from {}: {e}", self.server)))?;
         // An unsigned reply (an error from a server that did not get as far as the key) is only
         // trusted for the failure it reports; a signed one has to verify.
-        if reply.signature.is_some() {
-            if let Some(mut verifier) = verifier {
+        match (&reply.signature, verifier) {
+            (Some(_), Some(mut verifier)) => {
                 verifier.verify(&raw).map_err(|e| {
                     DnsError::Auth(format!(
                         "the reply from {} failed TSIG verification: {e}",
@@ -185,6 +187,14 @@ impl Rfc2136 {
                     ))
                 })?;
             }
+            // A success the server did not sign could come from anyone on the path (RFC 8945 5.3).
+            (None, _) if reply.response_code == ResponseCode::NoError => {
+                return Err(DnsError::Auth(format!(
+                    "the reply from {} is not signed with the TSIG key",
+                    self.server
+                )));
+            }
+            _ => {}
         }
         check_rcode(reply.response_code, &self.server)
     }

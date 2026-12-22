@@ -3,7 +3,7 @@ use std::sync::{Arc, Mutex};
 
 use hickory_proto::op::OpCode;
 use hickory_proto::rr::rdata::SOA;
-use hickory_proto::rr::DNSClass;
+use hickory_proto::rr::{DNSClass, TSigResponseContext};
 use tokio::net::TcpListener;
 
 const SECRET: &str = "c2VjcmV0LXRzaWcta2V5LWZvci10ZXN0cw==";
@@ -14,6 +14,8 @@ struct Zone {
     signed_updates: usize,
     updates: usize,
     refuse_axfr: bool,
+    /// Answer without a TSIG, as a forger on the path would.
+    unsigned_replies: bool,
 }
 
 fn soa() -> DnsRecord {
@@ -77,6 +79,16 @@ fn handle(zone: &Mutex<Zone>, request: Message) -> Message {
     reply
 }
 
+fn signer() -> TSigner {
+    TSigner::new(
+        BASE64_STANDARD.decode(SECRET).unwrap(),
+        TsigAlgorithm::HmacSha256,
+        fqdn_name("clouduler.").unwrap(),
+        TSIG_FUDGE,
+    )
+    .unwrap()
+}
+
 async fn serve() -> (Rfc2136, Arc<Mutex<Zone>>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
@@ -91,7 +103,15 @@ async fn serve() -> (Rfc2136, Arc<Mutex<Zone>>) {
             tokio::spawn(async move {
                 while let Ok(raw) = read_frame(&mut stream).await {
                     let request = Message::from_vec(&raw).unwrap();
-                    let reply = handle(&zone, request);
+                    let request_mac = request.signature.as_ref().map(|s| s.data.mac.to_vec());
+                    let id = request.metadata.id;
+                    let mut reply = handle(&zone, request);
+                    let unsigned = zone.lock().unwrap().unsigned_replies;
+                    if let (Some(mac), false) = (request_mac, unsigned) {
+                        let context = TSigResponseContext::new(id, now(), signer(), mac, None);
+                        let tsig = context.sign(&reply.to_vec().unwrap()).unwrap();
+                        reply.signature = Some(tsig);
+                    }
                     if write_frame(&mut stream, &reply.to_vec().unwrap())
                         .await
                         .is_err()
@@ -115,6 +135,20 @@ fn input(name: &str, kind: RecordType, content: &str) -> RecordInput {
         proxied: false,
         comment: Some("ignored".to_string()),
     }
+}
+
+#[tokio::test]
+async fn an_unsigned_success_is_not_believed() {
+    let (client, zone) = serve().await;
+    zone.lock().unwrap().unsigned_replies = true;
+    let err = client
+        .create_record(
+            "example.org",
+            &input("app.example.org", RecordType::A, "192.0.2.7"),
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(err, DnsError::Auth(_)), "{err}");
 }
 
 #[tokio::test]
