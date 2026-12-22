@@ -1430,6 +1430,24 @@ async fn an_h2_websocket_is_refused_when_the_route_disables_websockets() {
 }
 
 #[tokio::test]
+async fn an_h2_connect_for_another_protocol_is_not_forwarded() {
+    let (backend, mut seen) = spawn_ws_backend().await;
+    let proxy = serve(vec![h1_route(backend)]).await;
+    let mut client = h2_client(&proxy).await;
+    let mut req = h2_req("CONNECT", "/x", &[], empty());
+    req.extensions_mut()
+        .insert(hyper::ext::Protocol::from_static("connect-udp"));
+    let resp = client.send_request(req).await.unwrap();
+    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+    assert!(
+        tokio::time::timeout(Duration::from_millis(200), seen.recv())
+            .await
+            .map_or(true, |head| head.is_none()),
+        "the backend saw a request"
+    );
+}
+
+#[tokio::test]
 async fn an_h2_websocket_on_an_unknown_host_or_dotted_path_is_refused() {
     let (backend, _seen) = spawn_ws_backend().await;
     let proxy = serve(vec![route(

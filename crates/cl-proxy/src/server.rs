@@ -898,6 +898,15 @@ async fn proxy(
     }
 
     let h2_websocket = is_h2_websocket(&req);
+    // Extended CONNECT is advertised for websockets only; any other CONNECT
+    // (another `:protocol`, or none) would be forwarded to the backend as a
+    // CONNECT request.
+    if req.method() == hyper::Method::CONNECT && !h2_websocket {
+        return status_response(
+            StatusCode::BAD_REQUEST,
+            "CONNECT is only supported for websockets",
+        );
+    }
     if h2_websocket || middleware::is_upgrade(req.headers()) {
         if !options.websockets {
             return status_response(
