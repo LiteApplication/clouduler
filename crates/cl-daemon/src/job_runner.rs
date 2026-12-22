@@ -125,7 +125,7 @@ pub(crate) fn leader_requests(state: &ClusterState, now: i64) -> Vec<Request> {
             continue;
         };
         for run in job.runs.iter().filter(|r| r.status.is_active()) {
-            if let Some(message) = abandoned(state, run, schedule, now) {
+            if let Some(message) = abandoned(state, run, schedule, now, stack, service) {
                 out.push(Request::FinishJobRun {
                     stack: stack.to_string(),
                     service: service.to_string(),
@@ -147,9 +147,20 @@ fn abandoned(
     run: &JobRun,
     schedule: &cl_config::Schedule,
     now: i64,
+    stack: &str,
+    service: &str,
 ) -> Option<String> {
     if state.unreachable.contains(&run.node) || !state.nodes.contains_key(&run.node) {
         return Some(format!("node {} was lost during the run", run.node));
+    }
+    // The instance moved: the old node no longer minds the job and the new one was never asked.
+    if let Some(now_on) = state.job_runner(stack, service).map(|a| &a.node) {
+        if *now_on != run.node {
+            return Some(format!(
+                "the job moved from node {} to {} during the run",
+                run.node, now_on
+            ));
+        }
     }
     match run.status {
         JobRunStatus::Pending if now - run.queued_at > PENDING_GRACE_SECS => Some(format!(
@@ -415,6 +426,31 @@ mod tests {
         assert!(lost.iter().any(
             |r| matches!(r, Request::FinishJobRun { message, .. } if message.contains("was lost"))
         ));
+    }
+
+    #[test]
+    fn a_pending_run_is_failed_at_once_when_its_instance_moved() {
+        let mut s = state();
+        for r in leader_requests(&s, 1_230) {
+            s.apply(&r);
+        }
+        let node = NodeState::new(
+            "n2",
+            uuid::Uuid::new_v4(),
+            Role::Manager,
+            "10.0.0.2:7373".parse().unwrap(),
+        );
+        s.apply(&Request::UpsertNode(node));
+        s.apply(&Request::Assign {
+            instance: InstanceId::new("s", "j", 0),
+            node: "n2".into(),
+            drives: Default::default(),
+        });
+        let moved = leader_requests(&s, 1_240);
+        assert!(moved.iter().any(|r| matches!(
+            r,
+            Request::FinishJobRun { ok: false, message, .. } if message.contains("moved")
+        )));
     }
 
     #[test]
