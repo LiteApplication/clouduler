@@ -1174,6 +1174,7 @@ impl Scheduler {
             // proxy backends from it). Nothing to run until allocated.
             let mut placement = spec::Placement {
                 network: network.clone(),
+                log: Some(live.logging.effective(service.logging.as_ref())),
                 ..Default::default()
             };
             if let (Some(network), Some(key)) = (&network, &primary_key) {

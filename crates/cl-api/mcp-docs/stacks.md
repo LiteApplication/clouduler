@@ -8,7 +8,7 @@ and `examples/stacks/simple.yaml` for full examples, and `examples/cluster.yaml`
 for the cluster model referenced below.
 
 Any key clouduler doesn't understand is a parse error, not a silent no-op.
-If a compose file uses `build:`, `logging:`, or any other unsupported key,
+If a compose file uses `build:` or any other unsupported key,
 loading the stack fails naming that key, rather than pretending it worked.
 
 Parsing (`StackFile::parse`) only checks the file is internally consistent
@@ -305,6 +305,10 @@ overlay hostname.
   be a `SIG*` name or a plain signal number.
 - `restart` is one of `no`, `always`, `on-failure`, `on-failure:N`,
   `unless-stopped`.
+- `logging` takes a `driver` (`json-file`, `local`, `journald` or `none`) and
+  its `options` (for example `max-size: 10m`, `max-file: 3`). Unset values
+  come from `logging` in cluster.yaml, which caps every container's logs by
+  default. Remote drivers (syslog, fluentd, gelf) are refused.
 
 ### Volumes
 

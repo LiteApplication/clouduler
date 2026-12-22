@@ -61,6 +61,8 @@ pub struct Placement {
     /// `allowed` list. They resolve to the node's gateway so the connection hits the local
     /// expose forwarder (PROXY header included). See `run::exposed_allowed_hosts`.
     pub published_hosts: Vec<String>,
+    /// Log driver and options from the cluster defaults and the service's `logging:`.
+    pub log: Option<cl_config::EffectiveLogging>,
 }
 
 /// The configs and secrets already written to disk for an instance:
@@ -327,6 +329,10 @@ pub fn build(
             .collect(),
         oneoff: false,
         no_new_privileges: false,
+        log_config: placement.log.map(|l| cl_docker::LogSpec {
+            driver: l.driver,
+            options: l.options,
+        }),
     })
 }
 
@@ -567,6 +573,7 @@ mod tests {
             managed_networks: Vec::new(),
             ip_forward: false,
             published_hosts: vec!["mail.example.org".into()],
+            log: None,
         };
         let spec = build(
             &instance(),
@@ -659,6 +666,23 @@ mod tests {
             ifname: None,
             default_route,
         }
+    }
+
+    #[test]
+    fn the_effective_logging_becomes_the_container_log_config() {
+        let cfg = cl_config::LoggingConfig::default();
+        let yaml = "services:\n  web:\n    image: x\n    logging:\n      options:\n        max-size: 2m\n";
+        let svc = service(yaml);
+        let placement = Placement {
+            log: Some(cfg.effective(svc.logging.as_ref())),
+            ..Default::default()
+        };
+        let spec = build_placed(yaml, placement);
+        let log = spec.log_config.expect("log config");
+        assert_eq!(log.driver, "json-file");
+        assert_eq!(log.options["max-size"], "2m");
+        assert_eq!(log.options["max-file"], "3");
+        assert!(build_plain(&svc, 1).log_config.is_none());
     }
 
     fn build_placed(yaml: &str, placement: Placement) -> ContainerSpec {

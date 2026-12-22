@@ -20,6 +20,21 @@ pub struct ServiceLogging {
     pub options: BTreeMap<String, String>,
 }
 
+impl super::StackFile {
+    pub(super) fn validate_logging(&self) -> crate::error::Result<()> {
+        for (name, svc) in &self.services {
+            if let Some(l) = &svc.logging {
+                crate::cluster::validate_service_logging(
+                    &format!("services.{name}.logging"),
+                    l.driver.as_deref(),
+                    &l.options,
+                )?;
+            }
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use crate::stack::StackFile;
@@ -36,20 +51,5 @@ mod tests {
         assert!(parse("      driver: syslog\n").is_err());
         assert!(parse("      options:\n        max-size: huge\n").is_err());
         assert!(parse("      bogus: 1\n").is_err());
-    }
-}
-
-impl super::StackFile {
-    pub(super) fn validate_logging(&self) -> crate::error::Result<()> {
-        for (name, svc) in &self.services {
-            if let Some(l) = &svc.logging {
-                crate::cluster::validate_service_logging(
-                    &format!("services.{name}.logging"),
-                    l.driver.as_deref(),
-                    &l.options,
-                )?;
-            }
-        }
-        Ok(())
     }
 }

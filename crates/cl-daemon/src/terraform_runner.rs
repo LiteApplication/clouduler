@@ -580,6 +580,7 @@ fn helper_spec(
         restart_policy: RestartPolicy::No,
         oneoff: true,
         no_new_privileges: true,
+        log_config: Some(cl_docker::LogSpec::capped()),
         ..Default::default()
     }
 }

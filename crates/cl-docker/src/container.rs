@@ -8,7 +8,7 @@ use bollard::models::{
     ContainerCreateBody, ContainerState as BollardContainerState, ContainerStateStatusEnum,
     ContainerSummary, DeviceMapping as BollardDeviceMapping, DeviceRequest as BollardDeviceRequest,
     EndpointIpamConfig, EndpointSettings, HealthConfig as BollardHealthConfig, HealthStatusEnum,
-    HostConfig, NetworkingConfig, PortBinding, RestartPolicy as BollardRestartPolicy,
+    HostConfig, HostConfigLogConfig, NetworkingConfig, PortBinding, RestartPolicy as BollardRestartPolicy,
     RestartPolicyNameEnum,
 };
 use bollard::query_parameters::{
@@ -113,6 +113,27 @@ pub struct Healthcheck {
     pub start_period: Option<Duration>,
 }
 
+/// The docker log driver and options a container is created with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LogSpec {
+    pub driver: String,
+    pub options: std::collections::BTreeMap<String, String>,
+}
+
+impl LogSpec {
+    /// `json-file` capped at 10 MB by 3 files, for helper containers that no
+    /// cluster setting reaches.
+    pub fn capped() -> Self {
+        Self {
+            driver: "json-file".to_string(),
+            options: [("max-size", "10m"), ("max-file", "3")]
+                .into_iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect(),
+        }
+    }
+}
+
 /// Everything needed to create a clouduler-managed container. The
 /// stack/service/instance fields are ownership labels and build the name.
 #[derive(Debug, Clone, Default)]
@@ -184,6 +205,8 @@ pub struct ContainerSpec {
     pub oneoff: bool,
     /// Sets `no-new-privileges` so the process cannot gain privileges via setuid binaries.
     pub no_new_privileges: bool,
+    /// Log driver and options. `None` leaves the docker daemon's own default in effect.
+    pub log_config: Option<LogSpec>,
 }
 
 /// One attachment to a container-kind cluster network (an L2 segment with a router container).
@@ -315,6 +338,10 @@ impl ContainerSpec {
             dns_options: (!self.dns_options.is_empty()).then(|| self.dns_options.clone()),
             extra_hosts: (!self.extra_hosts.is_empty()).then(|| self.extra_hosts.clone()),
             restart_policy: Some(self.bollard_restart_policy()),
+            log_config: self.log_config.as_ref().map(|l| HostConfigLogConfig {
+                typ: Some(l.driver.clone()),
+                config: Some(l.options.iter().map(|(k, v)| (k.clone(), v.clone())).collect()),
+            }),
             network_mode: self.network.clone(),
             memory: self.resources.memory_bytes,
             nano_cpus: self.resources.nano_cpus,
@@ -948,6 +975,18 @@ mod tests {
             instance: "1".to_string(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn log_config_is_passed_to_docker_only_when_set() {
+        let mut spec = base_spec();
+        assert!(spec.to_create_body().host_config.unwrap().log_config.is_none());
+        spec.log_config = Some(LogSpec::capped());
+        let log = spec.to_create_body().host_config.unwrap().log_config.unwrap();
+        assert_eq!(log.typ.as_deref(), Some("json-file"));
+        let config = log.config.unwrap();
+        assert_eq!(config["max-size"], "10m");
+        assert_eq!(config["max-file"], "3");
     }
 
     #[test]
