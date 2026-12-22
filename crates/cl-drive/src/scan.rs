@@ -34,6 +34,10 @@ pub struct FileMeta {
 /// so comparing them would re-send a file that carries them forever.
 const SETID_BITS: u32 = 0o6000;
 
+/// Scratch directory a volume seed unpacks into, in the volume root. It is
+/// half-written while a seed runs, so scans leave it out of what replicates.
+pub const SEED_STAGING: &str = ".clouduler-seed.tmp";
+
 impl FileMeta {
     /// Whether two entries for one path differ. Uses cheap metadata unless both
     /// sides carry a hash (then the hash decides content; ownership is compared
@@ -325,7 +329,11 @@ pub fn scan_where(root: &Path, want_hash: impl Fn(&str) -> bool) -> Result<Manif
         source,
     })?;
 
-    for entry in WalkDir::new(root).follow_links(false) {
+    let walk = WalkDir::new(root)
+        .follow_links(false)
+        .into_iter()
+        .filter_entry(|e| !(e.depth() == 1 && e.file_name() == SEED_STAGING));
+    for entry in walk {
         let entry = match entry {
             Ok(entry) => entry,
             // Gone between listing and stat; running databases do this constantly.
@@ -494,6 +502,20 @@ mod tests {
         let manifest = scan_where(tmp.path(), |rel| rel == "a.txt").unwrap();
         assert!(manifest.files["a.txt"].hash.is_some());
         assert!(manifest.files["b.txt"].hash.is_none());
+    }
+
+    #[test]
+    fn scan_skips_the_seed_staging_directory() {
+        let tmp = tempfile::tempdir().unwrap();
+        fs::write(tmp.path().join(".clouduler-seed.json"), b"{}").unwrap();
+        fs::create_dir(tmp.path().join(SEED_STAGING)).unwrap();
+        fs::write(tmp.path().join(SEED_STAGING).join("image.tar"), b"x").unwrap();
+        fs::create_dir(tmp.path().join("sub")).unwrap();
+        fs::create_dir(tmp.path().join("sub").join(SEED_STAGING)).unwrap();
+        let manifest = scan(tmp.path(), false).unwrap();
+        let mut names: Vec<_> = manifest.files.keys().chain(manifest.dirs.keys()).cloned().collect();
+        names.sort();
+        assert_eq!(names, [".clouduler-seed.json", "sub", "sub/.clouduler-seed.tmp"]);
     }
 
     #[test]

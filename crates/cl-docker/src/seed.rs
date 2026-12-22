@@ -25,7 +25,7 @@ use crate::error::{classify, DockerError, Result};
 pub const SEED_MARKER: &str = ".clouduler-seed.json";
 /// Scratch directory in the volume root, on the same filesystem as the volume
 /// so the final move is a rename.
-const SEED_STAGING: &str = ".clouduler-seed.tmp";
+const SEED_STAGING: &str = ".clouduler-seed.tmp"; // keep in step with cl_drive::scan::SEED_STAGING
 
 /// One drive volume to fill.
 #[derive(Debug, Clone, PartialEq, Eq)]
