@@ -26,7 +26,7 @@ pub(super) async fn list_actions(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<Vec<ActionSummary>>, ApiError> {
-    let service = instance_service(&state.cluster.state().await, &parse_id(&id)?)?;
+    let service = instance_service(&*state.cluster.snapshot().await, &parse_id(&id)?)?;
     Ok(Json(
         service
             .x_clouduler
@@ -51,7 +51,7 @@ pub(super) async fn run_action(
     Path((id, name)): Path<(String, String)>,
 ) -> Result<Json<ExecRunResult>, ApiError> {
     let instance = parse_id(&id)?;
-    let service = instance_service(&state.cluster.state().await, &instance)?;
+    let service = instance_service(&*state.cluster.snapshot().await, &instance)?;
     let action = service
         .x_clouduler
         .and_then(|x| x.actions.get(&name).filter(|a| a.show_in_ui).cloned())

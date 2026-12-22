@@ -183,7 +183,7 @@ async fn refresh(
     _admin: RequireAdmin,
     State(state): State<AppState>,
 ) -> (StatusCode, Json<Refresh>) {
-    let last = state.cluster.state().await.image_checks_at;
+    let last = state.cluster.read(|s| s.image_checks_at).await;
     let now = crate::alerts::unix_now();
     let recent = last != 0 && now - last < REFRESH_DEBOUNCE_SECS;
     let started = !recent && !CHECKING.load(std::sync::atomic::Ordering::SeqCst);
@@ -741,7 +741,7 @@ impl Batch {
 
         warn!(%instance, %reason, "update failed, halting the rolling update");
         let worker = &self.worker;
-        let cluster_state = worker.cluster.state().await;
+        let cluster_state = worker.cluster.snapshot().await;
         let pin_now = cluster_state
             .assignments
             .get(instance)
@@ -883,7 +883,7 @@ async fn keep_queued_alive(batch: Arc<Batch>) {
             .iter()
             .map(|(i, n)| (i.clone(), n.clone()))
             .collect();
-        let cluster_state = batch.worker.cluster.state().await;
+        let cluster_state = batch.worker.cluster.snapshot().await;
         for (instance, node) in waiting {
             let still_queued = cluster_state
                 .instance_updates

@@ -285,7 +285,7 @@ async fn check_is_due(state: &AppState) -> bool {
         .await
         .updates
         .effective_interval();
-    let last = state.cluster.state().await.image_checks_at;
+    let last = state.cluster.read(|s| s.image_checks_at).await;
     due_check(last, crate::alerts::unix_now(), interval)
 }
 

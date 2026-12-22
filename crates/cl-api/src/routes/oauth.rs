@@ -169,7 +169,7 @@ async fn submit_store(state: &AppState, store: &McpClientStore) -> Result<(), Ap
 }
 
 async fn load_store(state: &AppState) -> McpClientStore {
-    McpClientStore::load(&state.cluster.state().await)
+    McpClientStore::load(&*state.cluster.snapshot().await)
 }
 
 // ---- redirect uri handling ----

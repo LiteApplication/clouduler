@@ -35,7 +35,7 @@ pub(crate) async fn load(state: &AppState) -> Registries {
     let Some(key) = state.key.read().await.clone() else {
         return Registries::default();
     };
-    Registries::load(&state.cluster.state().await, &key)
+    Registries::load(&*state.cluster.snapshot().await, &key)
 }
 
 #[derive(Serialize)]

@@ -508,11 +508,8 @@ pub async fn run(
     // restic is opt-in - only worth warning about if something actually
     // depends on it, unlike ethtool (which every overlay network needs).
     if cluster
-        .state()
+        .read(|s| s.restic_targets.values().any(|t| t.enabled))
         .await
-        .restic_targets
-        .values()
-        .any(|t| t.enabled)
         && !cl_restic::dependency::restic_available()
     {
         warn!("restic is not on PATH but at least one backup target is enabled - scheduled backups will fail until it is installed");
@@ -788,7 +785,7 @@ async fn start_api(
     // then, so the ui is reachable on a brand new cluster. Browsers complain
     // about the fallback, which is correct: it is not trusted.
     let fqdn = cfg.web_fqdn();
-    let (cert_pem, key_pem) = match cluster.state().await.certificates.get(&fqdn) {
+    let (cert_pem, key_pem) = match cluster.read(|s| s.certificates.get(&fqdn).cloned()).await {
         Some(stored) => (stored.chain_pem.clone(), stored.key_pem.clone()),
         None => match rcgen::generate_simple_self_signed(vec![fqdn.clone()]) {
             Ok(cert) => {
@@ -1167,6 +1164,9 @@ async fn watch_git_backup(
     let cache_state = cl_backup::cache_state::CacheState::load(&cache_path);
     let mut last_snapshot: Option<cl_backup::snapshot::Snapshot> = cache_state.last_snapshot;
     let mut secret_cache = cache_state.secret_cache;
+    // `ClusterState::version` of the last pass that found nothing to export; the snapshot is
+    // only rebuilt once the state moved past it.
+    let mut unchanged_since: Option<u64> = None;
 
     loop {
         match &api_state {
@@ -1196,7 +1196,11 @@ async fn watch_git_backup(
         // Held for the whole pass: a rollback commit must be applied by its own pull before an
         // export rebuilds the tree from raft on top of it.
         let _export_guard = cl_api::routes::git_backup::export_guard().lock().await;
-        let state = cluster.state().await;
+        let state = cluster.snapshot().await;
+        // Nothing was applied since a pass that found the export already up to date.
+        if unchanged_since == Some(state.version) {
+            continue;
+        }
         // A configuration reset to a git commit has already put the remote back; exporting the
         // cluster's current state now would undo it. The export resumes once the nodes are back.
         if cl_update::reset::in_flight(&state) {
@@ -1204,6 +1208,7 @@ async fn watch_git_backup(
         }
         let snapshot = cl_backup::snapshot::Snapshot::from_state(&state);
         if last_snapshot.as_ref() == Some(&snapshot) {
+            unchanged_since = Some(state.version);
             continue;
         }
 
@@ -1215,12 +1220,13 @@ async fn watch_git_backup(
                 if let Err(e) = cl_api::routes::git_backup::run_pull(app_state).await {
                     warn!(error = %e, "git backup: pre-export pull failed");
                 }
-                cluster.state().await
+                cluster.snapshot().await
             }
             None => state,
         };
         let snapshot = cl_backup::snapshot::Snapshot::from_state(&state);
         if last_snapshot.as_ref() == Some(&snapshot) {
+            unchanged_since = Some(state.version);
             continue;
         }
         let empty_snapshot = cl_backup::snapshot::Snapshot::default();
@@ -1237,7 +1243,7 @@ async fn watch_git_backup(
         // Re-read: either just published the deploy key above, or another
         // leader term already had, but this node's watched `state` predates
         // it either way.
-        let state = cluster.state().await;
+        let state = cluster.snapshot().await;
 
         let author = api_state
             .as_ref()
@@ -1339,7 +1345,7 @@ fn run_git_export(
 /// mutates it as it re-encrypts secrets and that has to survive the trip
 /// across `spawn_blocking`'s owned closure.
 async fn run_git_export_blocking(
-    state: cl_raft::state::ClusterState,
+    state: Arc<cl_raft::state::ClusterState>,
     key: Arc<ClusterKey>,
     backup_cfg: cl_config::GitBackupConfig,
     dir: PathBuf,
@@ -1457,7 +1463,7 @@ async fn watch_cluster_config(
             // someone edited it by hand.
             _ = reload.notified() => written = 0,
         }
-        let Some(entry) = cluster.state().await.cluster_config else {
+        let Some(entry) = cluster.read(|s| s.cluster_config.clone()).await else {
             continue;
         };
         if entry.generation == written {
@@ -1597,7 +1603,7 @@ async fn watch_leadership(
                 warn!(error = %e, "could not publish the cluster config");
             }
 
-            let current = live_config(&cluster.state().await, &cfg);
+            let current = live_config(&*cluster.snapshot().await, &cfg);
             if let Err(e) = seed_roster(&current, &cluster).await {
                 warn!(error = %e, "could not publish the node roster");
             }
@@ -1606,7 +1612,7 @@ async fn watch_leadership(
             // the signal that a manager `clouduler emergency` left for dead is
             // back: end emergency mode here instead of waiting for an operator.
             // See `ClusterState::emergency_stack`.
-            if status.reachable.len() > 1 && cluster.state().await.in_emergency() {
+            if status.reachable.len() > 1 && cluster.read(|s| s.in_emergency()).await {
                 match cluster.submit(Request::ClearEmergency).await {
                     Ok(response) if response.error.is_none() => {
                         info!("another manager is reachable again, ending emergency mode");
@@ -1739,7 +1745,7 @@ async fn form_cluster(cfg: &ClusterConfig, node_name: &str, cluster: &ClusterNod
 /// is the authority and is only replaced through an explicit edit, so a node
 /// starting with an out of date file cannot push it back over everyone else's.
 async fn seed_config(config_path: &Path, cluster: &ClusterNode) -> Result<()> {
-    if cluster.state().await.cluster_config.is_some() {
+    if cluster.read(|s| s.cluster_config.is_some()).await {
         return Ok(());
     }
 

@@ -1246,7 +1246,7 @@ async fn run_acme(
         }
         let cfg = config_rx.borrow().clone();
         let key = key_rx.borrow().clone();
-        prune_stale_status(&cluster, &cfg, &cluster.state().await, true, false).await;
+        prune_stale_status(&cluster, &cfg, &*cluster.snapshot().await, true, false).await;
         let Some((cloudflare, zone_names)) =
             dns_setup(&cfg, &cluster, key.as_deref(), "certificate issuance").await
         else {
@@ -1260,7 +1260,7 @@ async fn run_acme(
             }
         };
         issue_missing(&cfg, &cluster, &account, &cloudflare, &zones, &http01).await;
-        let hosts = tls_hosts(&cfg, &cluster.state().await);
+        let hosts = tls_hosts(&cfg, &*cluster.snapshot().await);
         let allow_http01 = move |fqdn: &str| hosts.get(fqdn).copied().unwrap_or(false);
         cl_proxy::renewal_tick(
             &cluster,

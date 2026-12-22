@@ -118,7 +118,7 @@ async fn effective_interface(kind: NetworkKind, addr: &InterfaceAddress, network
 /// (should not happen, since nothing is accepted into raft unvalidated, but the
 /// loop must never crash over it).
 async fn live_config(cluster: &ClusterNode, previous: &ClusterConfig) -> ClusterConfig {
-    let Some(entry) = cluster.state().await.cluster_config else {
+    let Some(entry) = cluster.read(|s| s.cluster_config.clone()).await else {
         return previous.clone();
     };
     match ClusterConfig::parse_shared(&entry.yaml).map(|c| (*c).clone()) {
@@ -281,7 +281,7 @@ pub fn start(
             // Only once raft has handed us a config and it names this node: a
             // node missing from a stale or fallback config would otherwise
             // look like "implements nothing" and have everything swept.
-            if cluster.state().await.cluster_config.is_some() && cfg.nodes.contains_key(&node_name)
+            if cluster.read(|s| s.cluster_config.is_some()).await && cfg.nodes.contains_key(&node_name)
             {
                 sweep_orphans(&cfg, &docker, &interfaces).await;
             }

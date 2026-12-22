@@ -113,7 +113,7 @@ impl Engine {
         if batch.is_empty() {
             return;
         }
-        let st = self.state.cluster.state().await;
+        let st = self.state.cluster.snapshot().await;
         let settings = settings::load(&st);
         let mut records: HashMap<String, AlertRecord> = HashMap::new();
         let mut health: HashMap<String, DestinationHealth> = HashMap::new();
@@ -170,7 +170,7 @@ impl Engine {
     }
 
     async fn lead(&mut self, now: i64) -> Result<(), String> {
-        let st = self.state.cluster.state().await;
+        let st = self.state.cluster.snapshot().await;
         let settings = settings::load(&st);
         let node_name = self.state.node_name.clone();
 

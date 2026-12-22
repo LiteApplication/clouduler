@@ -244,7 +244,7 @@ pub(crate) async fn check_stack_name(state: &AppState, name: &str) -> Result<(),
     let Err(reason) = validate_stack_name(name) else {
         return Ok(());
     };
-    if state.cluster.state().await.stacks.contains_key(name) {
+    if state.cluster.read(|s| s.stacks.contains_key(name)).await {
         tracing::warn!(stack = %name, %reason, "redeploying a stack whose name would no longer be accepted");
         return Ok(());
     }
@@ -643,7 +643,7 @@ pub(crate) fn is_reserved_webhook_secret(name: &str) -> bool {
 
 async fn read_webhook_token(state: &AppState, stack: &str) -> Option<String> {
     let secret = webhook_secret_name(stack);
-    let entry = state.cluster.state().await.secrets.get(&secret).cloned()?;
+    let entry = state.cluster.read(|s| s.secrets.get(&secret).cloned()).await?;
     let key_guard = state.key.read().await;
     let key = key_guard.as_ref()?;
     let opened = Sealed::from_blob(entry.sealed).open(key, &secret).ok()?;
@@ -696,7 +696,7 @@ async fn update_webhook_url(
     State(state): State<AppState>,
     Path(name): Path<String>,
 ) -> Result<Json<UpdateWebhook>, ApiError> {
-    if !state.cluster.state().await.stacks.contains_key(&name) {
+    if !state.cluster.read(|s| s.stacks.contains_key(&name)).await {
         return Err(ApiError::NotFound(format!("no stack {name}")));
     }
     let token = match read_webhook_token(&state, &name).await {
@@ -711,7 +711,7 @@ async fn regenerate_update_webhook(
     State(state): State<AppState>,
     Path(name): Path<String>,
 ) -> Result<Json<UpdateWebhook>, ApiError> {
-    if !state.cluster.state().await.stacks.contains_key(&name) {
+    if !state.cluster.read(|s| s.stacks.contains_key(&name)).await {
         return Err(ApiError::NotFound(format!("no stack {name}")));
     }
     let token = issue_webhook_token(&state, &name).await?;

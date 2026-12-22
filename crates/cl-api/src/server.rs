@@ -298,7 +298,7 @@ fn spawn_sync_cluster_config(state: AppState) {
         let mut ticker = tokio::time::interval(CONFIG_SYNC_INTERVAL);
         loop {
             ticker.tick().await;
-            let Some(entry) = state.cluster.state().await.cluster_config else {
+            let Some(entry) = state.cluster.read(|s| s.cluster_config.clone()).await else {
                 continue;
             };
             if entry.generation == applied_generation {
@@ -341,7 +341,7 @@ async fn reload_certificate_on_change(
     let mut ticker = tokio::time::interval(CERT_RELOAD_INTERVAL);
     loop {
         ticker.tick().await;
-        let Some(stored) = cluster.state().await.certificates.get(&fqdn).cloned() else {
+        let Some(stored) = cluster.read(|s| s.certificates.get(&fqdn).cloned()).await else {
             continue;
         };
         if served.as_deref() == Some(stored.chain_pem.as_bytes()) {

@@ -52,7 +52,7 @@ pub async fn run(node: String, cluster: Arc<ClusterNode>, boot_cfg: ClusterConfi
     let mut ticker = tokio::time::interval(CHECK_INTERVAL);
     loop {
         ticker.tick().await;
-        let state = cluster.state().await;
+        let state = cluster.snapshot().await;
         let cfg = crate::daemon::live_config(&state, &boot_cfg);
         let Some(IpAddr::V4(ip)) = cfg.node(&node).and_then(|n| cfg.internal_ip(n)) else {
             continue;

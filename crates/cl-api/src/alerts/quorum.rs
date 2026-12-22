@@ -60,7 +60,7 @@ impl QuorumReporter {
         if self.outage.is_some() || since.elapsed() < GRACE || status.voters == 0 {
             return;
         }
-        let st = self.state.cluster.state().await;
+        let st = self.state.cluster.snapshot().await;
         let Some(me) = st.nodes.get(&self.state.node_name) else {
             return;
         };

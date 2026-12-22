@@ -275,7 +275,7 @@ pub(crate) async fn local_links(
 
 pub(crate) async fn collect(state: &AppState) -> Connectivity {
     let cfg = state.cluster_config.read().await.clone();
-    let unreachable = state.cluster.state().await.unreachable;
+    let unreachable = state.cluster.read(|s| s.unreachable.clone()).await;
 
     let asks = cfg.nodes.keys().map(|name| {
         let cfg = &cfg;

@@ -181,7 +181,7 @@ pub async fn finish_unfreeze(
 ) -> Result<String, String> {
     let started = tokio::time::Instant::now();
     let behind = loop {
-        let behind = state.cluster.state().await.replicas_behind(volume);
+        let behind = state.cluster.read(|s| s.replicas_behind(volume)).await;
         if behind.is_empty() || started.elapsed() >= wait {
             break behind;
         }

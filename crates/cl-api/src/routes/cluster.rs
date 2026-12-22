@@ -76,7 +76,7 @@ fn node_name_for(state: &cl_raft::ClusterState, id: u64) -> Option<String> {
 
 async fn state(_identity: Identity, State(state): State<AppState>) -> impl IntoResponse {
     Json(crate::routes::objects::public_state(
-        &state.cluster.state().await,
+        &*state.cluster.snapshot().await,
     ))
 }
 
