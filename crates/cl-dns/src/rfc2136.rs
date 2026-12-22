@@ -221,7 +221,7 @@ impl Rfc2136 {
     /// Every A, AAAA, CNAME and TXT record of the zone.
     async fn transfer(&self, zone: &str) -> Result<Vec<Record>> {
         let mut message = zone_transfer(fqdn_name(zone)?, None);
-        message
+        let mut verifier = message
             .finalize(&self.signer, now())
             .map_err(|e| DnsError::Invalid(format!("cannot sign the zone transfer: {e}")))?;
         let bytes = message
@@ -236,6 +236,28 @@ impl Rfc2136 {
             let raw = read_frame(&mut stream).await?;
             let reply = Message::from_vec(&raw)
                 .map_err(|e| DnsError::Resolve(format!("bad reply from {}: {e}", self.server)))?;
+            if reply.response_code == ResponseCode::NoError {
+                // Every message of the transfer must carry a TSIG that chains from the
+                // request's: the listing decides which records clouduler owns, so a
+                // forged one must not get through (RFC 8945 5.3). A server that signs only
+                // some messages of a long transfer is not supported.
+                match (&reply.signature, verifier.as_mut()) {
+                    (Some(_), Some(verifier)) => {
+                        verifier.verify(&raw).map_err(|e| {
+                            DnsError::Auth(format!(
+                                "the zone transfer from {} failed TSIG verification: {e}",
+                                self.server
+                            ))
+                        })?;
+                    }
+                    _ => {
+                        return Err(DnsError::Auth(format!(
+                            "the zone transfer from {} is not signed with the TSIG key",
+                            self.server
+                        )))
+                    }
+                }
+            }
             if reply.response_code != ResponseCode::NoError {
                 return Err(match reply.response_code {
                     ResponseCode::Refused => DnsError::Api {

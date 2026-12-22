@@ -128,7 +128,7 @@ zone "corp.example" {
 };
 ```
 
-The key must be allowed to do two things: update the zone, and transfer it (AXFR). The transfer is how Clouduler lists the zone's records to find the ones it owns, and without it reconciling fails with a refused transfer. Looking up a single name does not need a transfer.
+The key must be allowed to do two things: update the zone, and transfer it (AXFR). The transfer is how Clouduler lists the zone's records to find the ones it owns, and without it reconciling fails with a refused transfer. Looking up a single name does not need a transfer. Clouduler checks the TSIG signature on every message of the transfer and refuses the listing if one is missing or wrong, so the server must sign each message.
 
 The server must be reachable from the leader node on TCP. A private zone often has no public nameservers, so the certificate propagation check asks `server` directly when it finds no `NS` records for the zone.
 

@@ -249,6 +249,17 @@ async fn listing_a_whole_zone_transfers_it() {
 }
 
 #[tokio::test]
+async fn an_unsigned_zone_transfer_is_not_believed() {
+    let (client, zone) = serve().await;
+    zone.lock().unwrap().unsigned_replies = true;
+    let err = client
+        .list_records("example.org", None, None)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, DnsError::Auth(_)), "{err}");
+}
+
+#[tokio::test]
 async fn updating_replaces_the_old_value() {
     let (client, zone) = serve().await;
     let created = client
