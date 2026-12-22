@@ -633,6 +633,8 @@ fn ui_of(resolved: &cl_update::release::ResolvedRelease) -> (Option<String>, Opt
 #[derive(Clone, Serialize)]
 struct SelfUpdateReleases {
     tags: Vec<String>,
+    /// tag -> release message (markdown); tags with an empty message are left out.
+    notes: std::collections::BTreeMap<String, String>,
 }
 
 type ReleasesCache = parking_lot::Mutex<Option<(std::time::Instant, String, SelfUpdateReleases)>>;
@@ -662,12 +664,22 @@ async fn releases(
         }
     }
     let token = unseal_github_token(&state).await;
-    let tags = cl_update::release::list_tags(&source, token.as_deref(), prereleases)
+    let releases = cl_update::release::list_releases(&source, token.as_deref(), prereleases)
         .await
         .map_err(ApiError::Unavailable)?;
-    let answer = SelfUpdateReleases { tags };
+    let answer = releases_answer(releases);
     *releases_cache().lock() = Some((std::time::Instant::now(), key, answer.clone()));
     Ok(Json(answer))
+}
+
+fn releases_answer(releases: Vec<cl_update::release::ReleaseSummary>) -> SelfUpdateReleases {
+    let tags = releases.iter().map(|r| r.tag.clone()).collect();
+    let notes = releases
+        .into_iter()
+        .filter(|r| !r.body.is_empty())
+        .map(|r| (r.tag, r.body))
+        .collect();
+    SelfUpdateReleases { tags, notes }
 }
 
 pub(crate) async fn unseal_github_token(state: &AppState) -> Option<String> {
@@ -682,6 +694,18 @@ pub(crate) async fn unseal_github_token(state: &AppState) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn release_notes_are_keyed_by_tag_and_empty_ones_dropped() {
+        use cl_update::release::ReleaseSummary;
+        let answer = releases_answer(vec![
+            ReleaseSummary { tag: "v1.1.0".into(), body: "- Add x".into() },
+            ReleaseSummary { tag: "v1.0.0".into(), body: String::new() },
+        ]);
+        assert_eq!(answer.tags, ["v1.1.0", "v1.0.0"]);
+        assert_eq!(answer.notes.len(), 1);
+        assert_eq!(answer.notes["v1.1.0"], "- Add x");
+    }
 
     #[test]
     fn older_tags_need_the_downgrade_flag() {

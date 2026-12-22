@@ -10,6 +10,7 @@ import { Banner, Button, KV, Panel, Tag, TextField, useConfirm, useToast, type T
 import { useClusterState } from '../../state/store';
 import { bare, isNewer, isPrerelease, planUpdatePath } from '../../components/version';
 import { RollbackRelease } from './RollbackRelease';
+import { ReleaseNotes } from './ReleaseNotes';
 
 const RUN_CONFIG = '_clouduler_self_update_run';
 const CHECK_CONFIG = '_clouduler_self_update_check';
@@ -294,7 +295,7 @@ export function SettingsUpdate() {
 }
 
 /** The two ways to update when releases must be crossed one series at a time. */
-function UpdateModeChoice({ steps, onChange }: { steps: string[]; onChange: (m: 'all' | 'first') => void }) {
+function UpdateModeChoice({ steps, notes, onChange }: { steps: string[]; notes: Record<string, string>; onChange: (m: 'all' | 'first') => void }) {
   const [mode, setMode] = useState<'all' | 'first'>('all');
   const pick = (m: 'all' | 'first') => { setMode(m); onChange(m); };
   return (
@@ -310,6 +311,7 @@ function UpdateModeChoice({ steps, onChange }: { steps: string[]; onChange: (m: 
         <input type="radio" name="update-mode" checked={mode === 'first'} onChange={() => pick('first')} />
         <span><strong>Update to {steps[0]} only</strong><br /><span className="cl-sm cl-muted">Install this one step now and come back for the rest later.</span></span>
       </label>
+      {steps.map((tag) => <ReleaseNotes key={tag} tag={tag} notes={notes[tag]} />)}
     </div>
   );
 }
@@ -322,6 +324,7 @@ export function SelfUpdatePanel() {
   const [repo, setRepo] = useState<SelfUpdateConfig | null>(null);
   const [latest, setLatest] = useState<SelfUpdateLatest | null>(null);
   const [releases, setReleases] = useState<string[] | null>(null);
+  const [notes, setNotes] = useState<Record<string, string>>({});
   // The releases to install in order: the last patch of every minor series first.
   // With pre-releases on there is no ordering to walk: a pre-release has the version of the stable
   // release before it, so the newest tag is always offered and installed directly.
@@ -342,7 +345,7 @@ export function SelfUpdatePanel() {
     unmounted.current = false;
     api.selfUpdateRepo().then(setRepo).catch(() => {});
     void loadLatest();
-    api.selfUpdateReleases().then((r) => setReleases(r.tags)).catch(() => {});
+    api.selfUpdateReleases().then((r) => { setReleases(r.tags); setNotes(r.notes ?? {}); }).catch(() => {});
     return () => {
       unmounted.current = true;
     };
@@ -437,8 +440,13 @@ export function SelfUpdatePanel() {
     const ok = await confirm({
       title: multi ? 'Update Clouduler' : `Update to ${label}?`,
       body: multi
-        ? <UpdateModeChoice steps={path} onChange={(m) => { mode.current = m; }} />
-        : 'Nodes download the release, then restart one at a time once all are ready.',
+        ? <UpdateModeChoice steps={path} notes={notes} onChange={(m) => { mode.current = m; }} />
+        : (
+          <div className="stack">
+            <p>Nodes download the release, then restart one at a time once all are ready.</p>
+            {tag && <ReleaseNotes tag={tag} notes={notes[tag]} />}
+          </div>
+        ),
       confirmLabel: multi ? 'Update' : `Update to ${label}`,
       confirmVariant: 'primary',
     });

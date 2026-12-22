@@ -445,6 +445,7 @@ export class ScenarioBuilder {
         repo: null,
         latest: { tag: 'v0.9.10', architectures: ['x86_64', 'aarch64'], source: 'github.com/example/clouduler', running_version: '0.9.10', ui_version: '0.9.10', ui_changed: false, signature_warning: null, fetched_at: now },
         releases: ['v0.9.10', 'v0.9.9'],
+        notes: { 'v0.9.10': '### Add\n- Show release notes in the update dialog' },
         run: null,
         githubTokenSet: false,
       },

@@ -1196,6 +1196,8 @@ export interface SelfUpdateRunState {
 /** GET /api/self-update/releases: release tags, newest first; pre-releases only when `prereleases` is on. */
 export interface SelfUpdateReleases {
   tags: string[];
+  /** tag -> release message (markdown source); tags without one are absent. */
+  notes?: Record<string, string>;
 }
 
 // ---- git backup ----

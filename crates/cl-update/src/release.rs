@@ -303,6 +303,28 @@ pub fn download_client() -> Result<reqwest::Client, String> {
         .map_err(|e| format!("building the download client: {e}"))
 }
 
+/// A published release: its tag and the release message (markdown, possibly empty).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReleaseSummary {
+    pub tag: String,
+    pub body: String,
+}
+
+/// Longest release message kept, in characters; the rest is cut so one huge body cannot bloat
+/// the api answer.
+pub const MAX_NOTES_CHARS: usize = 8000;
+
+/// `body` trimmed and cut to [`MAX_NOTES_CHARS`] characters (with an ellipsis when cut).
+pub fn clip_notes(body: &str) -> String {
+    let body = body.trim();
+    if body.chars().count() <= MAX_NOTES_CHARS {
+        return body.to_string();
+    }
+    let mut cut: String = body.chars().take(MAX_NOTES_CHARS).collect();
+    cut.push('…');
+    cut
+}
+
 /// Non-draft release tags of `source`'s repo, newest first. Pre-releases are only listed with
 /// `include_prereleases`.
 pub async fn list_tags(
@@ -310,6 +332,19 @@ pub async fn list_tags(
     token: Option<&str>,
     include_prereleases: bool,
 ) -> Result<Vec<String>, String> {
+    Ok(list_releases(source, token, include_prereleases)
+        .await?
+        .into_iter()
+        .map(|r| r.tag)
+        .collect())
+}
+
+/// Like [`list_tags`], with each release's message.
+pub async fn list_releases(
+    source: &str,
+    token: Option<&str>,
+    include_prereleases: bool,
+) -> Result<Vec<ReleaseSummary>, String> {
     tokio::time::timeout(RESOLVE_TIMEOUT, async {
         let repo_ref = parse_source(source)?;
         let octocrab = client(token)?;
@@ -332,7 +367,10 @@ pub async fn list_tags(
             .items
             .into_iter()
             .filter(|r| !r.draft && (include_prereleases || !r.prerelease))
-            .map(|r| r.tag_name)
+            .map(|r| ReleaseSummary {
+                tag: r.tag_name,
+                body: clip_notes(r.body.as_deref().unwrap_or("")),
+            })
             .collect())
     })
     .await
@@ -663,6 +701,15 @@ fn check_download_size(name: &str, size: u64) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn notes_are_trimmed_and_clipped() {
+        assert_eq!(super::clip_notes("  - Add x\n"), "- Add x");
+        let long = "a".repeat(super::MAX_NOTES_CHARS + 10);
+        let clipped = super::clip_notes(&long);
+        assert_eq!(clipped.chars().count(), super::MAX_NOTES_CHARS + 1);
+        assert!(clipped.ends_with('…'));
+    }
+
     use super::*;
 
     #[test]

@@ -95,6 +95,8 @@ export interface MockDb {
     latest: SelfUpdateLatest;
     /** stable release tags, newest first */
     releases: string[];
+    /** tag -> release message */
+    notes: Record<string, string>;
     run: SelfUpdateRunState | null;
     githubTokenSet: boolean;
   };

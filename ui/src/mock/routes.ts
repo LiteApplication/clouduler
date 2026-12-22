@@ -1294,7 +1294,7 @@ export function buildHttpRoutes(): HttpRoute[] {
     }),
     route('GET', '/api/self-update/latest', ({ db }) => db.selfUpdate.latest),
     route('GET', '/api/self-update/repo', ({ db }) => db.selfUpdate.repo),
-    route('GET', '/api/self-update/releases', ({ db }) => ({ tags: db.selfUpdate.releases })),
+    route('GET', '/api/self-update/releases', ({ db }) => ({ tags: db.selfUpdate.releases, notes: db.selfUpdate.notes })),
     route('POST', '/api/self-update/run', ({ db, body }) => {
       const { tag, downgrade } = (body ?? {}) as { tag?: string; downgrade?: boolean };
       if (tag !== undefined && (!tag || /[\s/]/.test(tag))) throw new HttpError(400, 'invalid release tag');

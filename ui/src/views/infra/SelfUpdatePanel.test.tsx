@@ -58,6 +58,20 @@ describe('SelfUpdatePanel step by step', () => {
     expect(api.startSelfUpdate).toHaveBeenCalledWith('v0.17.3');
   });
 
+  it('shows the release notes of each step as plain text', async () => {
+    api.selfUpdateReleases.mockResolvedValue({
+      tags: ['v0.19.0', 'v0.18.2', 'v0.18.0', 'v0.17.3', 'v0.17.0'],
+      notes: { 'v0.17.3': '- Fix a thing <b>x</b>', 'v0.19.0': '- Add a thing' },
+    });
+    renderPanel();
+    await screen.findByText(/v0\.17\.3 → v0\.18\.2 → v0\.19\.0/);
+    await userEvent.click(screen.getByRole('button', { name: 'Start update' }));
+    expect(await screen.findByText('v0.17.3 notes')).toBeInTheDocument();
+    expect(screen.getByText('v0.19.0 notes')).toBeInTheDocument();
+    expect(screen.queryByText('v0.18.2 notes')).toBeNull();
+    expect(screen.getByText('- Fix a thing <b>x</b>')).toBeInTheDocument();
+  });
+
   it('drives every step in order and stops on a failure', async () => {
     api.startSelfUpdate.mockImplementation((tag: string) => Promise.resolve(runState(tag)));
     api.selfUpdateRun.mockImplementation(() => {

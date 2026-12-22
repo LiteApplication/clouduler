@@ -257,6 +257,7 @@ for (const name of Object.keys(scenarios)) {
       expect(Array.isArray(wire.releases.tags)).toBe(true);
       const firstNode = Object.keys(db.state.nodes)[0];
       const detail = await getJson<NodeDetail>(`/api/nodes/${firstNode}`);
+      expect(typeof wire.releases.notes).toBe('object');
       expect(detail.name).toBe(firstNode);
       const firstStack = Object.keys(db.state.stacks)[0];
       if (firstStack) {
