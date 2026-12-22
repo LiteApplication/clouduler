@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use jiff::civil;
-use jiff::tz::TimeZone;
+use jiff::tz::{AmbiguousOffset, TimeZone};
 use jiff::Timestamp;
 use serde::{Deserialize, Serialize};
 
@@ -124,19 +124,31 @@ impl Compiled {
         // Eight years cover a leap day that falls on a given weekday.
         for _ in 0..(366 * 8) {
             if self.cron.day_matches(date) {
+                let mut best: Option<i64> = None;
                 for hour in self.cron.hours() {
                     for minute in self.cron.minutes() {
-                        let Ok(zoned) = date
-                            .at(hour as i8, minute as i8, 0, 0)
-                            .to_zoned(self.tz.clone())
-                        else {
+                        let ambiguous = self
+                            .tz
+                            .to_ambiguous_zoned(date.at(hour as i8, minute as i8, 0, 0));
+                        let folded = matches!(ambiguous.offset(), AmbiguousOffset::Fold { .. });
+                        let Ok(zoned) = ambiguous.clone().compatible() else {
                             continue;
                         };
-                        let ts = zoned.timestamp().as_second();
-                        if ts > after {
-                            return Some(ts);
+                        let mut found = vec![zoned.timestamp().as_second()];
+                        // An hour that happens twice: a job pinned to an hour runs once, one
+                        // that runs every hour runs in both, as cron does.
+                        if folded && self.cron.hours_any {
+                            if let Ok(later) = ambiguous.later() {
+                                found.push(later.timestamp().as_second());
+                            }
+                        }
+                        for ts in found.into_iter().filter(|ts| *ts > after) {
+                            best = Some(best.map_or(ts, |b| b.min(ts)));
                         }
                     }
+                }
+                if best.is_some() {
+                    return best;
                 }
             }
             date = date.tomorrow().ok()?;
@@ -168,6 +180,8 @@ struct Cron {
     weekdays: u8,
     days_any: bool,
     weekdays_any: bool,
+    /// The hour field is a `*` or `*/n`: the job is not tied to a particular hour.
+    hours_any: bool,
 }
 
 impl Cron {
@@ -198,7 +212,7 @@ impl Cron {
         ];
         let day_names = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
         let (minutes, _) = field("minute", minute, 0, 59, &[])?;
-        let (hours, _) = field("hour", hour, 0, 23, &[])?;
+        let (hours, hours_any) = field("hour", hour, 0, 23, &[])?;
         let (days, days_any) = field("day", day, 1, 31, &[])?;
         let (months, _) = field("month", month, 1, 12, &months_names)?;
         let (mut weekdays, weekdays_any) = field("weekday", weekday, 0, 7, &day_names)?;
@@ -214,6 +228,7 @@ impl Cron {
             weekdays: (weekdays & 0x7f) as u8,
             days_any,
             weekdays_any,
+            hours_any,
         })
     }
 
@@ -408,6 +423,28 @@ mod tests {
         let second = s.next_after(first).unwrap();
         // The repeated hour is not fired twice: the next tick is a day later.
         assert_eq!(second - first, 25 * 3600);
+    }
+
+    #[test]
+    fn an_hourly_job_runs_in_both_occurrences_of_a_repeated_hour() {
+        // 02:00 to 03:00 happens twice in Paris on 2026-10-25.
+        let s = sched("30 * * * *", Some("Europe/Paris"));
+        let a = s.next_after(at("2026-10-25T00:00:00Z")).unwrap();
+        assert_eq!(a, at("2026-10-25T00:30:00Z"));
+        let b = s.next_after(a).unwrap();
+        assert_eq!(b, at("2026-10-25T01:30:00Z"));
+        let c = s.next_after(b).unwrap();
+        assert_eq!(c, at("2026-10-25T02:30:00Z"));
+        // Every minute inside the fold keeps its order.
+        let every = sched("*/30 * * * *", Some("Europe/Paris"));
+        let mut t = at("2026-10-24T23:59:00Z");
+        let mut n = 0;
+        while t < at("2026-10-25T03:00:00Z") {
+            let next = every.next_after(t).unwrap();
+            assert_eq!(next - t, if n == 0 { 60 } else { 1800 });
+            t = next;
+            n += 1;
+        }
     }
 
     #[test]
