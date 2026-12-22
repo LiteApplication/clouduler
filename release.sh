@@ -45,7 +45,7 @@ cd "$REPO_ROOT"
 # version it is checked as for a new minor/major; with one, a patch version has
 # nothing to check.
 if [ "$CHECK_LEGACY" = 1 ]; then
-    LAST_TAG="$(git describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null || true)"
+    LAST_TAG="$(scripts/last-release-tag.sh)"
     [ -n "$LAST_TAG" ] || { echo "error: no previous v[0-9]* tag found" >&2; exit 1; }
     if [ -n "$VERSION" ]; then
         IFS=. read -r LM Ln _ <<< "${LAST_TAG#v}"
@@ -67,7 +67,7 @@ fi
 # between minor or major releases.
 SCHEMA_FILES=(ui/src/api/__fixtures__/api-shapes.json ui/src/api/generated)
 
-LAST_TAG="$(git describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null || true)"
+LAST_TAG="$(scripts/last-release-tag.sh)"
 if [ -z "$LAST_TAG" ]; then
     echo "error: no previous v[0-9]* tag found" >&2
     exit 1
