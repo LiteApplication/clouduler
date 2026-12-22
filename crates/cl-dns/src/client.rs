@@ -81,11 +81,24 @@ impl DnsClient {
         algorithm: &str,
         secret: &str,
     ) -> Result<Self> {
+        self.add_rfc2136(zone, server, key_name, algorithm, secret)?;
+        Ok(self)
+    }
+
+    /// Like `with_rfc2136`, but keeps the client usable when the settings are rejected.
+    pub fn add_rfc2136(
+        &mut self,
+        zone: &str,
+        server: &str,
+        key_name: &str,
+        algorithm: &str,
+        secret: &str,
+    ) -> Result<()> {
         self.zones.insert(
             zone.to_ascii_lowercase(),
             Provider::Rfc2136(Rfc2136::new(server, key_name, algorithm, secret)?),
         );
-        Ok(self)
+        Ok(())
     }
 
     /// Serves `zone` through a webhook, with an optional bearer secret.

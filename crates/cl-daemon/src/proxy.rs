@@ -19,9 +19,10 @@ use std::time::Duration;
 
 use crate::supervisor::{log_err, Supervisor};
 use cl_api::cloudflare::CLOUDFLARE_TOKEN_SECRET;
+use cl_api::dns::dns_zone_secret_name;
 use cl_api::redirects::RedirectStore;
 use cl_api::static_routes::StaticRouteStore;
-use cl_config::{qualify, ClusterConfig, NetworkKind, StackFile};
+use cl_config::{qualify, ClusterConfig, DnsProviderKind, NetworkKind, StackFile};
 use cl_dns::{Cloudflare, DesiredRecord, DnsClient};
 use cl_net::egress::nat_subnet;
 use cl_net::relay::Dialer;
@@ -260,6 +261,26 @@ struct Desired {
     zones: Vec<String>,
 }
 
+/// The zone list as a comparable value: a zone's provider settings are part of it, so editing a
+/// server or url wakes the loops like adding a zone does.
+fn dns_zone_keys(cfg: &ClusterConfig) -> Vec<String> {
+    let cloudflare = cfg.cloudflare.iter().flat_map(|c| c.zones.iter().cloned());
+    let others = cfg.dns.iter().flat_map(|d| {
+        d.zones.iter().map(|z| {
+            format!(
+                "{}|{}|{}|{}|{}|{}",
+                z.name,
+                z.provider.as_str(),
+                z.server.as_deref().unwrap_or_default(),
+                z.key_name.as_deref().unwrap_or_default(),
+                z.algorithm.as_deref().unwrap_or_default(),
+                z.url.as_deref().unwrap_or_default(),
+            )
+        })
+    });
+    cloudflare.chain(others).collect()
+}
+
 fn desired_of(cfg: &ClusterConfig, node: &str) -> Desired {
     Desired {
         listen: cfg
@@ -269,12 +290,8 @@ fn desired_of(cfg: &ClusterConfig, node: &str) -> Desired {
         v6: cfg.proxy.enabled && cfg.node_has_public_v6(node),
         acme: acme_setup(cfg, Path::new(""))
             .map(|a| (a.config.contact_emails, a.config.directory_url)),
-        dns: cfg.cloudflare.is_some(),
-        zones: cfg
-            .cloudflare
-            .as_ref()
-            .map(|c| c.zones.clone())
-            .unwrap_or_default(),
+        dns: cfg.cloudflare.is_some() || cfg.dns.is_some(),
+        zones: dns_zone_keys(cfg),
     }
 }
 
@@ -453,7 +470,7 @@ pub fn start(args: StartProxyArgs<'_>) -> Proxy {
                 continue;
             }
             if live.zones != desired.zones {
-                info!("cloudflare zones changed, waking the dns and certificate loops");
+                info!("dns zones changed, waking the dns and certificate loops");
                 ctx.nudges.dns.notify_one();
                 ctx.nudges.acme.notify_one();
             }
@@ -598,7 +615,7 @@ fn build_listen(desired: &Desired, ctx: &TaskCtx) -> Option<Group> {
 }
 
 /// The certificate issuance/renewal loop. `None` when ACME issuance is
-/// turned off in config, or there is no Cloudflare section to issue against.
+/// turned off in config, or there is no cloudflare or dns section to issue against.
 fn build_acme(desired: &Desired, cfg: &ClusterConfig, ctx: &TaskCtx) -> Option<Group> {
     desired.acme.as_ref()?;
     let acme = acme_setup(cfg, &ctx.data_dir)?;
@@ -617,8 +634,8 @@ fn build_acme(desired: &Desired, cfg: &ClusterConfig, ctx: &TaskCtx) -> Option<G
     Some(Group { tasks })
 }
 
-/// The Cloudflare DNS record reconcile loop. `None` when there is no
-/// Cloudflare section at all.
+/// The DNS record reconcile loop. `None` when there is no cloudflare or dns
+/// section at all.
 fn build_dns(desired: &Desired, ctx: &TaskCtx) -> Option<Group> {
     if !desired.dns {
         return None;
@@ -942,7 +959,7 @@ async fn static_backend_routes(cfg: &ClusterConfig, state: &ClusterState) -> Vec
 }
 
 /// Every hostname the proxy terminates TLS for, mapped to whether it may fall
-/// back to ACME HTTP-01 when no Cloudflare zone covers it.
+/// back to ACME HTTP-01 when no dns zone covers it.
 ///
 /// The fallback is opt-in per hostname: the author writes the host with a
 /// trailing dot (`app.example.net.`, the zone-file "absolute name" convention).
@@ -1019,25 +1036,87 @@ async fn cloudflare_token(cluster: &ClusterNode, key: Option<&ClusterKey>) -> Op
     }
 }
 
-/// A Cloudflare client and the zone names it's allowed to write to, or
-/// `None` with the reason logged. Shared by certificate issuance and DNS
-/// record publishing: both need the same client and the same zone list, and
-/// neither should run without a readable token.
-async fn cloudflare_setup(
+/// Opens a zone's sealed secret (an API token or TSIG key) the same way as the
+/// Cloudflare token: re-read on every call, since it can arrive or rotate while
+/// the daemon runs.
+async fn dns_zone_secret(
+    cluster: &ClusterNode,
+    key: Option<&ClusterKey>,
+    zone: &str,
+) -> Option<String> {
+    let key = key?;
+    let name = dns_zone_secret_name(zone);
+    let state = cluster.snapshot().await;
+    let entry = state.secrets.get(&name)?;
+    match Sealed::from_blob(entry.sealed.clone()).open(key, &name) {
+        Ok(plaintext) => match String::from_utf8(plaintext) {
+            Ok(secret) => Some(secret.trim().to_string()),
+            Err(_) => {
+                warn!(%zone, "the dns secret is not utf8");
+                None
+            }
+        },
+        Err(e) => {
+            warn!(%zone, error = %e, "cannot open the dns secret");
+            None
+        }
+    }
+}
+
+/// A DNS client holding every zone it can already authenticate for, and the
+/// names of those zones, or `None` with the reason logged. Shared by
+/// certificate issuance and DNS record publishing: both need the same client
+/// and the same zone list. A zone whose secret is not set yet (or whose
+/// provider settings are unusable) is skipped, so one half-configured provider
+/// never holds back the others.
+async fn dns_setup(
     cfg: &ClusterConfig,
     cluster: &ClusterNode,
     key: Option<&ClusterKey>,
     context: &str,
 ) -> Option<(DnsClient, Vec<String>)> {
-    let cloudflare = cfg.cloudflare.as_ref()?;
-    let token = match cloudflare_token(cluster, key).await {
-        Some(token) => token,
-        None => {
-            info!("no cloudflare token yet, {context} will not run");
-            return None;
+    let mut client = DnsClient::new();
+    let mut names = Vec::new();
+    if let Some(cloudflare) = &cfg.cloudflare {
+        match cloudflare_token(cluster, key).await {
+            Some(token) => {
+                client = client.with_cloudflare(Cloudflare::new(token));
+                names.extend(cloudflare.zones.iter().cloned());
+            }
+            None => info!("no cloudflare token yet, cloudflare zones are skipped for {context}"),
         }
-    };
-    Some((DnsClient::from(Cloudflare::new(token)), cloudflare.zones.clone()))
+    }
+    for zone in cfg.dns.iter().flat_map(|d| &d.zones) {
+        let Some(secret) = dns_zone_secret(cluster, key, &zone.name).await else {
+            info!(zone = %zone.name, "no dns secret yet, the zone is skipped for {context}");
+            continue;
+        };
+        let url = zone.url.as_deref();
+        client = match zone.provider {
+            DnsProviderKind::Desec => client.with_desec(&zone.name, &secret, url),
+            DnsProviderKind::Webhook => {
+                let Some(url) = url else { continue };
+                client.with_webhook(&zone.name, url, Some(secret))
+            }
+            DnsProviderKind::Rfc2136 => {
+                let (Some(server), Some(key_name)) = (zone.server.as_deref(), zone.key_name.as_deref())
+                else {
+                    continue;
+                };
+                let algorithm = zone.algorithm.as_deref().unwrap_or("hmac-sha256");
+                if let Err(e) = client.add_rfc2136(&zone.name, server, key_name, algorithm, &secret) {
+                    warn!(zone = %zone.name, error = %e, "unusable rfc2136 settings, the zone is skipped for {context}");
+                    continue;
+                }
+                client
+            }
+        };
+        names.push(zone.name.clone());
+    }
+    if names.is_empty() {
+        return None;
+    }
+    Some((client, names))
 }
 
 /// Read the ACME setup out of the config, or say why there is none. The
@@ -1047,10 +1126,10 @@ fn acme_setup(cfg: &ClusterConfig, data_dir: &Path) -> Option<Acme> {
     if !cfg.proxy.acme.enabled {
         return None;
     }
-    if cfg.cloudflare.is_none() {
+    if cfg.cloudflare.is_none() && cfg.dns.is_none() {
         // Rejected by validation, so only reachable through a config that
         // was already stored when the rule did not exist.
-        warn!("certificate issuance needs a cloudflare section");
+        warn!("certificate issuance needs a cloudflare or dns section");
         return None;
     }
 
@@ -1104,14 +1183,14 @@ async fn run_acme(
         let key = key_rx.borrow().clone();
         prune_stale_status(&cluster, &cfg, &cluster.state().await, true, false).await;
         let Some((cloudflare, zone_names)) =
-            cloudflare_setup(&cfg, &cluster, key.as_deref(), "certificate issuance").await
+            dns_setup(&cfg, &cluster, key.as_deref(), "certificate issuance").await
         else {
             continue;
         };
         let zones = match Zones::resolve(&cloudflare, &zone_names).await {
             Ok(zones) => zones,
             Err(e) => {
-                warn!(error = %e, "cannot resolve the cloudflare zones");
+                warn!(error = %e, "cannot resolve the dns zones");
                 continue;
             }
         };
@@ -1148,12 +1227,12 @@ async fn issue_missing(
         }
         let zone_id = zones.zone_id_for(&host);
         if zone_id.is_none() && !allow_http01 {
-            warn!(%host, "no cloudflare zone covers this name, not issuing");
+            warn!(%host, "no dns zone covers this name, not issuing");
             set_cert_status(
                 cluster,
                 &host,
                 ReconcileStatus::Error {
-                    message: "no cloudflare zone covers this hostname".to_string(),
+                    message: "no dns zone covers this hostname".to_string(),
                     at: now(),
                 },
             )
@@ -1240,7 +1319,7 @@ fn now() -> i64 {
         .unwrap_or(0)
 }
 
-/// Cloudflare zone ids, resolved once at startup. `ZoneResolver` is
+/// DNS zone ids, resolved once per pass. `ZoneResolver` is
 /// synchronous, so the lookup cannot happen while a certificate is being
 /// ordered.
 struct Zones {
@@ -1248,12 +1327,24 @@ struct Zones {
 }
 
 impl Zones {
+    /// A zone that cannot be resolved is skipped with a warning, so one unreachable provider does not
+    /// stop the others; it is an error only when none resolves.
     async fn resolve(cf: &DnsClient, names: &[String]) -> cl_dns::Result<Self> {
         let mut zones = Vec::new();
+        let mut first_error = None;
         for name in names {
-            zones.push((name.clone(), cf.zone_id(name).await?));
+            match cf.zone_id(name).await {
+                Ok(id) => zones.push((name.clone(), id)),
+                Err(e) => {
+                    warn!(zone = %name, error = %e, "cannot resolve the dns zone");
+                    first_error.get_or_insert(e);
+                }
+            }
         }
-        Ok(Self { zones })
+        match first_error {
+            Some(e) if zones.is_empty() => Err(e),
+            _ => Ok(Self { zones }),
+        }
     }
 }
 
@@ -1299,14 +1390,14 @@ async fn run_dns_reconcile(
         let key = key_rx.borrow().clone();
         prune_stale_status(&cluster, &cfg, &state, false, true).await;
         let Some((cf, zone_names)) =
-            cloudflare_setup(&cfg, &cluster, key.as_deref(), "dns record publishing").await
+            dns_setup(&cfg, &cluster, key.as_deref(), "dns record publishing").await
         else {
             continue;
         };
         let zones = match Zones::resolve(&cf, &zone_names).await {
             Ok(zones) => zones,
             Err(e) => {
-                warn!(error = %e, "cannot resolve the cloudflare zones, dns records will not be published");
+                warn!(error = %e, "cannot resolve the dns zones, dns records will not be published");
                 continue;
             }
         };
@@ -1753,7 +1844,7 @@ fn push_new(
 }
 
 /// One reconcile pass: computes desired records, groups them by the
-/// Cloudflare zone that covers each fqdn, and converges each zone's live
+/// dns zone that covers each fqdn, and converges each zone's live
 /// records to match. Failures on one zone don't stop the others.
 async fn reconcile_dns(
     cfg: &ClusterConfig,
@@ -1782,7 +1873,7 @@ async fn reconcile_dns(
         std::collections::HashMap::new();
     for record in desired_records(cfg, cluster.quorum().leader(), state) {
         let Some(zone_id) = zones.zone_id_for(&record.fqdn) else {
-            warn!(fqdn = %record.fqdn, "no cloudflare zone covers this name, not publishing a dns record");
+            warn!(fqdn = %record.fqdn, "no dns zone covers this name, not publishing a dns record");
             if !state.dns_records.contains_key(&dns_key(
                 &record.fqdn,
                 &format!("{:?}", record.kind),
@@ -1792,7 +1883,7 @@ async fn reconcile_dns(
                     cluster,
                     &record.fqdn,
                     ReconcileStatus::Error {
-                        message: "no cloudflare zone covers this hostname".to_string(),
+                        message: "no dns zone covers this hostname".to_string(),
                         at: now(),
                     },
                 )
@@ -2072,6 +2163,31 @@ mod tests {
             assert!(cfg().cloudflare.is_some());
             assert!(after.dns);
             assert_ne!(before.dns, after.dns);
+        }
+
+        #[test]
+        fn other_providers_zones_wake_the_loops_and_offer_acme() {
+            let mut only_dns = cfg();
+            only_dns.cloudflare = None;
+            only_dns.dns = Some(cl_config::DnsConfig {
+                zones: vec![cl_config::DnsZoneConfig {
+                    name: "example.net".into(),
+                    provider: cl_config::DnsProviderKind::Rfc2136,
+                    server: Some("ns1.example.net".into()),
+                    key_name: Some("clouduler".into()),
+                    algorithm: None,
+                    url: None,
+                }],
+            });
+            let before = desired_of(&only_dns, "");
+            assert!(before.dns, "a dns section alone runs the record loop");
+
+            only_dns.proxy.acme.enabled = true;
+            assert!(acme_setup(&only_dns, Path::new("")).is_some());
+
+            // Editing the provider's settings is a change the loops must see.
+            only_dns.dns.as_mut().unwrap().zones[0].server = Some("ns2.example.net".into());
+            assert_ne!(before.zones, desired_of(&only_dns, "").zones);
         }
 
         #[test]
