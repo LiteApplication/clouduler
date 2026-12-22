@@ -5,10 +5,9 @@
 //! header and trailer handling, gating, ALPN edge cases and gRPC framing.
 //!
 //! Not covered because the stack has no such feature: server push (hyper does
-//! not implement it), stream priorities (deprecated by RFC 9113) and
-//! extended CONNECT / websockets over h2 (RFC 8441 is not enabled; websockets
-//! use HTTP/1.1, see `http2.rs`). Ping keep-alive runs on 30s timers and is
-//! not exercised here.
+//! not implement it) and stream priorities (deprecated by RFC 9113).
+//! Websockets over h2 (RFC 8441) are covered at the end of this file. Ping
+//! keep-alive runs on 30s timers and is not exercised here.
 
 use std::convert::Infallible;
 use std::future::Future;
