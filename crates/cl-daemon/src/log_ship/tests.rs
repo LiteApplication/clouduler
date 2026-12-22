@@ -5,7 +5,6 @@ use cl_api::log_ship::LogShipStats;
 use cl_config::{LogShipConfig, LogSinkKind, SyslogFacility, SyslogProtocol};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, UdpSocket};
-use tokio::sync::mpsc;
 
 use super::sink::{format_message, loki_body, Sink};
 use super::*;
@@ -25,6 +24,7 @@ fn entry(meta: &Arc<Meta>, text: &str, stderr: bool) -> Entry {
         ts_ns: 1_704_207_845_123_456_789,
         stderr,
         text: text.into(),
+        permit: None,
     }
 }
 
@@ -43,10 +43,27 @@ fn cfg(kind: LogSinkKind) -> LogShipConfig {
 }
 
 #[test]
+fn a_queue_over_its_byte_budget_drops_and_counts() {
+    let stats = LogShipStats::default();
+    let m = meta();
+    let big = "x".repeat(1000);
+    // Room for two lines of this size, lots of room in lines.
+    let (tx, mut rx) = queue(100, 2 * (1000 + LINE_OVERHEAD));
+    for _ in 0..5 {
+        assert!(offer(&tx, entry(&m, &big, false), &stats));
+    }
+    assert_eq!(stats.dropped(), 3);
+    // Reading and dropping a line gives its bytes back.
+    drop(rx.try_recv().unwrap());
+    assert!(offer(&tx, entry(&m, &big, false), &stats));
+    assert_eq!(stats.dropped(), 3);
+}
+
+#[test]
 fn a_full_queue_drops_and_counts_without_waiting() {
     let stats = LogShipStats::default();
     let m = meta();
-    let (tx, mut rx) = mpsc::channel(2);
+    let (tx, mut rx) = queue(2, 1 << 20);
     for i in 0..5 {
         assert!(offer(&tx, entry(&m, &format!("line {i}"), false), &stats));
     }
@@ -227,7 +244,7 @@ async fn the_sender_counts_shipped_and_dropped_lines() {
     let mut c = cfg(LogSinkKind::Syslog);
     c.address = Some(server.local_addr().unwrap().to_string());
     let sink = Sink::new(&c, None).unwrap();
-    let (tx, rx) = mpsc::channel(16);
+    let (tx, rx) = queue(16, 1 << 20);
     let task = tokio::spawn(sender(rx, sink, stats));
     let m = meta();
     for i in 0..3 {
@@ -241,7 +258,7 @@ async fn the_sender_counts_shipped_and_dropped_lines() {
     let mut c = cfg(LogSinkKind::Loki);
     c.url = Some("http://127.0.0.1:1".into());
     let sink = Sink::new(&c, None).unwrap();
-    let (tx, rx) = mpsc::channel(16);
+    let (tx, rx) = queue(16, 1 << 20);
     let task = tokio::spawn(sender(rx, sink, stats));
     offer(&tx, entry(&m, "lost", false), stats);
     drop(tx);

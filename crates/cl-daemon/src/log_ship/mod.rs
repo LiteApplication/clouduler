@@ -32,7 +32,7 @@ use cl_raft::ids::InstanceId;
 use cl_raft::ClusterNode;
 use cl_secret::{ClusterKey, Sealed};
 use futures::StreamExt;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{mpsc, watch, OwnedSemaphorePermit, Semaphore};
 use tracing::{debug, warn};
 
 use self::sink::{Sink, SinkError};
@@ -41,6 +41,11 @@ use self::time::{now_ns, parse_rfc3339_ns};
 const SCAN_EVERY: Duration = Duration::from_secs(5);
 /// Lines waiting for the sender. Past this, new lines are dropped.
 const QUEUE: usize = 10_000;
+/// Memory the waiting lines may take, counting each line's text plus
+/// [`LINE_OVERHEAD`]. Whichever of the two limits is hit first drops lines.
+const QUEUE_BYTES: usize = 16 * 1024 * 1024;
+/// What a queued line costs besides its text: the entry, its labels' share.
+const LINE_OVERHEAD: usize = 128;
 const MAX_BATCH_LINES: usize = 500;
 const MAX_BATCH_BYTES: usize = 512 * 1024;
 const FLUSH_EVERY: Duration = Duration::from_secs(1);
@@ -59,6 +64,8 @@ pub struct Meta {
 
 #[derive(Debug)]
 pub struct Entry {
+    /// Holds the line's share of the queue's byte budget until it is sent or dropped.
+    permit: Option<OwnedSemaphorePermit>,
     pub meta: Arc<Meta>,
     /// Nanoseconds since the epoch.
     pub ts_ns: i64,
@@ -66,9 +73,36 @@ pub struct Entry {
     pub text: String,
 }
 
+/// The sending end of the shipper's queue: bounded in lines and in bytes.
+#[derive(Clone)]
+pub struct Queue {
+    tx: mpsc::Sender<Entry>,
+    bytes: Arc<Semaphore>,
+}
+
+/// A queue holding at most `lines` lines and about `bytes` bytes of them.
+pub fn queue(lines: usize, bytes: usize) -> (Queue, mpsc::Receiver<Entry>) {
+    let (tx, rx) = mpsc::channel(lines);
+    (
+        Queue {
+            tx,
+            bytes: Arc::new(Semaphore::new(bytes)),
+        },
+        rx,
+    )
+}
+
 /// Queues a line without waiting. A full queue costs the line, never the caller's time.
-pub fn offer(tx: &mpsc::Sender<Entry>, entry: Entry, stats: &LogShipStats) -> bool {
-    match tx.try_send(entry) {
+pub fn offer(queue: &Queue, mut entry: Entry, stats: &LogShipStats) -> bool {
+    let cost = (entry.text.len() + LINE_OVERHEAD) as u32;
+    match queue.bytes.clone().try_acquire_many_owned(cost) {
+        Ok(permit) => entry.permit = Some(permit),
+        Err(_) => {
+            stats.add_dropped(1);
+            return true;
+        }
+    }
+    match queue.tx.try_send(entry) {
         Ok(()) => true,
         Err(mpsc::error::TrySendError::Full(_)) => {
             stats.add_dropped(1);
@@ -160,7 +194,7 @@ impl Drop for Follower {
 struct Active {
     cfg: LogShipConfig,
     auth: Option<String>,
-    tx: mpsc::Sender<Entry>,
+    tx: Queue,
     sender: tokio::task::JoinHandle<()>,
     followers: HashMap<String, Follower>,
     /// Per container: the timestamp of the last line queued, to resume from.
@@ -178,7 +212,7 @@ async fn follow(
     docker: Docker,
     container: String,
     meta: Arc<Meta>,
-    tx: mpsc::Sender<Entry>,
+    tx: Queue,
     last: Arc<AtomicI64>,
     stats: &'static LogShipStats,
 ) {
@@ -206,6 +240,7 @@ async fn follow(
             ts_ns,
             stderr: line.stream == cl_docker::LogStream::Stderr,
             text: cut(line.text),
+            permit: None,
         };
         if !offer(&tx, entry, stats) {
             break;
@@ -273,7 +308,7 @@ pub async fn run(
                 }
             };
             stats.set_sink(Some((cfg.kind, sink::target_of(&cfg))));
-            let (tx, rx) = mpsc::channel(QUEUE);
+            let (tx, rx) = queue(QUEUE, QUEUE_BYTES);
             active = Some(Active {
                 cfg: cfg.clone(),
                 auth,

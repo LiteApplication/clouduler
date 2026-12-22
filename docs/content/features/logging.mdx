@@ -100,7 +100,7 @@ Messages follow RFC 5424. The app name is `stack.service`, the process id is the
 
 ### What happens when the sink is slow or down
 
-Shipping never slows a container down. Lines wait in a queue of 10,000 per node and are sent in batches, every second or every 500 lines. A failed batch is tried again after 1 s and 3 s, then dropped. When the queue is full, new lines are dropped. Every dropped line is counted.
+Shipping never slows a container down. Lines wait in a queue of 10,000 lines or 16 MB per node, whichever fills first, and are sent in batches, every second or every 500 lines. A failed batch is tried again after 1 s and 3 s, then dropped. When the queue is full, new lines are dropped. Every dropped line is counted.
 
 Shipping starts from now: lines a container printed before the sink was turned on are not sent, and neither is anything a node printed while it was down. A container that appears later is shipped from its first line. A line is cut at 16 KB.
 
