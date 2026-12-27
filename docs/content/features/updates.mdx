@@ -220,6 +220,8 @@ Applying an update:
 4. The old container is stopped (using the stack's `failover.stop_grace`) and **removed**. It is removed rather than restarted, because a restart would reuse the old image. The scheduler then creates a new container from the pinned digest.
 5. The batch waits for the container to start, up to 10 minutes per instance.
 
+If the owning node does not answer a request to pull or replace, the batch sends it again with growing pauses (90 seconds of pauses in total) before the instance counts as failed. This covers a link that drops for a moment and a node whose daemon is restarting. A request that may already have reached the node is only sent again for the pull, which is safe to repeat.
+
 Rules for a batch: each node does one download and one restart at a time; nodes work in parallel; two instances of the same service never restart together. A failure halts the update of that stack only: that container is rolled back to its previous pin, and the stack's instances not yet started are marked `cancelled: the update of <instance> failed, so the rolling update of its stack stopped`. The other stacks in the batch carry on.
 
 ### Old image cleanup {#image-cleanup}

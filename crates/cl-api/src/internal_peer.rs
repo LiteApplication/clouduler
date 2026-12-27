@@ -50,6 +50,37 @@ async fn retry_on_send_error(attempt: u32, err: &reqwest::Error) -> bool {
     true
 }
 
+/// A rolling update runs in the background and can outwait a peer whose link is flapping or whose
+/// daemon is restarting: 2+4+8+16+30+30 = 90s of pauses.
+const PATIENT_ATTEMPTS: u32 = 7;
+const PATIENT_BASE_DELAY: Duration = Duration::from_secs(2);
+const PATIENT_MAX_DELAY: Duration = Duration::from_secs(30);
+
+/// Which requests that got no response may be sent again.
+#[derive(Clone, Copy)]
+enum Resend {
+    Never,
+    /// Only if no connection was made, so the peer never saw it.
+    Unsent,
+    /// Also after a dropped connection: running it twice does no harm.
+    Idempotent,
+}
+
+impl Resend {
+    /// A timeout on an open connection burned all of `WRITE_TIMEOUT` and is not retried.
+    fn allows(self, connect: bool, timeout: bool) -> bool {
+        match self {
+            Resend::Never => false,
+            Resend::Unsent => connect,
+            Resend::Idempotent => connect || !timeout,
+        }
+    }
+}
+
+fn patient_delay(attempt: u32) -> Duration {
+    (PATIENT_BASE_DELAY * 2u32.pow(attempt)).min(PATIENT_MAX_DELAY)
+}
+
 async fn peer_base_url(state: &AppState, node: &str) -> Result<String, ApiError> {
     let cfg = state.cluster_config.read().await;
     cl_update::peers::base_url(&cfg, node)
@@ -127,7 +158,20 @@ pub async fn fetch_json_within<T: DeserializeOwned>(
 
 /// For write commands (restart, update) on another node; the receiver trusts the caller's earlier `RequireAdmin` check.
 pub async fn post_empty(state: &AppState, node: &str, path: &str) -> Result<(), ApiError> {
-    post_response(state, node, path).await.map(|_| ())
+    post_response(state, node, path, Resend::Never)
+        .await
+        .map(|_| ())
+}
+
+/// `post_empty` for a rolling update, waiting out a peer that cannot be connected to.
+pub async fn post_empty_patiently(
+    state: &AppState,
+    node: &str,
+    path: &str,
+) -> Result<(), ApiError> {
+    post_response(state, node, path, Resend::Unsent)
+        .await
+        .map(|_| ())
 }
 
 pub async fn post_json<T: DeserializeOwned>(
@@ -135,9 +179,24 @@ pub async fn post_json<T: DeserializeOwned>(
     node: &str,
     path: &str,
 ) -> Result<T, ApiError> {
-    post_response(state, node, path)
-        .await?
-        .json::<T>()
+    decode(node, post_response(state, node, path, Resend::Never).await?).await
+}
+
+/// `post_json` for an idempotent request from a rolling update, sent again until the peer answers.
+pub async fn post_json_patiently<T: DeserializeOwned>(
+    state: &AppState,
+    node: &str,
+    path: &str,
+) -> Result<T, ApiError> {
+    decode(
+        node,
+        post_response(state, node, path, Resend::Idempotent).await?,
+    )
+    .await
+}
+
+async fn decode<T: DeserializeOwned>(node: &str, resp: reqwest::Response) -> Result<T, ApiError> {
+    resp.json::<T>()
         .await
         .map_err(|e| ApiError::Internal(format!("decoding {node}'s response: {e}")))
 }
@@ -146,10 +205,11 @@ async fn post_response(
     state: &AppState,
     node: &str,
     path: &str,
+    resend: Resend,
 ) -> Result<reqwest::Response, ApiError> {
     let base = peer_base_url(state, node).await?;
     for attempt in 0.. {
-        let resp = signed(
+        let sent = signed(
             state,
             state.http.post(format!("{base}{path}")),
             "POST",
@@ -159,8 +219,18 @@ async fn post_response(
         .await?
         .timeout(WRITE_TIMEOUT)
         .send()
-        .await
-        .map_err(|e| ApiError::Unavailable(format!("asking {node}: {e}")))?;
+        .await;
+        let resp = match sent {
+            Ok(resp) => resp,
+            Err(e) => {
+                if attempt + 1 < PATIENT_ATTEMPTS && resend.allows(e.is_connect(), e.is_timeout()) {
+                    tracing::warn!(%node, %path, error = %e, "no answer from peer, retrying");
+                    tokio::time::sleep(patient_delay(attempt)).await;
+                    continue;
+                }
+                return Err(ApiError::Unavailable(format!("asking {node}: {e}")));
+            }
+        };
         let status = resp.status();
         if !status.is_success() {
             if retry_on_unavailable(attempt, status).await {
@@ -311,4 +381,26 @@ pub async fn proxy_stream(state: &AppState, node: &str, path: &str) -> Result<Re
         .header(axum::http::header::CACHE_CONTROL, "no-cache")
         .body(Body::from_stream(stream))
         .map_err(|e| ApiError::Internal(format!("building the proxied response: {e}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resends_only_what_is_safe_to_repeat() {
+        // (connect, timeout)
+        let (refused, connect_timeout, dropped, slow) =
+            ((true, false), (true, true), (false, false), (false, true));
+        for (connect, timeout) in [refused, connect_timeout] {
+            assert!(Resend::Unsent.allows(connect, timeout));
+            assert!(Resend::Idempotent.allows(connect, timeout));
+        }
+        assert!(!Resend::Unsent.allows(dropped.0, dropped.1));
+        assert!(Resend::Idempotent.allows(dropped.0, dropped.1));
+        assert!(!Resend::Idempotent.allows(slow.0, slow.1));
+        assert!(!Resend::Never.allows(refused.0, refused.1));
+        let waited: Duration = (0..PATIENT_ATTEMPTS - 1).map(patient_delay).sum();
+        assert_eq!(waited, Duration::from_secs(90));
+    }
 }

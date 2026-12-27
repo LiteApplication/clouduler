@@ -126,7 +126,7 @@ pub(crate) async fn pull_instance(
         pull_local(state, instance),
         |node| async move {
             let path = format!("/api/instances/internal/{instance}/pull");
-            let pulled: Pulled = internal_peer::post_json(state, &node, &path).await?;
+            let pulled: Pulled = internal_peer::post_json_patiently(state, &node, &path).await?;
             Ok(pulled.digest)
         },
     )
@@ -145,7 +145,7 @@ pub(crate) async fn replace_instance(
         |node| async move {
             let query = serde_urlencoded::to_string(Pulled { digest }).unwrap_or_default();
             let path = format!("/api/instances/internal/{instance}/replace?{query}");
-            internal_peer::post_empty(state, &node, &path).await
+            internal_peer::post_empty_patiently(state, &node, &path).await
         },
     )
     .await
