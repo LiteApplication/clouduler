@@ -1,7 +1,11 @@
 //! Synchronous progress callback for `SyncEngine`, so the per-file send loop
 //! in `delta.rs` never has to `.await` to report.
 
+use std::collections::HashMap;
 use std::sync::Arc;
+
+use cl_raft::ids::InstanceId;
+use parking_lot::RwLock;
 
 type ProgressCallback = Arc<dyn Fn(u64, u64) + Send + Sync>;
 
@@ -24,6 +28,21 @@ impl ProgressSink {
         }
     }
 }
+
+/// A migrating instance's current volume and its file-count progress. Updated
+/// from a synchronous callback, so the tracker uses a blocking lock.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MigrationSyncProgress {
+    /// 1-based: "syncing volume 2 of 3".
+    pub volume_index: u64,
+    pub volume_count: u64,
+    pub files_done: u64,
+    pub files_total: u64,
+}
+
+/// Shared with `cl-api` for live migration-sync progress (same pattern as
+/// `cl_sched::PullTracker`).
+pub type MigrationSyncTracker = Arc<RwLock<HashMap<InstanceId, MigrationSyncProgress>>>;
 
 #[cfg(test)]
 mod tests {
@@ -63,23 +82,3 @@ mod tests {
         assert_eq!(calls.load(Ordering::SeqCst), 2);
     }
 }
-
-use parking_lot::RwLock;
-use std::collections::HashMap;
-
-use cl_raft::ids::InstanceId;
-
-/// A migrating instance's current volume and its file-count progress. Updated
-/// from a synchronous callback, so the tracker uses a blocking lock.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct MigrationSyncProgress {
-    /// 1-based: "syncing volume 2 of 3".
-    pub volume_index: u64,
-    pub volume_count: u64,
-    pub files_done: u64,
-    pub files_total: u64,
-}
-
-/// Shared with `cl-api` for live migration-sync progress (same pattern as
-/// `cl_sched::PullTracker`).
-pub type MigrationSyncTracker = Arc<RwLock<HashMap<InstanceId, MigrationSyncProgress>>>;
