@@ -39,6 +39,7 @@ export function Dns() {
   const liveHosts = new Set(records.map((r) => r.fqdn));
   const pendingDns = Object.keys(dnsStatus).filter((f) => !liveHosts.has(f));
   const failed = Object.entries(certStatus).filter(([, s]) => s !== 'Pending');
+  const unheld = Object.entries(certStatus).filter(([fqdn]) => !cluster.certificates[fqdn]);
   const next = certs[0];
 
   const fail = (e: unknown, fallback: string) => toast(e instanceof ApiError ? e.message : fallback, { tone: 'danger' });
@@ -46,7 +47,7 @@ export function Dns() {
   const renew = async (fqdn: string) => {
     const ok = await confirm({
       title: `Renew ${fqdn}?`,
-      body: 'The current certificate is removed before a new one is requested, so the host may briefly lack TLS.',
+      body: 'A new certificate is requested. The current one is kept until the new one arrives.',
       confirmLabel: `Renew ${fqdn}`,
       confirmVariant: 'primary',
     });
@@ -111,8 +112,8 @@ export function Dns() {
           <DataTable
             caption="Certificates"
             rows={[
-              ...certs.map((c) => ({ id: c.fqdn, fqdn: c.fqdn, days: daysUntil(c.not_after), issued: c.issued_at, status: undefined as ReconcileStatus | undefined })),
-              ...Object.entries(certStatus).map(([fqdn, status]) => ({ id: `s-${fqdn}`, fqdn, days: null as number | null, issued: undefined, status })),
+              ...certs.map((c) => ({ id: c.fqdn, fqdn: c.fqdn, days: daysUntil(c.not_after), issued: c.issued_at, status: certStatus[c.fqdn] as ReconcileStatus | undefined })),
+              ...unheld.map(([fqdn, status]) => ({ id: `s-${fqdn}`, fqdn, days: null as number | null, issued: undefined, status })),
             ]}
             empty="No certificates yet."
             columns={[
@@ -121,7 +122,12 @@ export function Dns() {
                 key: 'exp',
                 header: 'Expires',
                 render: (r) =>
-                  r.days == null ? <StatusTag status={r.status} /> : <Tag tone={r.days < 0 || r.days < 14 ? 'danger' : r.days < 30 ? 'warn' : 'ok'}>{r.days < 0 ? 'expired' : `${r.days} days left`}</Tag>,
+                  r.days == null ? <StatusTag status={r.status} /> : (
+                    <>
+                      <Tag tone={r.days < 0 || r.days < 14 ? 'danger' : r.days < 30 ? 'warn' : 'ok'}>{r.days < 0 ? 'expired' : `${r.days} days left`}</Tag>
+                      {r.status && (r.status === 'Pending' ? <Tag tone="warn">renewing</Tag> : <StatusTag status={r.status} />)}
+                    </>
+                  ),
               },
               { key: 'issued', header: 'Issued', render: (r) => (r.issued ? relativeTime(r.issued * 1000) : '-') },
               ...(isAdmin

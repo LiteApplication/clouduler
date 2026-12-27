@@ -8,6 +8,7 @@ mod oauth_flow;
 
 mod api_shapes;
 mod auth;
+mod certs;
 mod cluster;
 mod config;
 mod instances;
