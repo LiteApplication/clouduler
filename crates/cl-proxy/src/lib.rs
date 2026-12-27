@@ -3,14 +3,15 @@
 //! `route` builds the routing table from `x-clouduler.proxy` entries and
 //! matches incoming requests to a backend. `middleware` implements the named
 //! per-route behaviours. `certs` holds parsed certificates, keyed by fqdn,
-//! with a self-signed fallback. `acme` drives issuance and renewal, normally
-//! DNS-01 through `cl_dns`, falling back to HTTP-01 (answered out of
+//! with a self-signed fallback. `ari` decides when each one is renewed.
+//! `acme` drives issuance and renewal, normally DNS-01 through `cl_dns`, falling back to HTTP-01 (answered out of
 //! `http01`'s in-memory store by the plain-http listener) for a name the
 //! caller marks as uncovered by any DNS provider zone. `server` wires all of
 //! it into hyper 1.x HTTP and HTTPS listeners.
 
 mod acme;
 mod allow;
+mod ari;
 mod auth_gate;
 mod certs;
 mod connector;
@@ -28,6 +29,7 @@ pub use acme::{
     DEFAULT_PROPAGATION_TIMEOUT, LETS_ENCRYPT_STAGING_URL, RENEWAL_WINDOW,
 };
 pub use allow::{Denied, HostAllow, PeerPolicies, StackPolicy};
+pub use ari::RenewalSchedule;
 pub use auth_gate::AuthGate;
 pub use certs::{ensure_crypto_provider, parse_certified_key, CertResolver, CertStore};
 pub use error::{ProxyError, Result};

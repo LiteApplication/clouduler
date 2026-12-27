@@ -8,11 +8,13 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use cl_dns::DnsClient;
 use cl_raft::{CertificateState, ClusterNode, ReconcileStatus, Request};
 use instant_acme::{
-    Account, AccountCredentials, AuthorizationStatus, ChallengeType, Identifier, NewAccount,
-    NewOrder, OrderStatus, RetryPolicy,
+    Account, AccountCredentials, AuthorizationStatus, CertificateIdentifier, ChallengeType,
+    Identifier, NewAccount, NewOrder, OrderStatus, RetryPolicy,
 };
 use tracing::{error, info, warn};
 
+use crate::ari::RenewalSchedule;
+use crate::certs::parse_certified_key;
 use crate::error::{ProxyError, Result};
 use crate::http01::Http01Store;
 
@@ -133,12 +135,37 @@ async fn finish_order(mut order: instant_acme::Order) -> Result<IssuedCertificat
         .await
         .map_err(acme_err)?;
     let not_after = leaf_not_after(&chain_pem)?;
+    // Refuse what could not be served, so it never replaces a working one.
+    parse_certified_key(&chain_pem, &key_pem)?;
 
     Ok(IssuedCertificate {
         chain_pem,
         key_pem,
         not_after,
     })
+}
+
+/// Orders `identifiers`, naming the certificate being replaced if there is
+/// one. A CA may refuse that (no ARI, or already replaced by an order still
+/// open), and the renewal matters more than the link, so it is retried without.
+async fn place_order(
+    account: &Account,
+    identifiers: &[Identifier],
+    replaces: Option<CertificateIdentifier<'static>>,
+) -> Result<instant_acme::Order> {
+    if let Some(id) = replaces {
+        match account
+            .new_order(&NewOrder::new(identifiers).replaces(id))
+            .await
+        {
+            Ok(order) => return Ok(order),
+            Err(e) => warn!(error = %e, "order with `replaces` refused, ordering without it"),
+        }
+    }
+    account
+        .new_order(&NewOrder::new(identifiers))
+        .await
+        .map_err(acme_err)
 }
 
 /// Every challenge record created is cleared at the end, success or not, so a
@@ -149,12 +176,10 @@ pub async fn issue_certificate(
     zone_id: &str,
     names: &[String],
     propagation_timeout: Duration,
+    replaces: Option<CertificateIdentifier<'static>>,
 ) -> Result<IssuedCertificate> {
     let identifiers: Vec<Identifier> = names.iter().map(|n| Identifier::Dns(n.clone())).collect();
-    let mut order = account
-        .new_order(&NewOrder::new(&identifiers))
-        .await
-        .map_err(acme_err)?;
+    let mut order = place_order(account, &identifiers, replaces).await?;
 
     let mut created: Vec<cl_dns::Record> = Vec::new();
     let setup: Result<()> =
@@ -223,12 +248,10 @@ pub async fn issue_certificate_http01(
     account: &Account,
     store: &Http01Store,
     name: &str,
+    replaces: Option<CertificateIdentifier<'static>>,
 ) -> Result<IssuedCertificate> {
     let identifiers = vec![Identifier::Dns(name.to_string())];
-    let mut order = account
-        .new_order(&NewOrder::new(&identifiers))
-        .await
-        .map_err(acme_err)?;
+    let mut order = place_order(account, &identifiers, replaces).await?;
 
     let mut tokens: Vec<String> = Vec::new();
     let setup: Result<()> = complete_authorizations_http01(&mut order, store, &mut tokens).await;
@@ -303,14 +326,20 @@ fn now_unix() -> i64 {
         .unwrap_or(0)
 }
 
-/// One pass over the leader's certificate store, renewing anything inside
-/// the renewal window. Runs only when `node` currently leads; a follower
-/// call is a no-op so callers can invoke this on a plain timer everywhere.
+/// One pass over the leader's certificate store, renewing whatever `schedule`
+/// says is due (see [`RenewalSchedule`]), and any certificate marked
+/// `Pending`, which is how an operator asks for a renewal. Runs only when
+/// `node` currently leads; a follower call is a no-op so callers can invoke
+/// this on a plain timer everywhere.
+///
+/// The held certificate stays stored, and served, until its replacement
+/// arrives.
 ///
 /// A name `zones` can't resolve falls back to HTTP-01 (through `http01_store`)
 /// when `allow_http01` says so - the same opt-in a fresh issuance checks, so
 /// a name issued that way keeps renewing that way rather than erroring once
 /// `zones` still can't cover it.
+#[allow(clippy::too_many_arguments)]
 pub async fn renewal_tick(
     node: &ClusterNode,
     account: &Account,
@@ -319,33 +348,42 @@ pub async fn renewal_tick(
     allow_http01: &(dyn Fn(&str) -> bool + Send + Sync),
     http01_store: &Http01Store,
     propagation_timeout: Duration,
+    schedule: &mut RenewalSchedule,
 ) {
     if !node.is_leader() {
         return;
     }
-    let now = now_unix();
-    // Copy out what the loop needs and release the shared snapshot: issuing a
-    // certificate takes a long while, and every apply meanwhile would deep-copy the state.
-    let (due, cert_status) = {
+    // Copy out what the loop needs and release the shared snapshot: talking to
+    // the CA takes a long while, and every apply meanwhile would deep-copy the state.
+    let (certificates, cert_status) = {
         let state = node.snapshot().await;
-        let due: Vec<_> = state
-            .certificates
-            .values()
-            .filter(|cert| needs_renewal(cert.not_after, now, RENEWAL_WINDOW))
-            .cloned()
-            .collect();
-        (due, state.cert_status.clone())
+        let certificates: Vec<_> = state.certificates.values().cloned().collect();
+        (certificates, state.cert_status.clone())
     };
-    for cert in &due {
-        info!(fqdn = %cert.fqdn, "renewing certificate");
+    schedule.retain(|fqdn| certificates.iter().any(|c| c.fqdn == fqdn));
+    let mut due = Vec::new();
+    for cert in certificates {
+        let requested = cert_status.get(&cert.fqdn) == Some(&ReconcileStatus::Pending);
+        if let Some(renewal) = schedule.due(account, &cert, requested, now_unix()).await {
+            due.push((cert, renewal));
+        }
+    }
+    for (cert, renewal) in due {
+        info!(fqdn = %cert.fqdn, requested = renewal.requested, "renewing certificate");
         let names = vec![cert.fqdn.clone()];
+        let replaces = renewal.replaces;
         let issued = match zones.zone_id_for(&cert.fqdn) {
             Some(zone_id) => {
-                issue_certificate(account, cf, &zone_id, &names, propagation_timeout).await
+                issue_certificate(account, cf, &zone_id, &names, propagation_timeout, replaces)
+                    .await
             }
             None if allow_http01(&cert.fqdn) => {
-                issue_certificate_http01(account, http01_store, &cert.fqdn).await
+                issue_certificate_http01(account, http01_store, &cert.fqdn, replaces).await
             }
+            // Someone is waiting for an answer, so say why there is none.
+            None if renewal.requested => Err(ProxyError::Acme(
+                "no dns zone covers this hostname".to_string(),
+            )),
             None => {
                 warn!(fqdn = %cert.fqdn, "no zone configured for certificate, skipping renewal");
                 continue;
@@ -415,6 +453,7 @@ pub async fn run_renewal_loop(config: RenewalLoop) -> ! {
         check_interval,
     } = config;
     let mut ticker = tokio::time::interval(check_interval);
+    let mut schedule = RenewalSchedule::default();
     loop {
         ticker.tick().await;
         renewal_tick(
@@ -425,6 +464,7 @@ pub async fn run_renewal_loop(config: RenewalLoop) -> ! {
             allow_http01.as_ref(),
             &http01_store,
             propagation_timeout,
+            &mut schedule,
         )
         .await;
     }

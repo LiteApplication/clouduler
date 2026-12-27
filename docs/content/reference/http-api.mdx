@@ -238,7 +238,7 @@ curl -N -H "Authorization: Bearer $KEY" \
 | Method | Path | Auth | Body | Success | Notes |
 |---|---|---|---|---|---|
 | GET | `/api/certificates` | user | none | `[CertificateSummary]` | No keys. |
-| POST | `/api/certificates/{fqdn}/renew` | admin | none | 202 | Removes the stored certificate so it is reissued. |
+| POST | `/api/certificates/{fqdn}/renew` | admin | none | 202 | Requests a new certificate. The held one stays until it is replaced. |
 | GET | `/api/dns` | user | none | `[DnsRecordSummary]` | |
 | POST | `/api/dns/reconcile` | admin | none | 2xx | Wakes the DNS and ACME loops. |
 | GET | `/api/proxy/routes` | user | none | `[RouteRow]` | What the proxy serves. |

@@ -144,7 +144,7 @@ Start with `<node>.serial.log`: kernel messages, the guest init's output and the
 
 ### Not covered
 
-ACME issuance is not tested end to end; it would need a Pebble server and a mock Cloudflare API. Only the pure parts (renewal window, zone selection, leaf expiry parsing) are unit tested.
+ACME issuance is not tested end to end; it would need a Pebble server and a mock Cloudflare API. Only the pure parts (zone selection, leaf expiry parsing) and renewal scheduling against a fake ARI endpoint are unit tested.
 
 ## CI
 

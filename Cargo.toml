@@ -81,7 +81,7 @@ http-body-util = "0.1"
 humantime-serde = "1"
 hyper = { version = "1", features = ["server", "client", "http1", "http2"] }
 hyper-util = { version = "0.1", features = ["tokio", "server", "client-legacy", "http1", "http2"] }
-instant-acme = { version = "0.8", default-features = false, features = ["ring", "hyper-rustls"] }
+instant-acme = { version = "0.8", default-features = false, features = ["ring", "hyper-rustls", "time", "x509-parser"] }
 ipnet = { version = "2", features = ["serde"] }
 form_urlencoded = "1"
 mimalloc = { version = "0.1", default-features = false }

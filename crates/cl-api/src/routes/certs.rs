@@ -108,8 +108,8 @@ async fn tls_fingerprint(
     })
 }
 
-/// Renewal is `cl-dns`'s job (it holds the ACME account) and this crate cannot nudge it; removing the stored
-/// certificate is the best trigger: the next reconcile sees it missing and issues a fresh one.
+/// Marks the hostname `pending`, which the leader's next certificate pass reads as a request for a new one.
+/// The held certificate stays in place, and served, until the new one replaces it.
 async fn renew(
     _admin: RequireAdmin,
     State(state): State<AppState>,
@@ -117,7 +117,10 @@ async fn renew(
 ) -> Result<StatusCode, ApiError> {
     let response = state
         .cluster
-        .submit(cl_raft::Request::RemoveCertificate { fqdn })
+        .submit(cl_raft::Request::SetCertStatus {
+            fqdn,
+            status: cl_raft::ReconcileStatus::Pending,
+        })
         .await
         .map_err(ApiError::not_leader)?;
     if let Some(msg) = response.error {

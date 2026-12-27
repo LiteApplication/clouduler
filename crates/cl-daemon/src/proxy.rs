@@ -29,8 +29,8 @@ use cl_net::relay::Dialer;
 use cl_net::Allocations;
 use cl_proxy::{
     ensure_crypto_provider, issue_certificate, issue_certificate_http01, AcmeConfig, CertStore,
-    Http01Store, LocalClients, RedirectTarget, Route, RouteOptions, RouteTable, ZoneResolver,
-    DEFAULT_PROPAGATION_TIMEOUT, LETS_ENCRYPT_STAGING_URL,
+    Http01Store, LocalClients, RedirectTarget, RenewalSchedule, Route, RouteOptions, RouteTable,
+    ZoneResolver, DEFAULT_PROPAGATION_TIMEOUT, LETS_ENCRYPT_STAGING_URL,
 };
 use cl_raft::node::ClusterNode;
 use cl_raft::state::{
@@ -1236,6 +1236,7 @@ async fn run_acme(
     }
 
     let mut ticker = tokio::time::interval(ISSUANCE_INTERVAL);
+    let mut schedule = RenewalSchedule::default();
     loop {
         tokio::select! {
             _ = ticker.tick() => {}
@@ -1270,6 +1271,7 @@ async fn run_acme(
             &allow_http01,
             &http01,
             DEFAULT_PROPAGATION_TIMEOUT,
+            &mut schedule,
         )
         .await;
     }
@@ -1316,10 +1318,11 @@ async fn issue_missing(
                     zone_id,
                     std::slice::from_ref(&host),
                     DEFAULT_PROPAGATION_TIMEOUT,
+                    None,
                 )
                 .await
             }
-            None => issue_certificate_http01(account, http01, &host).await,
+            None => issue_certificate_http01(account, http01, &host, None).await,
         };
         match issued {
             Ok(issued) => {
@@ -2043,13 +2046,12 @@ async fn prune_stale_status(
     if check_certs {
         let wanted = tls_hosts(cfg, state);
         for (fqdn, status) in &state.cert_status {
-            // A renewal failure is recorded against a certificate that
-            // exists, and stays until a renewal succeeds (which clears it
-            // in `StoreCertificate`). Only a pending status is stale once
-            // the certificate is there.
-            let outlived = state.certificates.contains_key(fqdn)
-                && !matches!(status, cl_raft::ReconcileStatus::Error { .. });
-            if !wanted.contains_key(fqdn) || outlived {
+            // On a certificate that exists, pending is a requested renewal
+            // and an error a failed one; both stay until one succeeds
+            // (which clears them in `StoreCertificate`).
+            let requested = state.certificates.contains_key(fqdn)
+                && matches!(status, cl_raft::ReconcileStatus::Pending);
+            if !wanted.contains_key(fqdn) && !requested {
                 stale.insert(fqdn.clone());
             }
         }
