@@ -14,6 +14,10 @@ pub const SOCKET_NAME: &str = "clouduler.socket";
 pub const REMOVED_EXIT_CODE: u8 = 78;
 pub const UNIT_DIR: &str = "/etc/systemd/system";
 
+/// How many sockets the service may leave with systemd across a restart: one
+/// per published port and address family.
+const FD_STORE_MAX: u32 = 1024;
+
 /// What the unit needs to know about this node.
 pub struct Unit {
     pub binary: PathBuf,
@@ -55,6 +59,7 @@ impl Unit {
              KillMode=mixed\n\
              SyslogIdentifier=clouduler\n\
              LimitNOFILE=65536\n\
+             FileDescriptorStoreMax={fd_store}\n\
              \n\
              [Install]\n\
              WantedBy=multi-user.target\n",
@@ -62,6 +67,7 @@ impl Unit {
             config = self.config.display(),
             node = self.node,
             removed = REMOVED_EXIT_CODE,
+            fd_store = FD_STORE_MAX,
         )
     }
 }
@@ -121,6 +127,41 @@ pub fn install_binary(source: &Path, destination: &Path) -> Result<()> {
             destination.display()
         )
     })
+}
+
+/// Let an already installed unit keep sockets across restarts: a unit written
+/// by an older `init` has no `FileDescriptorStoreMax=`, so add it as a drop-in.
+/// Takes effect on the running service. Does nothing without a unit of ours.
+pub fn ensure_fd_store() -> Result<()> {
+    if write_fd_store_dropin(&unit_path())? {
+        systemctl(&["daemon-reload"])?;
+    }
+    Ok(())
+}
+
+/// Returns whether anything was written.
+fn write_fd_store_dropin(unit: &Path) -> Result<bool> {
+    let text = match std::fs::read_to_string(unit) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(e).with_context(|| format!("reading {}", unit.display())),
+    };
+    if text.contains("FileDescriptorStoreMax=") {
+        return Ok(false);
+    }
+    let mut dir = unit.as_os_str().to_owned();
+    dir.push(".d");
+    let path = PathBuf::from(dir).join("50-fdstore.conf");
+    let dropin = format!("[Service]\nFileDescriptorStoreMax={FD_STORE_MAX}\n");
+    if std::fs::read_to_string(&path).is_ok_and(|old| old == dropin) {
+        return Ok(false);
+    }
+    let dir = path
+        .parent()
+        .context("drop-in path has no parent directory")?;
+    std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+    std::fs::write(&path, dropin).with_context(|| format!("writing {}", path.display()))?;
+    Ok(true)
 }
 
 pub fn install(unit: &Unit) -> Result<PathBuf> {
@@ -240,6 +281,19 @@ mod tests {
         assert!(text.contains("ExecReload=/bin/kill -HUP $MAINPID"));
         assert!(text.contains("WatchdogSec="));
         assert!(text.contains("KillMode=mixed"));
+    }
+
+    #[test]
+    fn an_older_unit_gets_the_fd_store_as_a_drop_in_once() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("clouduler.service");
+        assert!(!write_fd_store_dropin(&path).expect("no unit"));
+        std::fs::write(&path, "[Service]\n").expect("write");
+        assert!(write_fd_store_dropin(&path).expect("written"));
+        assert!(!write_fd_store_dropin(&path).expect("already there"));
+        std::fs::write(&path, unit().render()).expect("write");
+        std::fs::remove_dir_all(dir.path().join("clouduler.service.d")).expect("remove");
+        assert!(!write_fd_store_dropin(&path).expect("unit has it"));
     }
 
     /// A removed node wipes its key; restarting it would loop forever.

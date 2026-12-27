@@ -56,7 +56,27 @@ pub async fn run(
 
     // Claimed before anything else so a restart never leaves the proxy ports
     // refusing connections while raft and the rest come up.
-    crate::proxy::prebind(&cfg, &node_name);
+    let (published, activated): (Vec<_>, Vec<_>) = crate::systemd::take_listen_fds()
+        .into_iter()
+        .partition(|socket| crate::published_sockets::is_published(&socket.name));
+    for socket in published {
+        crate::published_sockets::adopt(&socket.name, socket.fd);
+    }
+    crate::proxy::prebind(
+        &cfg,
+        &node_name,
+        activated
+            .into_iter()
+            .map(|socket| std::net::TcpListener::from(socket.fd))
+            .filter(|l| l.local_addr().is_ok() && l.set_nonblocking(true).is_ok())
+            .collect(),
+    );
+    // Before the first published port is bound, or systemd would not keep it.
+    if std::env::var_os("NOTIFY_SOCKET").is_some() {
+        if let Err(e) = cl_init::systemd::ensure_fd_store() {
+            warn!(error = %e, "published ports will close during a daemon restart");
+        }
+    }
 
     let Some(node) = cfg.node(&node_name) else {
         bail!(
@@ -78,6 +98,9 @@ pub async fn run(
     let probation = match cl_update::rollback::on_boot(&update_dir, unix_now() as i64) {
         cl_update::rollback::Boot::RolledBack(reason) => {
             tracing::error!(%reason, "rolled back to the previous binary");
+            // The older binary may not know what to do with these sockets, and
+            // could not bind their ports while systemd holds them.
+            crate::published_sockets::release_unless(|_| false);
             bail!("rolled back to the previous binary: {reason}");
         }
         cl_update::rollback::Boot::Confirming => true,
@@ -632,6 +655,10 @@ pub async fn run(
         client_dns.abort();
     }
     exposed.abort();
+    if cl_update::rollback::has_note(&update_dir) {
+        // Going back to an older binary: see the rollback at startup.
+        crate::published_sockets::release_unless(|_| false);
+    }
     // Stops serving the other nodes and refreshing the table. The proxy,
     // which keeps answering below, still dials through the last table.
     relay.abort();

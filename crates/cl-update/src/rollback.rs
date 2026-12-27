@@ -163,6 +163,12 @@ fn roll_back(dir: &Path, pending: &Pending, reason: &str, now: i64) -> std::io::
     confirm(dir)
 }
 
+/// Whether a rollback is waiting to be reported: the binary on disk is now the
+/// older one.
+pub fn has_note(dir: &Path) -> bool {
+    dir.join(NOTE).exists()
+}
+
 /// The reason of the last rollback, once: for the daemon that comes up on the
 /// old binary to report it.
 pub fn take_note(dir: &Path) -> Option<String> {

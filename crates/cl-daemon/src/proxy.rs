@@ -366,7 +366,7 @@ fn bind_v4(port: u16) -> std::io::Result<std::net::TcpListener> {
 
 /// Bind the proxy's ports now. Failures are ignored: `build_listen` binds
 /// again and reports the error where it always did.
-pub fn prebind(cfg: &ClusterConfig, node: &str) {
+pub fn prebind(cfg: &ClusterConfig, node: &str, activated: Vec<std::net::TcpListener>) {
     let desired = desired_of(cfg, node);
     let Some((http_port, https_port)) = desired.listen else {
         return;
@@ -374,7 +374,7 @@ pub fn prebind(cfg: &ClusterConfig, node: &str) {
     let mut bound = PREBOUND.lock();
     // Sockets systemd already holds for us (see `clouduler.socket`) are the
     // best case: they were bound before this process existed.
-    for listener in crate::systemd::take_listen_fds() {
+    for listener in activated {
         if let Ok(addr) = listener.local_addr() {
             bound.insert((addr.port(), addr.is_ipv6()), listener);
         }

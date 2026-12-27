@@ -182,6 +182,26 @@ pub(crate) fn is_transient_accept_error(error: &std::io::Error) -> bool {
         .is_some_and(|errno| TRANSIENT_ERRNO.contains(&errno))
 }
 
+/// Silence after which a forwarded connection is probed, the gap between
+/// probes, and how many go unanswered before it is closed: a peer that
+/// vanished without a FIN is dropped after about two minutes.
+const KEEPALIVE_IDLE: Duration = Duration::from_secs(60);
+const KEEPALIVE_INTERVAL: Duration = Duration::from_secs(15);
+const KEEPALIVE_PROBES: u32 = 4;
+
+/// Turn TCP keepalive on for one end of a forwarded connection. A live but
+/// quiet peer answers the probes, so this never closes a connection that is
+/// merely idle. Best effort: without it the connection still works.
+pub(crate) fn set_keepalive(stream: &TcpStream) {
+    let keepalive = socket2::TcpKeepalive::new()
+        .with_time(KEEPALIVE_IDLE)
+        .with_interval(KEEPALIVE_INTERVAL)
+        .with_retries(KEEPALIVE_PROBES);
+    if let Err(e) = socket2::SockRef::from(stream).set_tcp_keepalive(&keepalive) {
+        tracing::debug!(error = %e, "cannot enable tcp keepalive");
+    }
+}
+
 /// Splice one accepted connection to its current backend, aborting if the route changes or vanishes.
 ///
 /// `header`, when present, is written to the backend before any client bytes.
@@ -193,6 +213,7 @@ async fn forward_tcp(
     header: Option<Vec<u8>>,
     dialer: &Dialer,
 ) -> Result<()> {
+    set_keepalive(&client);
     let Some(backend_addr) = *route.borrow_and_update() else {
         let _ = client.shutdown().await;
         return Err(NetError::Dns(
@@ -213,6 +234,8 @@ async fn forward_tcp(
             });
         }
     };
+
+    set_keepalive(&backend);
 
     // Before anything the client sent: the backend parses this header off the
     // head of the stream, so a single byte of client data ahead of it would

@@ -21,6 +21,7 @@ This page lists every file and directory Clouduler creates on a node, who create
 | `/usr/local/bin/clouduler` | You (the install step in the quick start) | Your own copy, usually first on `PATH`. | No. |
 | `/etc/systemd/system/clouduler.service` | `init` | The service unit. | No. |
 | `/etc/systemd/system/clouduler.socket` | `init`, only when `proxy.enabled` | Holds ports 80 and 443 across daemon restarts. Removed by `init` when the proxy is off. | No. |
+| `/etc/systemd/system/clouduler.service.d/50-fdstore.conf` | The daemon, when the unit has no `FileDescriptorStoreMax=` (written by an older `init`) | Lets [published ports](/docs/features/networking#publishing-a-service) stay bound across daemon restarts. | No. |
 | `/etc/docker/daemon.json` | `init`, only with `--docker-data-dir` | Sets `"data-root"`. Existing keys are kept. Docker must be restarted by hand. | If you customised it. |
 
 Everything else lives in the replicated cluster state: stacks, configs, sealed secrets, certificates, sessions, API key hashes, alert settings. It is replicated to every manager, not stored as loose files. Git deploy keys, the Cloudflare token and the OIDC secrets are sealed secrets in that state.
@@ -68,6 +69,7 @@ WatchdogSec=120
 KillMode=mixed
 SyslogIdentifier=clouduler
 LimitNOFILE=65536
+FileDescriptorStoreMax=1024
 
 [Install]
 WantedBy=multi-user.target
@@ -90,6 +92,7 @@ WantedBy=sockets.target
 Notes:
 
 - The daemon runs as root (the unit sets no `User=`).
+- `FileDescriptorStoreMax=` lets the daemon leave its published-port sockets with systemd while it restarts. A unit written without it gets a drop-in from the daemon, followed by `systemctl daemon-reload`.
 - Docker is `Wants=`, not `Requires=`, so the daemon still starts when Docker is broken. At boot it waits up to 120 seconds for Docker.
 - `ExecReload` sends SIGHUP: the node re-reads the cluster key file and re-syncs its config file **from** the cluster. It does not apply a hand edit.
 - Exit status 78 is not restarted. A node that was removed from the cluster while it was down wipes its own `secrets.key`, `node.key` and `raft/` on next boot, then exits 78.
@@ -112,6 +115,7 @@ There is no uninstall command. After removing the node from the cluster (**Nodes
 ```bash
 sudo systemctl disable --now clouduler.service clouduler.socket
 sudo rm -f /etc/systemd/system/clouduler.service /etc/systemd/system/clouduler.socket
+sudo rm -rf /etc/systemd/system/clouduler.service.d
 sudo systemctl daemon-reload
 sudo rm -f /usr/bin/clouduler /usr/bin/clouduler.old /usr/local/bin/clouduler
 sudo rm -rf /etc/clouduler /var/lib/clouduler

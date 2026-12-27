@@ -31,7 +31,7 @@ futures.workspace = true
 hickory-proto.workspace = true
 instant-acme.workspace = true
 ipnet.workspace = true
-nix = { workspace = true, features = ["time", "fs"] }
+nix = { workspace = true, features = ["time", "fs", "socket", "uio"] }
 openraft.workspace = true
 rcgen.workspace = true
 regex.workspace = true

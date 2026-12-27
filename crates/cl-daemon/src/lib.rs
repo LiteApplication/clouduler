@@ -28,6 +28,7 @@ pub mod netaccess;
 pub mod overlay;
 pub mod placement;
 pub mod proxy;
+pub mod published_sockets;
 pub mod quorum_stamp;
 pub mod relay;
 pub mod reset;

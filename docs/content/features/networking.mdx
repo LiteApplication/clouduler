@@ -284,6 +284,14 @@ services:
           proxy_protocol: false
 ```
 
+**Dead connections.** Published TCP connections have keepalive on, towards both the client and the container (and through the other node's relay when the container runs elsewhere). After 60 seconds of silence the peer is probed every 15 seconds, and the connection is closed when 4 probes go unanswered. A peer that is only quiet answers them, so idle sessions stay open.
+
+**Daemon restarts.** Under systemd the daemon leaves every published socket, TCP and UDP, in systemd's [file descriptor store](https://systemd.io/FILE_DESCRIPTOR_STORE/) and takes it back when it starts again. The port stays bound meanwhile, so new connections wait instead of being refused. Nothing needs configuring: ports that appear or disappear are added to and removed from the store as the daemon runs. Connections that were already open are still closed by a restart, and `systemctl stop` frees the ports.
+
+<Quirk title="Going back to an older binary by hand" severity="warn">
+A daemon from before this behaviour cannot bind a port systemd is still holding for it. The automatic rollback of a [self-update](/docs/features/updates) empties the store first; if you replace the binary with an older one yourself, use `systemctl stop clouduler` then `systemctl start clouduler`, not `restart`.
+</Quirk>
+
 <Quirk title="expose opens the port on every node, whatever the network" severity="warn">
 `expose` binds `0.0.0.0:PUBLISHED` on every node (set `all_nodes: false` to bind it only on the nodes running the container). The `network:` only controls placement and validation. Even for an `internal` or `egress` network the port is open on all of each node's host addresses. Firewall it yourself if it should not be reachable. On a node that has a public `ipv6` address on a public network, the port is also bound on `[::]` (IPv6 only, alongside the `0.0.0.0` listener), so IPv6 clients reach it too. The listener starts and stops when the node gains or loses that address.
 {/* TODO verify: code confirms `expose` binds 0.0.0.0 on every node regardless of network; ask the owner whether that is intended. */}

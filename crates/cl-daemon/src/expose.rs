@@ -16,11 +16,14 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use cl_config::{ClusterConfig, Protocol};
-use cl_net::expose::{serve_tcp, serve_tcp_on, serve_udp, serve_udp_on, Routes};
+use cl_net::error::NetError;
+use cl_net::expose::{serve_tcp_on, serve_udp_on, Routes};
 use cl_net::relay::Dialer;
 use cl_raft::node::ClusterNode;
 use cl_raft::state::ClusterState;
 use tracing::{info, warn};
+
+use crate::published_sockets::{self, Key};
 
 /// How often placement is re-read. Matches the scheduler's own sweep, since
 /// that is what moves a backend.
@@ -29,6 +32,10 @@ const RECONCILE_INTERVAL: Duration = Duration::from_secs(5);
 /// How long a forwarder waits before binding again after its listener
 /// stopped, usually because something else already holds the port.
 const BIND_RETRY: Duration = Duration::from_secs(30);
+
+/// How long after start a socket inherited from the previous daemon is kept
+/// although nothing publishes it: the replicated state may still be catching up.
+const INHERITED_GRACE: Duration = Duration::from_secs(120);
 
 pub fn start(
     cfg: &ClusterConfig,
@@ -54,6 +61,7 @@ async fn run(
     let mut listening: BTreeMap<(u16, Protocol, bool, bool), tokio::task::JoinHandle<()>> =
         BTreeMap::new();
     let mut ticker = tokio::time::interval(RECONCILE_INTERVAL);
+    let started = tokio::time::Instant::now();
 
     loop {
         ticker.tick().await;
@@ -107,6 +115,15 @@ async fn run(
                 return true;
             }
             task.abort();
+            // Kept when only the proxy-protocol setting changed: the new
+            // listener serves the same socket.
+            if (v6 && !has_v6) || !desired.contains_key(&(published, protocol)) {
+                published_sockets::release(Key {
+                    port: published,
+                    protocol,
+                    v6,
+                });
+            }
             info!(published, protocol = %protocol, v6, "stopped publishing a port");
             false
         });
@@ -114,6 +131,11 @@ async fn run(
             if !desired.keys().any(|(p, _)| p == published) {
                 routes.set(*published, None);
             }
+        }
+        if started.elapsed() >= INHERITED_GRACE {
+            published_sockets::release_unless(|key| {
+                (!key.v6 || has_v6) && desired.contains_key(&(key.port, key.protocol))
+            });
         }
     }
 }
@@ -127,24 +149,6 @@ fn bind_addr(published: u16, v6: bool) -> SocketAddr {
     }
 }
 
-/// A listener on `[::]:port` that accepts only IPv6, so it coexists with the
-/// `0.0.0.0` one whatever `net.ipv6.bindv6only` says (same as the proxy's).
-fn bind_v6_socket(protocol: Protocol, bind: SocketAddr) -> std::io::Result<socket2::Socket> {
-    use socket2::{Domain, Socket, Type};
-    let socket = match protocol {
-        Protocol::Tcp => Socket::new(Domain::IPV6, Type::STREAM, Some(socket2::Protocol::TCP))?,
-        Protocol::Udp => Socket::new(Domain::IPV6, Type::DGRAM, Some(socket2::Protocol::UDP))?,
-    };
-    socket.set_only_v6(true)?;
-    socket.set_reuse_address(true)?;
-    socket.bind(&bind.into())?;
-    if protocol == Protocol::Tcp {
-        socket.listen(1024)?;
-    }
-    socket.set_nonblocking(true)?;
-    Ok(socket)
-}
-
 fn spawn_forwarder(
     published: u16,
     protocol: Protocol,
@@ -154,28 +158,24 @@ fn spawn_forwarder(
     dialer: Dialer,
 ) -> tokio::task::JoinHandle<()> {
     let bind = bind_addr(published, v6);
+    let key = Key {
+        port: published,
+        protocol,
+        v6,
+    };
     info!(%bind, %protocol, proxy_protocol, "publishing a port");
     // Retried from inside the task: something else may hold the port for a
     // while, and a forwarder that gave up for good would leave the port
     // unpublished until the daemon restarts.
     tokio::spawn(async move {
         loop {
-            let served = match (protocol, v6) {
-                (Protocol::Tcp, false) => {
-                    serve_tcp(
-                        bind,
-                        published,
-                        routes.clone(),
-                        proxy_protocol,
-                        dialer.clone(),
-                    )
-                    .await
-                }
-                (Protocol::Udp, false) => {
-                    serve_udp(bind, published, routes.clone(), dialer.clone()).await
-                }
-                (Protocol::Tcp, true) => match bind_v6_socket(protocol, bind)
-                    .and_then(|s| tokio::net::TcpListener::from_std(s.into()))
+            let io = |source| NetError::Io {
+                context: format!("bind {protocol} {bind}"),
+                source,
+            };
+            let served = match protocol {
+                Protocol::Tcp => match published_sockets::open(key)
+                    .and_then(|fd| tokio::net::TcpListener::from_std(fd.into()))
                 {
                     Ok(listener) => {
                         serve_tcp_on(
@@ -187,25 +187,21 @@ fn spawn_forwarder(
                         )
                         .await
                     }
-                    Err(source) => Err(cl_net::error::NetError::Io {
-                        context: format!("bind tcp {bind}"),
-                        source,
-                    }),
+                    Err(source) => Err(io(source)),
                 },
-                (Protocol::Udp, true) => match bind_v6_socket(protocol, bind)
-                    .and_then(|s| tokio::net::UdpSocket::from_std(s.into()))
+                Protocol::Udp => match published_sockets::open(key)
+                    .and_then(|fd| tokio::net::UdpSocket::from_std(fd.into()))
                 {
                     Ok(socket) => {
                         serve_udp_on(socket, published, routes.clone(), dialer.clone()).await
                     }
-                    Err(source) => Err(cl_net::error::NetError::Io {
-                        context: format!("bind udp {bind}"),
-                        source,
-                    }),
+                    Err(source) => Err(io(source)),
                 },
             };
             if let Err(e) = served {
                 warn!(%bind, %protocol, error = %e, "published port stopped");
+                // A broken socket must not be the one tried again.
+                published_sockets::release(key);
             }
             tokio::time::sleep(BIND_RETRY).await;
         }

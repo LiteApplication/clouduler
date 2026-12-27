@@ -400,6 +400,8 @@ async fn handle(
         .map_err(|_| io::Error::new(io::ErrorKind::TimedOut, "no relay request in time"))??;
     drop(handshake);
     let _ = stream.set_nodelay(true);
+    // The forwarding node can vanish without closing the stream.
+    crate::expose::set_keepalive(&stream);
 
     if !allowed.iter().any(|net| net.contains(&target.ip())) {
         warn!(%peer, %target, "refusing to relay to an address outside the container overlay");
@@ -428,6 +430,7 @@ async fn handle(
                 Err(e) => return write_status(&mut stream, Err(e.to_string())).await,
             };
             let _ = backend.set_nodelay(true);
+            crate::expose::set_keepalive(&backend);
             write_status(&mut stream, Ok(())).await?;
             tokio::io::copy_bidirectional(&mut stream, &mut backend).await?;
             Ok(())

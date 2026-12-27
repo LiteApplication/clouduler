@@ -4,7 +4,7 @@
 //! `NOTIFY_SOCKET`), so a daemon started by hand, in a test, or from a unit
 //! still written as `Type=simple` behaves exactly as before.
 
-use std::os::unix::net::UnixDatagram;
+use std::os::fd::{AsRawFd, BorrowedFd, OwnedFd, RawFd};
 use std::time::Duration;
 
 use tracing::debug;
@@ -15,38 +15,58 @@ pub fn notify(message: &str) {
     let Some(path) = std::env::var_os("NOTIFY_SOCKET") else {
         return;
     };
-    if let Err(e) = send(&path, message) {
+    if let Err(e) = send(&path, message, &[]) {
         debug!(error = %e, "cannot notify the service manager");
     }
 }
 
-fn send(path: &std::ffi::OsStr, message: &str) -> std::io::Result<()> {
-    use std::os::linux::net::SocketAddrExt;
+fn send(path: &std::ffi::OsStr, message: &str, fds: &[RawFd]) -> std::io::Result<()> {
+    use nix::sys::socket::{
+        sendmsg, socket, AddressFamily, ControlMessage, MsgFlags, SockFlag, SockType, UnixAddr,
+    };
     use std::os::unix::ffi::OsStrExt;
-    use std::os::unix::net::SocketAddr;
 
-    let bytes = path.as_bytes();
-    let addr = match bytes.strip_prefix(b"@") {
+    let addr = match path.as_bytes().strip_prefix(b"@") {
         // A leading `@` is the abstract namespace, written that way because
         // the real name starts with a NUL byte.
-        Some(name) => SocketAddr::from_abstract_name(name)?,
-        None => SocketAddr::from_pathname(path)?,
+        Some(name) => UnixAddr::new_abstract(name)?,
+        None => UnixAddr::new(path)?,
     };
-    let socket = UnixDatagram::unbound()?;
-    socket.send_to_addr(message.as_bytes(), &addr)?;
+    let socket = socket(
+        AddressFamily::Unix,
+        SockType::Datagram,
+        SockFlag::SOCK_CLOEXEC,
+        None,
+    )?;
+    let rights = [ControlMessage::ScmRights(fds)];
+    sendmsg(
+        socket.as_raw_fd(),
+        &[std::io::IoSlice::new(message.as_bytes())],
+        if fds.is_empty() { &[] } else { &rights },
+        MsgFlags::empty(),
+        Some(&addr),
+    )?;
     Ok(())
 }
 
-/// TCP listeners systemd opened for us (socket activation), in order.
+/// A descriptor systemd passed to us, with the name it is filed under: the
+/// socket unit's name, or the one given to [`store_fd`].
+pub struct Activated {
+    pub name: String,
+    pub fd: OwnedFd,
+}
+
+/// Descriptors systemd holds for us, from `clouduler.socket` or from the fd
+/// store, in order.
 ///
 /// The `sd_listen_fds` protocol: `LISTEN_PID` names the process the sockets
-/// were meant for and `LISTEN_FDS` how many there are, starting at fd 3.
-/// Because the socket unit outlives the service, these stay bound, and keep
-/// queueing connections, while the daemon restarts. Empty when not socket
-/// activated. Taken once: the variables are cleared so children do not see
-/// them, and the descriptors are marked close-on-exec.
-pub fn take_listen_fds() -> Vec<std::net::TcpListener> {
-    use std::os::fd::{FromRawFd, IntoRawFd, RawFd};
+/// were meant for, `LISTEN_FDS` how many there are, starting at fd 3, and
+/// `LISTEN_FDNAMES` what each is called. Because systemd outlives the service,
+/// these stay bound, and keep queueing connections, while the daemon restarts.
+/// Empty when not run that way. Taken once: the variables are cleared so
+/// children do not see them, and the descriptors are marked close-on-exec.
+pub fn take_listen_fds() -> Vec<Activated> {
+    use std::os::fd::{FromRawFd, RawFd};
 
     const FIRST_FD: RawFd = 3;
     let mine = std::env::var("LISTEN_PID")
@@ -57,6 +77,7 @@ pub fn take_listen_fds() -> Vec<std::net::TcpListener> {
         .ok()
         .and_then(|n| n.parse::<RawFd>().ok())
         .unwrap_or(0);
+    let names = std::env::var("LISTEN_FDNAMES").unwrap_or_default();
     for var in ["LISTEN_PID", "LISTEN_FDS", "LISTEN_FDNAMES"] {
         std::env::remove_var(var);
     }
@@ -64,27 +85,42 @@ pub fn take_listen_fds() -> Vec<std::net::TcpListener> {
         return Vec::new();
     }
 
-    let mut listeners = Vec::new();
-    for fd in FIRST_FD..FIRST_FD + count {
-        // SAFETY: systemd handed us this descriptor and, per the protocol,
-        // nothing else in the process owns it.
-        let owned = unsafe { std::os::fd::OwnedFd::from_raw_fd(fd) };
-        crate::supervisor::log_err(
-            "cannot set close-on-exec on an activated socket",
-            nix::fcntl::fcntl(
-                &owned,
-                nix::fcntl::FcntlArg::F_SETFD(nix::fcntl::FdFlag::FD_CLOEXEC),
-            ),
-        );
-        let listener = std::net::TcpListener::from(owned);
-        if listener.local_addr().is_ok() && listener.set_nonblocking(true).is_ok() {
-            listeners.push(listener);
-        } else {
-            // Not a TCP socket we can use: leave it open for whoever it is for.
-            let _ = listener.into_raw_fd();
-        }
+    let mut names = names.split(':');
+    (FIRST_FD..FIRST_FD + count)
+        .map(|fd| {
+            // SAFETY: systemd handed us this descriptor and, per the protocol,
+            // nothing else in the process owns it.
+            let fd = unsafe { OwnedFd::from_raw_fd(fd) };
+            crate::supervisor::log_err(
+                "cannot set close-on-exec on an activated socket",
+                nix::fcntl::fcntl(
+                    &fd,
+                    nix::fcntl::FcntlArg::F_SETFD(nix::fcntl::FdFlag::FD_CLOEXEC),
+                ),
+            );
+            Activated {
+                name: names.next().unwrap_or_default().to_string(),
+                fd,
+            }
+        })
+        .collect()
+}
+
+/// Leave a copy of `fd` with systemd, to be handed back on the next restart.
+/// Ignored by systemd when the unit has no `FileDescriptorStoreMax=`.
+pub fn store_fd(name: &str, fd: BorrowedFd<'_>) {
+    let Some(path) = std::env::var_os("NOTIFY_SOCKET") else {
+        return;
+    };
+    let message = format!("FDSTORE=1\nFDNAME={name}");
+    if let Err(e) = send(&path, &message, &[fd.as_raw_fd()]) {
+        debug!(error = %e, name, "cannot store a socket with the service manager");
     }
-    listeners
+}
+
+/// Have systemd close what it holds under `name`, freeing the port.
+pub fn remove_fd(name: &str) {
+    notify(&format!("FDSTOREREMOVE=1\nFDNAME={name}"));
 }
 
 pub fn ready(status: &str) {
@@ -313,10 +349,44 @@ mod tests {
     fn notifications_reach_the_socket() {
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("notify");
-        let listener = UnixDatagram::bind(&path).expect("bind");
-        send(path.as_os_str(), "READY=1").expect("send");
+        let listener = std::os::unix::net::UnixDatagram::bind(&path).expect("bind");
+        send(path.as_os_str(), "READY=1", &[]).expect("send");
         let mut buf = [0u8; 64];
         let n = listener.recv(&mut buf).expect("recv");
         assert_eq!(&buf[..n], b"READY=1");
+    }
+
+    #[test]
+    fn a_descriptor_travels_with_its_message() {
+        use nix::sys::socket::{recvmsg, ControlMessageOwned, MsgFlags};
+        use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("notify");
+        let listener = std::os::unix::net::UnixDatagram::bind(&path).expect("bind");
+        let file = std::fs::File::open("/dev/null").expect("open");
+        send(path.as_os_str(), "FDSTORE=1", &[file.as_raw_fd()]).expect("send");
+
+        let mut buf = [0u8; 64];
+        let mut iov = [std::io::IoSliceMut::new(&mut buf)];
+        let mut space = nix::cmsg_space!(std::os::fd::RawFd);
+        let message = recvmsg::<()>(
+            listener.as_raw_fd(),
+            &mut iov,
+            Some(&mut space),
+            MsgFlags::empty(),
+        )
+        .expect("recv");
+        let received: Vec<OwnedFd> = message
+            .cmsgs()
+            .expect("cmsgs")
+            .flat_map(|c| match c {
+                ControlMessageOwned::ScmRights(fds) => fds,
+                _ => Vec::new(),
+            })
+            // SAFETY: the kernel just installed these descriptors for us.
+            .map(|fd| unsafe { OwnedFd::from_raw_fd(fd) })
+            .collect();
+        assert_eq!(received.len(), 1);
     }
 }
