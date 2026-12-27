@@ -3,9 +3,9 @@ import { api, ApiError } from '../../api/client';
 import { Button, useConfirm, useToast } from '../../ds';
 
 /** Phases a move can still be cancelled in; from `switching` on the target owns the instance. */
-const CANCELLABLE = ['stopping', 'syncing', 'verifying'];
+const CANCELLABLE = ['queued', 'stopping', 'syncing', 'verifying'];
 
-/** Operator cancel: rendered only while a move is stopping, syncing or verifying. */
+/** Operator cancel: rendered only while a move is queued, stopping, syncing or verifying. */
 export function CancelMoveButton({
   instanceId,
   phase,

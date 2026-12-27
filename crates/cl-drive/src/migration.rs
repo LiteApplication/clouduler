@@ -10,19 +10,19 @@
 //! `MigrationJob::transfer_gate`: `run` holds it only while the instance is down
 //! and its volumes are in flight (`Stopping`/`Syncing`) and releases it once the
 //! data has landed, so the next migration can start while this one verifies,
-//! switches and tidies up. At most one instance is down for its own move at a
-//! time.
+//! switches and tidies up. A queued instance keeps running until its turn: the
+//! source's scheduler asks the gate who holds it. Turns go by stack priority.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
 
 use cl_raft::state::MigrationPhase;
 use cl_raft::{ClusterNode, InstanceId, Request, VolumeId};
-use tokio::sync::Semaphore;
 use tracing::warn;
 
 use crate::delta::{BoxFuture, SyncEngine};
 use crate::error::{DriveError, Result};
+use crate::gate::TransferGate;
 use crate::registry::DriveRegistry;
 use crate::scan;
 use crate::transport;
@@ -77,8 +77,8 @@ pub struct MigrationJob<'a> {
     /// Held while this instance is stopped and its volumes move
     /// (`Stopping`/`Syncing`), released once the data has landed. Concurrent
     /// jobs from one node share one so at most one instance is down at a time;
-    /// a single-job caller can pass a fresh `Semaphore::new(1)`.
-    pub transfer_gate: Arc<Semaphore>,
+    /// a single-job caller can pass a default one.
+    pub transfer_gate: Arc<TransferGate>,
     /// How many of a drive's volumes may be verified at once (the drive's
     /// parallel sync limit). `None` verifies one volume at a time.
     pub parallelism: Option<ParallelismFn>,
@@ -130,16 +130,18 @@ async fn drive(node: &ClusterNode, job: &MigrationJob<'_>) -> Result<()> {
     // moving); later phases run with it released. Acquired up front so a
     // `Syncing` resume holds it without rerunning `Stopping`.
     let mut transfer_permit = match phase {
-        MigrationPhase::Stopping | MigrationPhase::Syncing => Some(
-            job.transfer_gate
-                .clone()
-                .acquire_owned()
-                .await
-                .map_err(|_| DriveError::Transfer {
-                    message: "migration transfer gate closed".into(),
-                })?,
-        ),
-        _ => None,
+        MigrationPhase::Stopping | MigrationPhase::Syncing => tokio::select! {
+            permit = job.transfer_gate.acquire(&job.instance) => Some(permit),
+            () = cancel_requested(node, &job.instance) => {
+                job.transfer_gate.leave(&job.instance);
+                cancelled(job);
+                return Ok(());
+            }
+        },
+        _ => {
+            job.transfer_gate.leave(&job.instance);
+            None
+        }
     };
 
     loop {
@@ -676,7 +678,7 @@ mod tests {
             keys: cl_raft::throwaway_key(),
             control: Box::leak(Box::new(AlwaysOk)),
             sync_progress: Some(tracker),
-            transfer_gate: Arc::new(Semaphore::new(1)),
+            transfer_gate: Arc::default(),
             parallelism: None,
         }
     }

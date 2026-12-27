@@ -43,6 +43,8 @@ pub struct AppState {
     /// This node's rolling probe history of its peers, filled by `routes::links::spawn_link_probes`.
     pub link_health: cl_sched::LinkHealth,
     pub migration_sync: cl_drive::MigrationSyncTracker,
+    /// Which instance each move off this node has down; other queued moves are still running.
+    pub transfer_gate: Arc<cl_drive::TransferGate>,
     pub node_name: String,
     pub config_path: PathBuf,
     pub cluster_config: Arc<RwLock<ClusterConfig>>,
@@ -100,6 +102,8 @@ pub struct ApiServerOptions {
     pub step_errors: cl_sched::StepErrors,
     pub link_health: cl_sched::LinkHealth,
     pub migration_sync: cl_drive::MigrationSyncTracker,
+    /// Which instance each move off this node has down; other queued moves are still running.
+    pub transfer_gate: Arc<cl_drive::TransferGate>,
     pub node_name: String,
     pub config_path: PathBuf,
     pub cluster_config: ClusterConfig,
@@ -172,6 +176,7 @@ impl ApiServer {
             step_errors: options.step_errors,
             link_health: options.link_health,
             migration_sync: options.migration_sync,
+            transfer_gate: options.transfer_gate,
             node_name: options.node_name,
             config_path: options.config_path,
             cluster_config: Arc::new(RwLock::new(options.cluster_config)),

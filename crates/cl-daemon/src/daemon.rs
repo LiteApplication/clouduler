@@ -251,6 +251,9 @@ pub async fn run(
     // like `pulling`. (Redeploy and update steps are replicated instead: see
     // `ClusterState::instance_updates`.)
     let migration_sync: cl_drive::MigrationSyncTracker = Arc::default();
+    // Which instance each outgoing move has down: the scheduler keeps the queued ones running
+    // and the api labels them.
+    let transfer_gate = Arc::new(cl_drive::TransferGate::default());
 
     // Fires the same clean shutdown as `ctrl_c()`, so the self-update restart
     // route can trigger it after swapping in a new binary.
@@ -301,6 +304,7 @@ pub async fn run(
         step_errors: step_errors.clone(),
         link_health: link_health.clone(),
         migration_sync: migration_sync.clone(),
+        transfer_gate: transfer_gate.clone(),
         key: key.clone(),
         key_tx,
         shutdown: shutdown_tx,
@@ -375,6 +379,8 @@ pub async fn run(
             http: internal_http.clone(),
         },
     );
+    let moving = transfer_gate.clone();
+    let starting = transfer_gate.clone();
     let scheduler = Scheduler::new(
         node_name.clone(),
         cluster.clone(),
@@ -386,7 +392,15 @@ pub async fn run(
     .with_link_health(link_health.clone())
     .with_step_errors(step_errors.clone())
     .with_zone(cl_net::dns::zone_origin(&cfg))
-    .with_wake(wake);
+    .with_wake(wake)
+    .with_moves(
+        Arc::new(move |id| moving.holds(id)),
+        Arc::new(move |id: &cl_raft::ids::InstanceId| {
+            starting
+                .start_guard(id)
+                .map(|guard| Box::new(guard) as Box<dyn std::any::Any + Send + Sync>)
+        }),
+    );
     let gate = fenced.clone();
     let gate_observed = observed.clone();
     background.spawn(
@@ -455,6 +469,7 @@ pub async fn run(
         drives.registry(),
         migration_sync.clone(),
         key_rx.clone(),
+        transfer_gate,
     );
 
     background.spawn(
@@ -741,6 +756,7 @@ struct StartApiArgs<'a> {
     step_errors: cl_sched::StepErrors,
     link_health: cl_sched::LinkHealth,
     migration_sync: cl_drive::MigrationSyncTracker,
+    transfer_gate: Arc<cl_drive::TransferGate>,
     key: Option<Arc<ClusterKey>>,
     key_tx: tokio::sync::watch::Sender<Option<Arc<ClusterKey>>>,
     shutdown: tokio::sync::watch::Sender<()>,
@@ -772,6 +788,7 @@ async fn start_api(
         step_errors,
         link_health,
         migration_sync,
+        transfer_gate,
         key,
         key_tx,
         shutdown,
@@ -813,6 +830,7 @@ async fn start_api(
         step_errors,
         link_health,
         migration_sync,
+        transfer_gate,
         node_name: node_name.to_string(),
         config_path: config_path.to_path_buf(),
         cluster_config: cfg.clone(),

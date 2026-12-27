@@ -208,13 +208,25 @@ pub(super) async fn summarize_local(
     });
     // Replicated, so real even when the node could not be asked.
     let migration_problem = crate::migration_problem::classify(cluster_state, &assignment.instance);
-    let (mut reason, step) = compose_progress(
+    let (mut reason, mut step) = compose_progress(
         cluster_state.instance_updates.get(&assignment.instance),
         assignment
             .migration
             .as_ref()
             .map(|m| (&m.phase, migration_sync)),
     );
+
+    // Only the source node knows whose turn it is, and it is the one summarizing until the move
+    // switches.
+    let queued = local
+        && assignment
+            .migration
+            .as_ref()
+            .is_some_and(|m| is_queued(&m.phase, state.transfer_gate.holds(&assignment.instance)));
+    if queued {
+        reason = Some("move queued".to_string());
+        step = None;
+    }
 
     if let (Some(problem), Some(m)) = (&migration_problem, &assignment.migration) {
         reason = Some(format!("move to {} failed: {}", m.to, problem.title));
@@ -249,7 +261,12 @@ pub(super) async fn summarize_local(
         started_at: container.as_ref().and_then(|c| c.started_at.clone()),
         migration: assignment.migration.as_ref().map(|m| MigrationSummary {
             to: m.to.clone(),
-            phase: phase_name(&m.phase).to_string(),
+            phase: if queued {
+                PHASE_QUEUED
+            } else {
+                phase_name(&m.phase)
+            }
+            .to_string(),
         }),
         migration_problem,
         placement_error: None,
@@ -372,6 +389,14 @@ pub(super) fn compose_progress(
 }
 
 pub(super) const UPDATE_TOTAL_STEPS: u8 = 4;
+
+/// Shown instead of `stopping` while a move waits for its turn and the instance still runs.
+const PHASE_QUEUED: &str = "queued";
+
+/// A recorded `Stopping` move that does not hold its source's transfer gate has stopped nothing.
+fn is_queued(phase: &cl_raft::state::MigrationPhase, holds_gate: bool) -> bool {
+    *phase == cl_raft::state::MigrationPhase::Stopping && !holds_gate
+}
 
 /// `Failed` carries a reason, kept out of the name; it lives in `migration_problem`.
 pub(super) fn phase_name(phase: &cl_raft::state::MigrationPhase) -> &'static str {
@@ -577,6 +602,13 @@ mod progress_tests {
             at: 0,
             error: None,
         }
+    }
+
+    #[test]
+    fn only_a_stopping_move_without_the_gate_is_queued() {
+        assert!(is_queued(&MigrationPhase::Stopping, false));
+        assert!(!is_queued(&MigrationPhase::Stopping, true));
+        assert!(!is_queued(&MigrationPhase::Syncing, false));
     }
 
     #[test]

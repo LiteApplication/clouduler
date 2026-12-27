@@ -175,6 +175,7 @@ pub(crate) async fn harness() -> Harness {
         step_errors: Arc::new(RwLock::new(Default::default())),
         link_health: cl_sched::LinkHealth::new(),
         migration_sync: Arc::new(parking_lot::RwLock::new(Default::default())),
+        transfer_gate: Default::default(),
         node_name: "n0".to_string(),
         config_path: dir.path().join("cluster.yaml"),
         cluster_config: Arc::new(RwLock::new(cluster_config)),

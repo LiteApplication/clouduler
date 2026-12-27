@@ -146,7 +146,11 @@ fn instance_problems(state: &ClusterState, s: &InstanceSummary) -> Vec<Problem> 
                         "moving from {} to {} ({}) - if this phase does not change, the move is stuck",
                         migration.from,
                         migration.to,
-                        format!("{phase:?}").to_lowercase()
+                        // The summary knows a queued move from one that is stopping.
+                        s.migration
+                            .as_ref()
+                            .map(|m| m.phase.clone())
+                            .unwrap_or_else(|| format!("{phase:?}").to_lowercase())
                     ),
                 ));
                 return out;

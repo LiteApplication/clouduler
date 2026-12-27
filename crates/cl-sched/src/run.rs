@@ -13,8 +13,8 @@ use cl_net::Allocations;
 use cl_raft::ids::{InstanceId, VolumeId};
 use cl_raft::node::ClusterNode;
 use cl_raft::state::{
-    base64_encode, ClusterState, DesiredState, NodeState, Request, UpdatePhase,
-    CRASH_MOVE_RETENTION_SECS,
+    base64_encode, Assignment, ClusterState, DesiredState, MigrationPhase, NodeState, Request,
+    UpdatePhase, CRASH_MOVE_RETENTION_SECS,
 };
 use cl_raft::FenceState;
 use tokio::sync::RwLock;
@@ -63,6 +63,9 @@ const STALLED_UPDATE_TTL_SECS: i64 = 60 * 60;
 /// minutes exceeds one instance's turn (`UPDATE_FINISH_TIMEOUT` in the api bounds earlier ones).
 const QUEUED_UPDATE_TTL_SECS: i64 = 15 * 60;
 
+/// Whether an instance is down for a move off this node right now.
+pub type Moving = Arc<dyn Fn(&InstanceId) -> bool + Send + Sync>;
+
 pub struct Scheduler {
     node: String,
     cluster: Arc<ClusterNode>,
@@ -90,6 +93,8 @@ pub struct Scheduler {
     booted_at: i64,
     /// Rung when the fence releases so a node regaining quorum starts containers now.
     wake: Arc<tokio::sync::Notify>,
+    moving: Moving,
+    start_guard: reconcile::StartGuard,
     image_gc: crate::images::ImageGc,
     /// This node's recent probes of its peers, filled by the api's background probes.
     links: crate::link_health::LinkHealth,
@@ -119,6 +124,8 @@ impl Scheduler {
             backoffs: Arc::new(RwLock::new(BTreeMap::new())),
             booted_at: unix_now(),
             wake: Arc::new(tokio::sync::Notify::new()),
+            moving: Arc::new(|_| false),
+            start_guard: Arc::new(|_| Some(Box::new(()) as Box<dyn std::any::Any + Send + Sync>)),
             links: crate::link_health::LinkHealth::new(),
         }
     }
@@ -132,6 +139,14 @@ impl Scheduler {
     /// Share the link history the api records, so crash-loop moves can avoid unstable links.
     pub fn with_link_health(mut self, links: crate::link_health::LinkHealth) -> Self {
         self.links = links;
+        self
+    }
+
+    /// Which instances an outgoing move has down (other queued moves keep running), and the
+    /// claim that keeps a turn from being granted in the middle of a start.
+    pub fn with_moves(mut self, moving: Moving, start_guard: reconcile::StartGuard) -> Self {
+        self.moving = moving;
+        self.start_guard = start_guard;
         self
     }
 
@@ -207,7 +222,12 @@ impl Scheduler {
             warn!(instance = %unplaceable.instance, reason = %unplaceable.reason, "cannot place instance");
         }
 
-        for decision in outcome.decisions {
+        // Most important first, so drained instances queue for their move in that order.
+        let priorities = stack_priorities(state);
+        let mut decisions = outcome.decisions;
+        decisions.sort_by_key(|d| priorities.get(&d.instance().stack).copied().unwrap_or(0));
+
+        for decision in decisions {
             // `submit` forwards to the leader, so a pass outliving this node's leadership would keep
             // writing decisions from a stale view.
             if !self.cluster.is_leader() {
@@ -334,6 +354,7 @@ impl Scheduler {
         let reconciler = Reconciler::new(docker.clone(), self.pulling.clone())
             .with_step_errors(self.step_errors.clone())
             .with_registries(registries)
+            .with_start_guard(self.start_guard.clone())
             .with_stop_grace(self.live_config(state).failover.stop_grace)
             .with_progress(
                 UpdateReporter::new(self.cluster.clone(), self.node.clone()),
@@ -1265,16 +1286,8 @@ impl Scheduler {
                     .collect();
             }
 
-            // An instance migrating away must not be restarted here between the migration stopping it
-            // and the handover finishing (the loops would fight and dirty the frozen volume). Recorded
-            // as a stopped target so a failed migration is one start from restored. Past `Switching`
-            // the assignment names the target, so this test lets the target start it.
             let mut assignment = assignment.clone();
-            if assignment
-                .migration
-                .as_ref()
-                .is_some_and(|m| !m.phase.is_terminal() && m.to != self.node)
-            {
+            if stopped_for_move(&assignment, &self.node, (self.moving)(instance)) {
                 assignment.desired = DesiredState::Stopped;
             }
 
@@ -1823,6 +1836,16 @@ pub fn instances_of(state: &ClusterState, stack: &str) -> Vec<InstanceId> {
         .filter(|id| id.stack == stack)
         .cloned()
         .collect()
+}
+
+/// An instance migrating away must not be restarted here between the migration stopping it and
+/// the handover finishing (the loops would fight and dirty the frozen volume). One still queued
+/// in `Stopping` (not `moving`) keeps running. Recorded as a stopped target so a failed migration
+/// is one start from restored. Past `Switching` the assignment names the target, which starts it.
+fn stopped_for_move(assignment: &Assignment, node: &str, moving: bool) -> bool {
+    assignment.migration.as_ref().is_some_and(|m| {
+        !m.phase.is_terminal() && m.to != node && (moving || m.phase != MigrationPhase::Stopping)
+    })
 }
 
 /// `x-clouduler.priority` of every deployed stack that parses, with the stacks
@@ -2980,5 +3003,48 @@ mod container_router_tests {
             .iter()
             .filter(|d| d.id.service != "router")
             .all(|d| d.near.is_empty()));
+    }
+}
+
+#[cfg(test)]
+mod stopped_for_move_tests {
+    use super::*;
+    use cl_raft::state::Migration;
+
+    fn moving_to_n2(phase: MigrationPhase) -> Assignment {
+        Assignment {
+            instance: "app.db.0".parse().expect("instance id"),
+            node: "n1".to_string(),
+            desired: DesiredState::Running,
+            image_digest: None,
+            migration: Some(Migration {
+                from: "n1".to_string(),
+                to: "n2".to_string(),
+                phase,
+                skip_verify: false,
+            }),
+        }
+    }
+
+    #[test]
+    fn a_queued_move_keeps_its_instance_running() {
+        let queued = moving_to_n2(MigrationPhase::Stopping);
+        assert!(!stopped_for_move(&queued, "n1", false));
+        assert!(stopped_for_move(&queued, "n1", true));
+    }
+
+    #[test]
+    fn an_instance_past_stopping_stays_stopped_until_the_target_takes_over() {
+        for phase in [
+            MigrationPhase::Syncing,
+            MigrationPhase::Verifying,
+            MigrationPhase::Switching,
+        ] {
+            let assignment = moving_to_n2(phase);
+            assert!(stopped_for_move(&assignment, "n1", false));
+            assert!(!stopped_for_move(&assignment, "n2", false));
+        }
+        let failed = moving_to_n2(MigrationPhase::Failed { reason: "x".into() });
+        assert!(!stopped_for_move(&failed, "n1", false));
     }
 }

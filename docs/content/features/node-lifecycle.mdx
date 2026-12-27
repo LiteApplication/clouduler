@@ -62,7 +62,7 @@ Output: `boreas is now Drain` or `boreas is now Active`. Only `active` and `drai
 
 What happens: on the next scheduling pass (within 10 seconds) each instance on the drained node is moved to another eligible node. The old container is stopped and removed, the new one starts. Activating does not move anything back. An instance with no other eligible node stays where it is, still running.
 
-Instances that mount volumes are moved with the same pipeline as **Move** (stop, final sync, verify, switch, start), so no writes since the last periodic sync are lost. One migration at a time runs per instance; if a migration fails the instance stays on the drained node until you retry or dismiss it on its page. Instances without volumes, and instances on a node that is already unreachable, are simply re-assigned.
+Instances that mount volumes are moved with the same pipeline as **Move** (stop, final sync, verify, switch, start), so no writes since the last periodic sync are lost. A node stops and syncs one instance at a time, taking the queued ones in ascending `x-clouduler.priority` of their stack (lowest number first); a queued instance keeps running until its turn and its move shows as **queued**. A move that has started is not interrupted by a more important one queued after it, and if the instance is being started or recreated when its turn comes, the move waits for that to finish. One migration at a time runs per instance; if a migration fails the instance stays on the drained node until you retry or dismiss it on its page. Instances without volumes, and instances on a node that is already unreachable, are simply re-assigned.
 
 ## Restart the daemon or docker
 

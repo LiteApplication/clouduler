@@ -294,7 +294,7 @@ async fn migration_runs_every_phase_in_order_and_moves_the_data() {
         engine: &engine,
         control: &control,
         sync_progress: None,
-        transfer_gate: Arc::new(tokio::sync::Semaphore::new(1)),
+        transfer_gate: Arc::default(),
         parallelism: None,
     };
 
@@ -346,7 +346,7 @@ async fn a_failure_before_switching_leaves_the_source_authoritative() {
         engine: &engine,
         control: &control,
         sync_progress: None,
-        transfer_gate: Arc::new(tokio::sync::Semaphore::new(1)),
+        transfer_gate: Arc::default(),
         parallelism: None,
     };
 
@@ -411,7 +411,7 @@ async fn a_volumeless_instance_migrates_off_a_node_with_no_drives() {
         engine: &engine,
         control: &control,
         sync_progress: None,
-        transfer_gate: Arc::new(tokio::sync::Semaphore::new(1)),
+        transfer_gate: Arc::default(),
         parallelism: None,
     };
 
@@ -464,7 +464,7 @@ async fn a_source_container_that_will_not_go_away_does_not_fail_the_move() {
         engine: &engine,
         control: &control,
         sync_progress: None,
-        transfer_gate: Arc::new(tokio::sync::Semaphore::new(1)),
+        transfer_gate: Arc::default(),
         parallelism: None,
     };
 
@@ -565,7 +565,7 @@ async fn a_second_migration_stops_and_transfers_while_the_first_is_still_finishi
 
     let engine = DeltaEngine::new(test_keys());
     let registry = harness.source_registry();
-    let transfer_gate = Arc::new(tokio::sync::Semaphore::new(1));
+    let transfer_gate: Arc<cl_drive::TransferGate> = Arc::default();
     let log: Arc<Mutex<Vec<String>>> = Arc::default();
     let handoff = Arc::new(tokio::sync::Notify::new());
 
@@ -655,7 +655,7 @@ async fn a_cancelled_move_stops_promptly_and_leaves_the_source_authoritative() {
         engine: &engine,
         control: &control,
         sync_progress: None,
-        transfer_gate: Arc::new(tokio::sync::Semaphore::new(1)),
+        transfer_gate: Arc::default(),
         parallelism: None,
     };
 

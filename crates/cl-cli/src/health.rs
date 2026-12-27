@@ -310,6 +310,14 @@ struct InstanceSummary {
     /// when a pin was recorded but the container was never rebuilt onto it.
     #[serde(default)]
     running_digest: Option<String>,
+    #[serde(default)]
+    migration: Option<MigrationSummary>,
+}
+
+/// The part of `cl-api`'s `MigrationSummary` this command needs.
+#[derive(Deserialize)]
+struct MigrationSummary {
+    phase: String,
 }
 
 /// Mirrors `cl-api`'s `ProxyHealthSummary`: the reverse proxy's own most
@@ -356,6 +364,25 @@ async fn row_for_assignment(
             // like a plain `exited` crash. `Migration` has no timestamp (a clock reading
             // in the raft log is not worth it), so only the phase is reported.
             phase if !phase.is_terminal() => {
+                // Only the source node knows a queued move from one that is stopping.
+                let queued = *phase == MigrationPhase::Stopping
+                    && !state.unreachable.contains(&node)
+                    && fetch_summary(cfg, http, key, &node, &assignment.instance)
+                        .await
+                        .is_ok_and(|s| s.migration.is_some_and(|m| m.phase == "queued"));
+                let reason = if queued {
+                    format!(
+                        "queued to move from {} to {}, still running until its turn",
+                        migration.from, migration.to,
+                    )
+                } else {
+                    format!(
+                        "moving from {} to {} ({}) - if this phase does not change, the move is stuck",
+                        migration.from,
+                        migration.to,
+                        format!("{phase:?}").to_lowercase(),
+                    )
+                };
                 return (
                     stack,
                     Row {
@@ -365,12 +392,7 @@ async fn row_for_assignment(
                         state: "migrating".to_string(),
                         health: "none".to_string(),
                         started_at: None,
-                        reason: Some(format!(
-                            "moving from {} to {} ({}) - if this phase does not change, the move is stuck",
-                            migration.from,
-                            migration.to,
-                            format!("{phase:?}").to_lowercase(),
-                        )),
+                        reason: Some(reason),
                         proxy_error: None,
                     },
                 );
@@ -589,6 +611,7 @@ mod tests {
             health: "healthy".into(),
             started_at: None,
             proxy: None,
+            migration: None,
             image_digest: pinned.map(str::to_string),
             running_digest: running.map(str::to_string),
         }

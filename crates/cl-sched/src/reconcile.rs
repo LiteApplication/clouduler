@@ -146,6 +146,11 @@ pub fn restrict_to_emergency_stacks(
     }
 }
 
+/// Claims the right to start an instance's container, held while the claim lives. `None`
+/// while a move off this node has the instance down.
+pub type StartGuard =
+    Arc<dyn Fn(&InstanceId) -> Option<Box<dyn std::any::Any + Send + Sync>> + Send + Sync>;
+
 /// `x-clouduler.priority` per stack name (lower is more important). A stack
 /// missing from the map counts as 0.
 pub type Priorities = BTreeMap<String, i32>;
@@ -341,6 +346,8 @@ pub struct Reconciler {
     registries: Registries,
     /// Stop grace for a container with no target to read one from.
     stop_grace: Duration,
+    /// Claimed around every start: a move may have taken the instance since the plan.
+    start_guard: StartGuard,
 }
 
 impl Reconciler {
@@ -353,7 +360,14 @@ impl Reconciler {
             updates: BTreeMap::new(),
             registries: Registries::default(),
             stop_grace: DEFAULT_STOP_GRACE,
+            start_guard: Arc::new(|_| Some(Box::new(()) as Box<dyn std::any::Any + Send + Sync>)),
         }
+    }
+
+    /// Never start an instance that `start_guard` refuses.
+    pub fn with_start_guard(mut self, start_guard: StartGuard) -> Self {
+        self.start_guard = start_guard;
+        self
     }
 
     /// Record failed steps in `step_errors` for the api to report.
@@ -457,7 +471,8 @@ impl Reconciler {
                 warn!(instance = %id, error = %e, "reconcile step failed");
             }
             self.note_step(action, &result).await;
-            if tracked {
+            // Nothing to report for a start skipped because a move has the instance.
+            if tracked && (self.start_guard)(id).is_some() {
                 // A container with a healthcheck is only started, not yet
                 // known good: the sweep promotes it to `Started` once docker
                 // reports it healthy (`health_gate`), or fails the update.
@@ -624,6 +639,10 @@ impl Reconciler {
                     info!(instance = %id, "no longer assigned here, not creating");
                     return Ok(());
                 }
+                let Some(_guard) = (self.start_guard)(id) else {
+                    info!(instance = %id, "down for a move, not creating");
+                    return Ok(());
+                };
                 self.seed_volumes(id, &target.spec).await?;
                 info!(instance = %id, "creating");
                 let container_id = self.create_container(id, &target.spec).await?;
@@ -639,10 +658,16 @@ impl Reconciler {
                 self.route_container_networks(&name, &target.spec).await?;
             }
             Action::Start(id) => {
+                let Some(guard) = (self.start_guard)(id) else {
+                    info!(instance = %id, "down for a move, not starting");
+                    return Ok(());
+                };
                 info!(instance = %id, "starting");
                 if let Err(e) = self.docker.start(&name).await {
                     if let (true, Some(target)) = (is_stale_network_error(&e), target) {
                         warn!(instance = %id, error = %e, "container's network no longer exists, recreating");
+                        // `replace` claims its own, after its pull.
+                        drop(guard);
                         return self.replace(id, target, &name).await;
                     }
                     return Err(e.into());
@@ -692,18 +717,24 @@ impl Reconciler {
     async fn replace(&self, id: &InstanceId, target: &Target, name: &str) -> Result<()> {
         let result = self.replace_steps(id, target, name).await;
         match &result {
-            Ok(()) => self.report(id, UpdatePhase::Started, None).await,
+            Ok(true) => self.report(id, UpdatePhase::Started, None).await,
+            // Left alone for a move.
+            Ok(false) => {}
             Err(e) => {
                 self.report(id, UpdatePhase::Failed, Some(e.to_string()))
                     .await
             }
         }
-        result
+        result.map(drop)
     }
 
-    async fn replace_steps(&self, id: &InstanceId, target: &Target, name: &str) -> Result<()> {
+    async fn replace_steps(&self, id: &InstanceId, target: &Target, name: &str) -> Result<bool> {
         self.report(id, UpdatePhase::Pulling, None).await;
         self.ensure_image(id, &target.spec.image).await?;
+        // Claimed after the pull, so a slow one does not hold up a move's turn.
+        let Some(_guard) = (self.start_guard)(id) else {
+            return Ok(false);
+        };
 
         self.report(id, UpdatePhase::Stopping, None).await;
         self.docker
@@ -724,7 +755,8 @@ impl Reconciler {
             .await?;
         self.docker.start(name).await?;
         self.route_egress(name, &target.spec).await?;
-        self.route_container_networks(name, &target.spec).await
+        self.route_container_networks(name, &target.spec).await?;
+        Ok(true)
     }
 
     /// Attach a created container to every container-kind network it uses, at its pinned

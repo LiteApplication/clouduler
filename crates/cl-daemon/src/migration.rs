@@ -18,11 +18,11 @@ use std::time::Duration;
 
 use cl_config::{ClusterConfig, StackFile};
 use cl_docker::Docker;
-use cl_drive::{drive_port, DeltaEngine, InstanceControl, MigrationJob};
+use cl_drive::{drive_port, DeltaEngine, InstanceControl, MigrationJob, TransferGate};
 use cl_raft::ids::{InstanceId, VolumeId};
 use cl_raft::node::ClusterNode;
-use cl_raft::state::ClusterState;
-use tokio::sync::{Mutex, Semaphore};
+use cl_raft::state::{ClusterState, MigrationPhase};
+use tokio::sync::Mutex;
 use tokio::task::JoinHandle;
 use tracing::{info, warn};
 
@@ -35,6 +35,7 @@ const POLL_INTERVAL: Duration = Duration::from_secs(5);
 /// one added to `node.drives` later becomes a usable migration source or
 /// target as soon as the drive subsystem's live registry picks it up,
 /// without a restart. A node with no registry yet simply claims nothing.
+#[allow(clippy::too_many_arguments)]
 pub fn start(
     config_rx: tokio::sync::watch::Receiver<Arc<ClusterConfig>>,
     node_name: &str,
@@ -43,6 +44,7 @@ pub fn start(
     registry: crate::drives::RegistryHandle,
     sync_progress: cl_drive::MigrationSyncTracker,
     keys: cl_raft::KeyWatch,
+    transfer_gate: Arc<TransferGate>,
 ) -> JoinHandle<()> {
     let node_name = node_name.to_string();
     let cluster = cluster.clone();
@@ -53,22 +55,33 @@ pub fn start(
         // it already handed off or it would start a second run of each on
         // every tick.
         let running: Arc<Mutex<BTreeSet<InstanceId>>> = Arc::default();
-        // Shared across every migration this node drives at once: `run` holds
-        // it only while an instance is actually down and its volume in
-        // flight, so at most one instance is ever stopped for its own move at
-        // a time, while any number of others verify/switch/start/remove in
-        // the background. See `cl_drive::migration`'s module docs.
-        let transfer_gate = Arc::new(Semaphore::new(1));
-
         let mut ticker = tokio::time::interval(POLL_INTERVAL);
         loop {
             ticker.tick().await;
             let state = cluster.snapshot().await;
 
+            let priorities = cl_sched::run::stack_priorities(&state);
+            let mut new = Vec::new();
             for job in claimable(&state, &node_name) {
+                // A move resumed or begun in `Syncing` has its instance down already.
+                let priority = if job.down {
+                    i32::MIN
+                } else {
+                    priorities.get(&job.instance.stack).copied().unwrap_or(0)
+                };
                 if !running.lock().await.insert(job.instance.clone()) {
+                    transfer_gate.reprioritize(&job.instance, priority);
                     continue;
                 }
+                // Queued before any task below runs, so turns go by priority.
+                if job.needs_gate {
+                    transfer_gate.enqueue(&job.instance, priority);
+                }
+                new.push((priority, job));
+            }
+            new.sort_by_key(|(priority, _)| *priority);
+
+            for (_, job) in new {
                 let cfg = config_rx.borrow().clone();
                 let Some(target_addr) = target_addr(&cfg, &job.target_node) else {
                     warn!(
@@ -76,6 +89,7 @@ pub fn start(
                         target = %job.target_node,
                         "cannot migrate: the target has no address on the internal network",
                     );
+                    transfer_gate.leave(&job.instance);
                     running.lock().await.remove(&job.instance);
                     continue;
                 };
@@ -95,6 +109,7 @@ pub fn start(
                         volumes = job.volumes.len(),
                         "cannot migrate yet: volumes to hand over but no drive registry on this node",
                     );
+                    transfer_gate.leave(&job.instance);
                     running.lock().await.remove(&job.instance);
                     continue;
                 }
@@ -149,7 +164,7 @@ pub fn start(
                         keys,
                         control: &control,
                         sync_progress: Some(sync_progress),
-                        transfer_gate,
+                        transfer_gate: transfer_gate.clone(),
                         parallelism: Some(parallelism),
                     };
 
@@ -163,6 +178,7 @@ pub fn start(
                             warn!(instance = %migration.instance, error = %e, "migration failed")
                         }
                     }
+                    transfer_gate.leave(&instance);
                     running.lock().await.remove(&instance);
                 });
             }
@@ -175,6 +191,10 @@ struct Claim {
     source_node: String,
     target_node: String,
     volumes: Vec<VolumeId>,
+    /// Still has to stop the instance or move its data.
+    needs_gate: bool,
+    /// Past `Stopping`: the scheduler holds the instance stopped while it waits.
+    down: bool,
 }
 
 fn claimable(state: &ClusterState, node: &str) -> Vec<Claim> {
@@ -191,6 +211,11 @@ fn claimable(state: &ClusterState, node: &str) -> Vec<Claim> {
             source_node: migration.from.clone(),
             target_node: migration.to.clone(),
             volumes: volumes_of(state, &assignment.instance),
+            needs_gate: matches!(
+                migration.phase,
+                MigrationPhase::Stopping | MigrationPhase::Syncing
+            ),
+            down: migration.phase == MigrationPhase::Syncing,
         });
     }
     claims
@@ -347,7 +372,7 @@ impl InstanceControl for DockerControl {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use cl_raft::state::{Assignment, DesiredState, Migration, MigrationPhase, StackState};
+    use cl_raft::state::{Assignment, DesiredState, Migration, StackState};
 
     fn state_with(phase: MigrationPhase, from: &str) -> ClusterState {
         let mut state = ClusterState::default();
