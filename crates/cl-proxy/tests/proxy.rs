@@ -12,10 +12,13 @@ use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper::{Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 
 use cl_config::Middleware;
-use cl_proxy::{CertStore, Http01Store, ProxyServer, Route, RouteTable};
+use cl_proxy::{
+    CertStore, Http01Store, ProxyServer, RetryPolicy, RetrySettings, Route, RouteTable,
+};
 
 /// Spawns a tiny backend that echoes the request's headers back as
 /// `x-echo-<name>: <value>` response headers, and the method+path as the body.
@@ -145,7 +148,9 @@ async fn unreachable_backend_returns_502() {
     let route = Route::new("app.test", None, false, vec![], false, "svc", vec![dead]);
     let routes = Arc::new(RouteTable::new(vec![route]));
     let certs = Arc::new(CertStore::new());
-    let server = Arc::new(ProxyServer::new(routes, certs));
+    let server = Arc::new(
+        ProxyServer::new(routes, certs).with_retry_settings(retry_for(Duration::from_millis(300))),
+    );
 
     let http_addr = free_addr();
     let s = server.clone();
@@ -182,8 +187,11 @@ async fn a_backend_on_another_node_is_proxied_through_its_relay() {
 
     let route = Route::new("app.test", None, false, vec![], false, "svc", vec![backend]);
     let routes = Arc::new(RouteTable::new(vec![route]));
-    let server =
-        Arc::new(ProxyServer::new(routes, Arc::new(CertStore::new())).with_dialer(dialer.clone()));
+    let server = Arc::new(
+        ProxyServer::new(routes, Arc::new(CertStore::new()))
+            .with_dialer(dialer.clone())
+            .with_retry_settings(retry_for(Duration::ZERO)),
+    );
     let http_addr = free_addr();
     tokio::spawn(async move { server.serve_http(http_addr).await.unwrap() });
     wait_for_port(http_addr).await;
@@ -196,6 +204,68 @@ async fn a_backend_on_another_node_is_proxied_through_its_relay() {
     let resp = reqwest_like_get(http_addr, "app.test", "/hello").await;
     assert_eq!(resp.status, 200, "{}", resp.body);
     assert_eq!(resp.body, "GET /hello");
+}
+
+fn retry_for(duration: Duration) -> Arc<RetrySettings> {
+    Arc::new(RetrySettings::new(RetryPolicy {
+        duration,
+        ..RetryPolicy::default()
+    }))
+}
+
+async fn start_proxy(backends: Vec<SocketAddr>) -> SocketAddr {
+    let route = Route::new("app.test", None, false, vec![], false, "svc", backends);
+    let routes = Arc::new(RouteTable::new(vec![route]));
+    let server = Arc::new(ProxyServer::new(routes, Arc::new(CertStore::new())));
+    let http_addr = free_addr();
+    tokio::spawn(async move { server.serve_http(http_addr).await.unwrap() });
+    wait_for_port(http_addr).await;
+    http_addr
+}
+
+/// A node's relay is gone while its daemon restarts. The request waits for
+/// it, body and all, instead of being answered 502.
+#[tokio::test]
+async fn a_request_waits_for_a_backend_that_is_coming_back() {
+    let backend = free_addr();
+    let http_addr = start_proxy(vec![backend]).await;
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(700)).await;
+        let listener = TcpListener::bind(backend).await.unwrap();
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let mut seen = Vec::new();
+        let mut buf = [0u8; 1024];
+        while !seen.ends_with(b"payload") {
+            let n = stream.read(&mut buf).await.unwrap();
+            assert_ne!(n, 0, "the body never arrived");
+            seen.extend_from_slice(&buf[..n]);
+        }
+        stream
+            .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\nok")
+            .await
+            .unwrap();
+    });
+
+    let raw = raw_request(
+        http_addr,
+        "POST /x HTTP/1.1\r\nHost: app.test\r\nContent-Length: 7\r\nConnection: close\r\n\r\npayload",
+    )
+    .await;
+    let resp = parse_response(&raw);
+    assert_eq!(resp.status, 200, "{}", resp.body);
+    assert_eq!(resp.body, "ok");
+}
+
+#[tokio::test]
+async fn an_unreachable_replica_is_skipped_for_one_that_answers() {
+    let backend = spawn_echo_backend().await;
+    let http_addr = start_proxy(vec![free_addr(), backend]).await;
+    // Round robin starts one of these on the dead replica.
+    for _ in 0..2 {
+        let resp = reqwest_like_get(http_addr, "app.test", "/hello").await;
+        assert_eq!(resp.status, 200, "{}", resp.body);
+        assert_eq!(resp.body, "GET /hello");
+    }
 }
 
 #[tokio::test]

@@ -99,7 +99,7 @@ The setup is the same for any provider. Provider-specific walkthroughs: [Authent
 
 1. At your identity provider create an OpenID Connect application (authorization code flow). Register this **redirect URI**, exactly: `https://<dashboard address>/auth/oidc/callback`, for example `https://cloud.int.example.com/auth/oidc/callback`. The dashboard address is `web.address` qualified with the domain of `web.network`. The **Sign in with OIDC** help text in the UI shows it.
 2. Open **Settings > Sign-in and backup** (`/settings/security`), panel **Sign-in**. Switch on **Sign in with OIDC**.
-3. Fill in: **Issuer URL** (must start with `https://`), **Client ID**, **Client secret** (write-only; **Save secret** or **Rotate secret**), **Username claim** (for example `preferred_username`), **Admin group claim** (for example `groups`) and **Admin group value** (blank means nobody gets admin).
+3. Fill in: **Issuer URL** (must start with `https://`), **Client ID**, **Client secret** (write-only; **Save secret** or **Rotate secret**), **Username claim** (under **Advanced Settings**, for example `preferred_username`), **Admin group claim** (for example `groups`) and **Admin group value** (blank means nobody gets admin).
 4. Apply. Leave **Allow API keys** on until you have confirmed OIDC works.
 
 <UiScreen scenario="lan-3-nodes" route="/settings/security" caption="Settings, Sign-in and backup." alt="Sign-in settings" />
@@ -229,7 +229,7 @@ A route that sets these headers itself with the `headers` middleware overrides t
 1. At your provider create a **separate** OIDC client for the portal. Register one redirect URI per network you offer the login on: `https://<portal host>/callback`, for example `https://login.lan.example.com/callback`. The page lists them for you.
 2. Open **Settings > Sign-in and backup**, panel **Service login**. Switch on **Enable service login**.
 3. Pick **Networks** (at least one, each with a DNS domain), set **Portal host** (a label such as `login`, qualified with each network's domain), **Issuer URL**, **Client ID** and **Client secret**.
-4. Optionally set **Scopes** (default `openid profile email groups`), **Groups claim**, **Username claim**, **Stay signed in for**, **Portal title**, **Palette** (Grape, Sunset, Ocean, Forest) and **Accent colour**.
+4. Optionally set **Scopes** (default `openid profile email groups`), **Groups claim** and **Username claim** (all three under **Advanced Settings**), **Stay signed in for**, **Portal title**, **Palette** (Grape, Sunset, Ocean, Forest) and **Accent colour**.
 5. Apply.
 
 </UiCli.Ui>

@@ -1,3 +1,4 @@
+import { AdvancedSettings } from '../../../components/AdvancedSettings';
 import { api } from '../../../api/client';
 import type { PortalPalette, ProxyAuthConfig } from '../../../api/types';
 import { CheckOption } from '../../../ds';
@@ -203,38 +204,40 @@ export function ServiceLoginSection({ draft, setDraft, disabled }: SectionProps)
             save={(v) => api.setProxyAuthClientSecret(v)}
             placeholder="Service login client secret"
           />
-          <TextField
-            id="svclogin-scopes"
-            label="Scopes"
-            value={a.scopes.join(' ')}
-            onChange={(v) => patch({ scopes: v.split(/[\s,]+/).filter(Boolean) })}
-            hint="Space separated, e.g. openid profile groups"
-            configKey="proxy.auth.scopes"
-            disabled={disabled}
-          />
-          {!a.scopes.includes('openid') && (
-            <span className="field-error">
-              <Icon name="alert-circle" /> Scopes must include openid.
-            </span>
-          )}
-          <TextField
-            id="svclogin-groupsclaim"
-            label="Groups claim"
-            value={a.groups_claim}
-            onChange={(groups_claim) => patch({ groups_claim })}
-            hint="e.g. groups"
-            configKey="proxy.auth.groups_claim"
-            disabled={disabled}
-          />
-          <TextField
-            id="svclogin-usernameclaim"
-            label="Username claim"
-            value={a.username_claim}
-            onChange={(username_claim) => patch({ username_claim })}
-            hint="e.g. preferred_username"
-            configKey="proxy.auth.username_claim"
-            disabled={disabled}
-          />
+          <AdvancedSettings>
+            <TextField
+              id="svclogin-scopes"
+              label="Scopes"
+              value={a.scopes.join(' ')}
+              onChange={(v) => patch({ scopes: v.split(/[\s,]+/).filter(Boolean) })}
+              hint="Space separated, e.g. openid profile groups"
+              configKey="proxy.auth.scopes"
+              disabled={disabled}
+            />
+            {!a.scopes.includes('openid') && (
+              <span className="field-error">
+                <Icon name="alert-circle" /> Scopes must include openid.
+              </span>
+            )}
+            <TextField
+              id="svclogin-groupsclaim"
+              label="Groups claim"
+              value={a.groups_claim}
+              onChange={(groups_claim) => patch({ groups_claim })}
+              hint="e.g. groups"
+              configKey="proxy.auth.groups_claim"
+              disabled={disabled}
+            />
+            <TextField
+              id="svclogin-usernameclaim"
+              label="Username claim"
+              value={a.username_claim}
+              onChange={(username_claim) => patch({ username_claim })}
+              hint="e.g. preferred_username"
+              configKey="proxy.auth.username_claim"
+              disabled={disabled}
+            />
+          </AdvancedSettings>
           <DurationField
             id="svclogin-ttl"
             label="Stay signed in for"

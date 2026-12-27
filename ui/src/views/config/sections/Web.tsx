@@ -1,3 +1,4 @@
+import { AdvancedSettings } from '../../../components/AdvancedSettings';
 import { Icon } from '../../../components/Icon';
 import { CheckboxField, PortField, SelectField, TextField } from '../../../components/FormFields';
 import { managedPortalError } from '../../../lib/managedNetwork';
@@ -32,14 +33,6 @@ export function WebSection({ draft, setDraft, disabled }: SectionProps) {
           <Icon name="alert-circle" /> {managedPortalError(draft, draft.web.network, 'the dashboard')}
         </span>
       )}
-      <PortField
-        id="web-port"
-        label="Direct HTTPS port"
-        value={draft.web.port}
-        onChange={(port) => setDraft({ ...draft, web: { ...draft.web, port } })}
-        configKey="web.port"
-        disabled={disabled}
-      />
       <CheckboxField
         id="web-through-proxy"
         label="Also publish through the proxy"
@@ -48,16 +41,26 @@ export function WebSection({ draft, setDraft, disabled }: SectionProps) {
         configKey="web.through_proxy"
         disabled={disabled || !draft.proxy.enabled}
       />
-      {draft.web.through_proxy && (
+      <AdvancedSettings>
         <PortField
-          id="web-backend-port"
-          label="Proxy backend port"
-          value={draft.web.backend_port}
-          onChange={(backend_port) => setDraft({ ...draft, web: { ...draft.web, backend_port } })}
-          configKey="web.backend_port"
+          id="web-port"
+          label="Direct HTTPS port"
+          value={draft.web.port}
+          onChange={(port) => setDraft({ ...draft, web: { ...draft.web, port } })}
+          configKey="web.port"
           disabled={disabled}
         />
-      )}
+        {draft.web.through_proxy && (
+          <PortField
+            id="web-backend-port"
+            label="Proxy backend port"
+            value={draft.web.backend_port}
+            onChange={(backend_port) => setDraft({ ...draft, web: { ...draft.web, backend_port } })}
+            configKey="web.backend_port"
+            disabled={disabled}
+          />
+        )}
+      </AdvancedSettings>
     </div>
   );
 }

@@ -1,8 +1,9 @@
+import { AdvancedSettings } from '../../../components/AdvancedSettings';
 import { useState } from 'react';
 import type { ClusterConfig, InterfaceAddress, NetworkConfig, NodeAddress, NodeConfig, PublicAddress } from '../../../api/types';
 import { Disclosure, Tag } from '../../../ds';
 import { Icon } from '../../../components/Icon';
-import { CheckboxField, IpField, KeyValueList, PortField, SelectField, TextField } from '../../../components/FormFields';
+import { CheckboxField, DurationField, IpField, KeyValueList, PortField, SelectField, TextField } from '../../../components/FormFields';
 import { isManaged, managedNodeAddressError, nodeAddressOn } from '../../../lib/managedNetwork';
 import { OpenPortsEditor, EgressInterfaceField, WireguardAddressField } from './NetworkFields';
 
@@ -328,67 +329,12 @@ export function NodeCard({
         ]}
         disabled={disabled}
       />
-      <PortField
-        id={`node-${name}-port`}
-        label="Cluster RPC port"
-        configKey={`nodes.${name}.rpc_port`}
-        value={node.rpc_port}
-        onChange={(rpc_port) => onChange({ rpc_port })}
-        disabled={disabled}
-      />
-      <TextField
-        id={`node-${name}-datadir`}
-        label="Data directory"
-        configKey={`nodes.${name}.data_dir`}
-        value={node.data_dir ?? ''}
-        onChange={(data_dir) => onChange({ data_dir: data_dir || null })}
-        disabled={disabled}
-      />
-      <TextField
-        id={`node-${name}-docker-datadir`}
-        label="Docker data directory"
-        configKey={`nodes.${name}.docker_data_dir`}
-        value={node.docker_data_dir ?? ''}
-        onChange={(docker_data_dir) => onChange({ docker_data_dir: docker_data_dir || null })}
-        disabled={disabled}
-      />
-      {/* A node that joined an existing cluster is set to "never", because a
-          second cluster key would only seal secrets nothing else can open. */}
-      <SelectField
-        id={`node-${name}-genkey`}
-        label="Cluster key creation"
-        configKey={`nodes.${name}.generate_secret_key`}
-        value={
-          node.generate_secret_key === null || node.generate_secret_key === undefined
-            ? 'inherit'
-            : String(node.generate_secret_key)
-        }
-        onChange={(choice) =>
-          onChange({
-            generate_secret_key: choice === 'inherit' ? null : choice === 'true',
-          })
-        }
-        options={[
-          { value: 'inherit', label: 'Follow the cluster setting' },
-          { value: 'true', label: 'Yes, this node may create it' },
-          { value: 'false', label: 'Never, it can only be given the key' },
-        ]}
-        disabled={disabled}
-      />
       <CheckboxField
         id={`node-${name}-last-resort`}
         label="Use only as a last resort"
         configKey={`nodes.${name}.last_resort`}
         value={node.last_resort}
         onChange={(last_resort) => onChange({ last_resort })}
-        disabled={disabled}
-      />
-      <CheckboxField
-        id={`node-${name}-disk-probe`}
-        label="Measure disk speed"
-        configKey={`nodes.${name}.disk_probe`}
-        value={node.disk_probe !== false}
-        onChange={(disk_probe) => onChange({ disk_probe })}
         disabled={disabled}
       />
 
@@ -465,6 +411,85 @@ export function NodeCard({
         disabled={disabled}
       />
       </Disclosure>
+
+      <AdvancedSettings>
+        <PortField
+          id={`node-${name}-port`}
+          label="Cluster RPC port"
+          configKey={`nodes.${name}.rpc_port`}
+          value={node.rpc_port}
+          onChange={(rpc_port) => onChange({ rpc_port })}
+          disabled={disabled}
+        />
+        <TextField
+          id={`node-${name}-datadir`}
+          label="Data directory"
+          configKey={`nodes.${name}.data_dir`}
+          value={node.data_dir ?? ''}
+          onChange={(data_dir) => onChange({ data_dir: data_dir || null })}
+          disabled={disabled}
+        />
+        <TextField
+          id={`node-${name}-docker-datadir`}
+          label="Docker data directory"
+          configKey={`nodes.${name}.docker_data_dir`}
+          value={node.docker_data_dir ?? ''}
+          onChange={(docker_data_dir) => onChange({ docker_data_dir: docker_data_dir || null })}
+          disabled={disabled}
+        />
+        {/* A node that joined an existing cluster is set to "never", because a
+            second cluster key would only seal secrets nothing else can open. */}
+        <SelectField
+          id={`node-${name}-genkey`}
+          label="Cluster key creation"
+          configKey={`nodes.${name}.generate_secret_key`}
+          value={
+            node.generate_secret_key === null || node.generate_secret_key === undefined
+              ? 'inherit'
+              : String(node.generate_secret_key)
+          }
+          onChange={(choice) =>
+            onChange({
+              generate_secret_key: choice === 'inherit' ? null : choice === 'true',
+            })
+          }
+          options={[
+            { value: 'inherit', label: 'Follow the cluster setting' },
+            { value: 'true', label: 'Yes, this node may create it' },
+            { value: 'false', label: 'Never, it can only be given the key' },
+          ]}
+          disabled={disabled}
+        />
+        <CheckboxField
+          id={`node-${name}-disk-probe`}
+          label="Measure disk speed"
+          configKey={`nodes.${name}.disk_probe`}
+          value={node.disk_probe !== false}
+          onChange={(disk_probe) => onChange({ disk_probe })}
+          disabled={disabled}
+        />
+        <DurationField
+          id={`node-${name}-retry-duration`}
+          label="Proxy retries for"
+          configKey={`nodes.${name}.proxy_retry_duration`}
+          value={node.proxy_retry_duration ?? ''}
+          placeholder="25s"
+          hint="Empty for 25s; 0s does not wait."
+          help="How long this node's reverse proxy holds a request whose backend cannot be connected to, for example while another node's daemon restarts, before answering 502."
+          onChange={(v) => onChange({ proxy_retry_duration: v || undefined })}
+          disabled={disabled}
+        />
+        <DurationField
+          id={`node-${name}-retry-delay`}
+          label="Pause between proxy retries"
+          configKey={`nodes.${name}.proxy_retry_delay`}
+          value={node.proxy_retry_delay ?? ''}
+          placeholder="250ms"
+          hint="Empty for 250ms; at least 10ms."
+          onChange={(v) => onChange({ proxy_retry_delay: v || undefined })}
+          disabled={disabled}
+        />
+      </AdvancedSettings>
     </div>
   );
 }

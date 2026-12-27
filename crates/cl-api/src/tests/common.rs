@@ -141,6 +141,8 @@ pub(crate) async fn harness() -> Harness {
                 generate_secret_key: None,
                 last_resort: false,
                 disk_probe: true,
+                proxy_retry_duration: None,
+                proxy_retry_delay: None,
             },
         )]),
         web: WebConfig {

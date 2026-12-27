@@ -20,6 +20,8 @@ interface FieldProps<T> {
   /** The raw config key, shown small inside the "?" text. */
   configKey?: string;
   disabled?: boolean;
+  /** Example text in an empty input; used by the duration field. */
+  placeholder?: string;
 }
 
 /** Label row (name plus "?"), the control, then the one-line hint or error. */
@@ -206,7 +208,7 @@ export function DurationField(p: FieldProps<string>) {
   return (
     <Checked
       {...p}
-      placeholder="30s"
+      placeholder={p.placeholder ?? '30s'}
       valid={p.value.length === 0 || isValidDuration(p.value)}
       error="Not a valid duration. Try 30s, 5m or 1h30m."
     />

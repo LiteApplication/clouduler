@@ -79,7 +79,7 @@ To limit who may log in at all, use the application's policy, group or user bind
    | **Issuer URL** | `https://auth.example.com/application/o/clouduler/` |
    | **Client ID** | the Client ID from Authentik |
    | **Client secret** | the Client Secret from Authentik, then **Save secret** |
-   | **Username claim** | `preferred_username` |
+   | **Username claim** (under **Advanced Settings**) | `preferred_username` |
    | **Admin group claim** | `groups` |
    | **Admin group value** | `clouduler-admins` |
 
@@ -144,7 +144,7 @@ Repeat Part 1 step 1 with these differences:
 
 1. Open **Settings > Sign-in and backup**, panel **Service login**, and switch on **Enable service login**.
 2. Pick **Networks** (at least one, each with a DNS domain), set **Portal host** to `login`, **Issuer URL** to the portal issuer, **Client ID** and **Client secret**.
-3. **Scopes** default to `openid profile email groups`. Apply.
+3. **Scopes** (under **Advanced Settings**) default to `openid profile email groups`. Apply.
 
 </UiCli.Ui>
 <UiCli.Cli>

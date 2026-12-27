@@ -151,7 +151,7 @@ Details: [Networking](/docs/features/networking), [Stack spec](/docs/reference/s
 
 | Response | Cause and fix |
 |---|---|
-| `bad gateway: {reason}` or `backend {addr} unreachable` | The container is down or listens on another port. The backend connect timeout is 5 seconds. Check `clouduler stack unhealthy` and the route's target port. |
+| `bad gateway: {reason}` or `backend {addr} unreachable` | The container is down or listens on another port. The proxy retries for 25 seconds (`nodes.<name>.proxy_retry_duration`) before answering this ([Restarts and updates](/docs/features/proxy-and-tls#restarts-and-updates)). Check `clouduler stack unhealthy` and the route's target port. |
 | `no route matches {host}{path}` | No route fits the request. Check the stack's `x-clouduler.proxy` entries and the hostname. |
 | 403 | The route is on a subnetted network and the client's TCP peer is outside its subnet and outside every network whose `access` lists it, including a VPN. Add the route's network to the client network's `access` ([Network access](/docs/features/networking#network-access)), or use a public network to publish externally; a public route is open to the whole internet. |
 | `REFUSED` from `proxy.dns_server` for a cluster name, or a cluster name that is reachable by IP but not by hostname | The client's network does not reach the hostname's network. Check `access` on the client's network. A network always reaches itself and public networks only. |
@@ -175,7 +175,7 @@ Open **DNS > Certificates** in the UI, or run `clouduler status`. The ACME pass 
 | `dns provider auth failed: ...` | Bad token, TSIG key or webhook secret; for Cloudflare, a token that lacks Zone / DNS / Edit. Create a new one and use **Rotate**. |
 | `zone X not found` | The zone name is not in the account behind the token. |
 | `this node holds no cluster key` when saving the token | Save it from a node that has `/etc/clouduler/secrets.key`. |
-| Let's Encrypt rate limiting | Production rate-limits failures. Set **ACME directory URL** to the staging address while testing, then clear the field to switch. Leaving it empty uses production. |
+| Let's Encrypt rate limiting | Production rate-limits failures. Set **ACME directory URL** (under **Advanced Settings**) to the staging address while testing, then clear the field to switch. Leaving it empty uses production. |
 | Ports 80 and 443 not reaching the node | Check the host firewall and, for public apps, router port forwarding plus the node's `open_ports`. |
 
 Details: [Proxy and TLS](/docs/features/proxy-and-tls), [Cloudflare API token guide](/docs/guides/cloudflare-api-token).

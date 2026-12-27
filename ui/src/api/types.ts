@@ -1001,6 +1001,10 @@ export interface NodeConfig {
   last_resort: boolean;
   // Time a durable write for the connectivity table. Absent means on.
   disk_probe?: boolean;
+  // Reverse proxy retries of a backend that cannot be connected to, as
+  // durations like 25s. Absent means the default.
+  proxy_retry_duration?: string;
+  proxy_retry_delay?: string;
 }
 
 /** GET /api/cloudflare/token. The token value itself is never returned. */

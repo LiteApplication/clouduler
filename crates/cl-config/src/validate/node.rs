@@ -1,7 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::IpAddr;
 
-use crate::cluster::{managed_gateway, ClusterConfig, Network, NetworkKind, Node, NodeAddress};
+use crate::cluster::{
+    managed_gateway, ClusterConfig, Network, NetworkKind, Node, NodeAddress,
+    MAX_PROXY_RETRY_DURATION, MIN_PROXY_RETRY_DELAY,
+};
 use crate::error::{ConfigError, Result};
 use crate::netalloc::check_interface_name;
 
@@ -35,6 +38,24 @@ impl ClusterConfig {
 
         for (name, node) in &self.nodes {
             let at = format!("nodes.{name}");
+            if node
+                .proxy_retry_duration
+                .is_some_and(|d| d > MAX_PROXY_RETRY_DURATION)
+            {
+                return Err(ConfigError::invalid(
+                    format!("{at}.proxy_retry_duration"),
+                    format!("must be at most {MAX_PROXY_RETRY_DURATION:?}"),
+                ));
+            }
+            if node
+                .proxy_retry_delay
+                .is_some_and(|d| d < MIN_PROXY_RETRY_DELAY)
+            {
+                return Err(ConfigError::invalid(
+                    format!("{at}.proxy_retry_delay"),
+                    format!("must be at least {MIN_PROXY_RETRY_DELAY:?}"),
+                ));
+            }
             if !node.network.contains_key(&internal) {
                 return Err(ConfigError::invalid(
                     format!("{at}.network"),

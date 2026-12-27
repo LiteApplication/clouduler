@@ -14,6 +14,7 @@ describe('FailoverSection fence margin warning', () => {
     render(<Harness failover={{ node_timeout: '60s', fence_timeout: '15s', probe_interval: '5s', stop_grace: '30s', shutdown_push_timeout: '15m' }} />);
     expect(screen.queryByRole('alert')).toBeNull();
 
+    fireEvent.click(screen.getByRole('button', { name: /^Advanced Settings/ }));
     fireEvent.change(screen.getByLabelText('Container stop grace period'), { target: { value: '45s' } });
     expect(screen.getByRole('alert').textContent).toMatch(/two writers/);
 

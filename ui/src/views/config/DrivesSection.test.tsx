@@ -15,6 +15,7 @@ function Harness({ drives }: { drives: ClusterConfig['drives'] }) {
 describe('DrivesSection parallel syncs', () => {
   it('shows 1 by default and omits the key again when set back to 1', () => {
     render(<Harness drives={{ fast: { sync_interval: '5m', mode: 'replicated', served_by: [] } }} />);
+    fireEvent.click(screen.getByRole('button', { name: /^Advanced Settings/ }));
     const field = screen.getByLabelText('Parallel syncs') as HTMLInputElement;
     expect(field.value).toBe('1');
 
@@ -27,6 +28,7 @@ describe('DrivesSection parallel syncs', () => {
 
   it('is offered for a served drive too', () => {
     render(<Harness drives={{ bulk: { sync_interval: '1h', mode: 'served', served_by: [], max_parallel_syncs: 2 } }} />);
+    fireEvent.click(screen.getByRole('button', { name: /^Advanced Settings/ }));
     expect((screen.getByLabelText('Parallel syncs') as HTMLInputElement).value).toBe('2');
   });
 });

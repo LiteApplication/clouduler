@@ -43,7 +43,7 @@ Open **Settings**, **Sign-in and backup** (`/settings/security`), page **Git bac
 1. Tick **Back up cluster state to git**.
 2. **Repository URL**: SSH form, for example `git@git.example.com:ops/clouduler-state.git`. HTTP(S) is rejected.
 3. **Encrypt secrets for**: paste an age public key (`age1...`), or click **Generate age key**. The browser creates a key pair and downloads `clouduler-age-key.txt` (the private key never leaves your browser). Store that file safely, outside the cluster.
-4. **Branch** (default `main`).
+4. **Branch** (under **Advanced Settings**, default `main`).
 5. Save. A **deploy key** public key appears; click **Copy public key** and add it to the repository as a deploy key **with write access**.
 6. Wait for the first export. **Last export** shows success or `Last export failed: ...`.
 
@@ -113,7 +113,7 @@ backup:
     -----END PGP PUBLIC KEY BLOCK-----
 ```
 
-In the UI this is the **Require signed commits on pull** checkbox on the Git backup page, with an **Allowed signers** box that appears under it. The page also shows the commands below.
+In the UI this is the **Require signed commits on pull** checkbox under **Advanced Settings** on the Git backup page, with an **Allowed signers** box that appears under it. The page also shows the commands below.
 
 With it on, a pull applies nothing unless **every** commit between the last commit the cluster exported or accepted and the branch tip carries a valid signature from one of `allowed_signers`. Checking every commit rather than only the tip matters: the tip's tree already contains the changes of the unsigned commits beneath it, so a signed tip alone proves nothing about them. With no such commit on record (first pull), only the tip is checked, because older history legitimately predates signing. A failing pull is rejected like any other invalid commit: it is preserved on `rejected/<branch>-<sha12>`, the branch is restored, and **Last pull rejected: ...** shows the reason, for example `require_signed_commits is on: commit 0123456789ab is not signed`.
 

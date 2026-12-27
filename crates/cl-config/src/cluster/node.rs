@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
@@ -72,7 +73,38 @@ pub struct Node {
     /// (an SD card); the node then reports no disk figure.
     #[serde(default = "default_true_bool", skip_serializing_if = "is_true")]
     pub disk_probe: bool,
+
+    /// How long this node's reverse proxy keeps retrying a backend it cannot
+    /// connect to before answering 502. `0s` tries each backend once. Unset
+    /// is [`DEFAULT_PROXY_RETRY_DURATION`].
+    #[cfg_attr(feature = "ts", ts(type = "string"))]
+    #[serde(
+        default,
+        with = "humantime_serde",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub proxy_retry_duration: Option<Duration>,
+
+    /// The pause between two rounds of those retries. Unset is
+    /// [`DEFAULT_PROXY_RETRY_DELAY`].
+    #[cfg_attr(feature = "ts", ts(type = "string"))]
+    #[serde(
+        default,
+        with = "humantime_serde",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub proxy_retry_delay: Option<Duration>,
 }
+
+/// Comfortably longer than a daemon restart, which leaves a node's container
+/// relay gone for up to about 16 seconds.
+pub const DEFAULT_PROXY_RETRY_DURATION: Duration = Duration::from_secs(25);
+pub const DEFAULT_PROXY_RETRY_DELAY: Duration = Duration::from_millis(250);
+/// Longest `nodes.<name>.proxy_retry_duration` accepted.
+pub const MAX_PROXY_RETRY_DURATION: Duration = Duration::from_secs(600);
+/// Shortest `nodes.<name>.proxy_retry_delay` accepted: below it the retries
+/// are a busy loop.
+pub const MIN_PROXY_RETRY_DELAY: Duration = Duration::from_millis(10);
 
 /// A node address on one network. Bare IP on subnetted networks, an address
 /// block on public ones, a host interface name on egress networks. An empty

@@ -173,6 +173,8 @@ async fn renaming_a_drive_updates_config_and_stacks() {
                 generate_secret_key: None,
                 last_resort: false,
                 disk_probe: true,
+                proxy_retry_duration: None,
+                proxy_retry_delay: None,
             },
         );
         let net = cfg.networks.get_mut("internal").unwrap();

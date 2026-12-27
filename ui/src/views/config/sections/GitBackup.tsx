@@ -1,3 +1,4 @@
+import { AdvancedSettings } from '../../../components/AdvancedSettings';
 import { generateX25519Identity, identityToRecipient } from 'age-encryption';
 import { useEffect, useState } from 'react';
 import { api, ApiError } from '../../../api/client';
@@ -127,45 +128,47 @@ export function GitBackupSection({ draft, setDraft, disabled }: SectionProps) {
               <Icon name="alert-circle" /> {generateError}
             </p>
           )}
-          <TextField
-            id="backup-branch"
-            label="Branch"
-            configKey="backup.branch"
-            value={b.branch}
-            onChange={(branch) => set({ branch })}
-            disabled={disabled}
-          />
-          <CheckboxField
-            id="backup-require-signed"
-            label="Require signed commits on pull"
-            value={b.require_signed_commits}
-            onChange={(require_signed_commits) => set({ require_signed_commits })}
-            configKey="backup.require_signed_commits"
-            disabled={disabled}
-          />
-          {b.require_signed_commits && (
-            <>
-              <AreaField
-                label="Allowed signers"
-                multiline
-                mono
-                rows={6}
-                value={b.allowed_signers}
-                onChange={(e) => set({ allowed_signers: e.target.value })}
-                placeholder="ssh-ed25519 AAAA... you@laptop"
-                disabled={disabled}
-                hint="One key per line."
-              />
-              <div className="field">
-                <span className="field-hint">
-                  Run these on your machine to get the public key and make git sign with it. For ssh signing:
-                </span>
-                <pre className="mono">{SSH_SIGNING_COMMANDS}</pre>
-                <span className="field-hint">For GPG signing:</span>
-                <pre className="mono">{GPG_SIGNING_COMMANDS}</pre>
-              </div>
-            </>
-          )}
+          <AdvancedSettings>
+            <TextField
+              id="backup-branch"
+              label="Branch"
+              configKey="backup.branch"
+              value={b.branch}
+              onChange={(branch) => set({ branch })}
+              disabled={disabled}
+            />
+            <CheckboxField
+              id="backup-require-signed"
+              label="Require signed commits on pull"
+              value={b.require_signed_commits}
+              onChange={(require_signed_commits) => set({ require_signed_commits })}
+              configKey="backup.require_signed_commits"
+              disabled={disabled}
+            />
+            {b.require_signed_commits && (
+              <>
+                <AreaField
+                  label="Allowed signers"
+                  multiline
+                  mono
+                  rows={6}
+                  value={b.allowed_signers}
+                  onChange={(e) => set({ allowed_signers: e.target.value })}
+                  placeholder="ssh-ed25519 AAAA... you@laptop"
+                  disabled={disabled}
+                  hint="One key per line."
+                />
+                <div className="field">
+                  <span className="field-hint">
+                    Run these on your machine to get the public key and make git sign with it. For ssh signing:
+                  </span>
+                  <pre className="mono">{SSH_SIGNING_COMMANDS}</pre>
+                  <span className="field-hint">For GPG signing:</span>
+                  <pre className="mono">{GPG_SIGNING_COMMANDS}</pre>
+                </div>
+              </>
+            )}
+          </AdvancedSettings>
           <GitBackupDeployKey />
         </>
       )}

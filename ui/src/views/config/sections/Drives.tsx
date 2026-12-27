@@ -1,3 +1,4 @@
+import { AdvancedSettings } from '../../../components/AdvancedSettings';
 import { useState } from 'react';
 import { api, ApiError } from '../../../api/client';
 import type { ClusterConfig } from '../../../api/types';
@@ -186,30 +187,32 @@ export function DrivesSection({ draft, setDraft, disabled, original }: SectionPr
               />
             </>
           )}
-          <NumberField
-            id={`drive-${name}-parallel`}
-            label="Parallel syncs"
-            value={drive.max_parallel_syncs ?? 1}
-            onChange={(n) => update(name, { max_parallel_syncs: Number.isInteger(n) && n > 1 ? n : undefined })}
-            configKey={`drives.${name}.max_parallel_syncs`}
-            disabled={disabled}
-          />
-          <DurationField
-            id={`drive-${name}-latency`}
-            label="Slow probe above"
-            value={drive.latency_threshold ?? '1s'}
-            onChange={(v) => update(name, { latency_threshold: v === '1s' ? undefined : v })}
-            configKey={`drives.${name}.latency_threshold`}
-            disabled={disabled}
-          />
-          <DurationField
-            id={`drive-${name}-escalate`}
-            label="Escalate pause after"
-            value={drive.pause_escalate_after ?? '10m'}
-            onChange={(v) => update(name, { pause_escalate_after: v === '10m' ? undefined : v })}
-            configKey={`drives.${name}.pause_escalate_after`}
-            disabled={disabled}
-          />
+          <AdvancedSettings>
+            <NumberField
+              id={`drive-${name}-parallel`}
+              label="Parallel syncs"
+              value={drive.max_parallel_syncs ?? 1}
+              onChange={(n) => update(name, { max_parallel_syncs: Number.isInteger(n) && n > 1 ? n : undefined })}
+              configKey={`drives.${name}.max_parallel_syncs`}
+              disabled={disabled}
+            />
+            <DurationField
+              id={`drive-${name}-latency`}
+              label="Slow probe above"
+              value={drive.latency_threshold ?? '1s'}
+              onChange={(v) => update(name, { latency_threshold: v === '1s' ? undefined : v })}
+              configKey={`drives.${name}.latency_threshold`}
+              disabled={disabled}
+            />
+            <DurationField
+              id={`drive-${name}-escalate`}
+              label="Escalate pause after"
+              value={drive.pause_escalate_after ?? '10m'}
+              onChange={(v) => update(name, { pause_escalate_after: v === '10m' ? undefined : v })}
+              configKey={`drives.${name}.pause_escalate_after`}
+              disabled={disabled}
+            />
+          </AdvancedSettings>
         </div>
       ))}
       {!disabled && (

@@ -1,3 +1,4 @@
+import { AdvancedSettings } from '../../../components/AdvancedSettings';
 import type { ClusterConfig } from '../../../api/types';
 import { CheckboxField, DurationField, TextField } from '../../../components/FormFields';
 import type { SectionProps } from './types';
@@ -24,7 +25,7 @@ export function TerraformSection({ draft, setDraft, disabled }: SectionProps) {
         disabled={disabled}
       />
       {t && (
-        <>
+        <AdvancedSettings>
           <TextField
             id="terraform-image"
             label="OpenTofu image"
@@ -50,7 +51,7 @@ export function TerraformSection({ draft, setDraft, disabled }: SectionProps) {
             configKey="terraform.init_network"
             disabled={disabled}
           />
-        </>
+        </AdvancedSettings>
       )}
     </div>
   );

@@ -66,6 +66,8 @@ describe('SettingsNodes', () => {
 
   it('opens General only, with networks and drives collapsed', () => {
     renderAt('/settings/nodes/n2');
+    expect(screen.queryByLabelText(/cluster rpc port/i)).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: /^Advanced Settings/ }));
     expect(screen.getByLabelText(/cluster rpc port/i)).toHaveValue(7373);
     expect(screen.getByRole('button', { name: /^Drives/ })).toHaveAttribute('aria-expanded', 'false');
     expect(screen.queryByLabelText(/public ipv4/i)).not.toBeInTheDocument();
@@ -78,8 +80,18 @@ describe('SettingsNodes', () => {
     expect(screen.getByLabelText(/public ipv4/i)).toHaveValue('1.2.3.4');
   });
 
+  it('sets the proxy retry timing, and unsets it when emptied', () => {
+    const setDraft = renderAt('/settings/nodes/n1');
+    fireEvent.click(screen.getByRole('button', { name: /^Advanced Settings/ }));
+    fireEvent.change(screen.getByLabelText('Proxy retries for'), { target: { value: '40s' } });
+    expect((setDraft.mock.calls[0][0] as ClusterConfig).nodes.n1.proxy_retry_duration).toBe('40s');
+    fireEvent.change(screen.getByLabelText('Pause between proxy retries'), { target: { value: '1s' } });
+    expect((setDraft.mock.calls[1][0] as ClusterConfig).nodes.n1.proxy_retry_delay).toBe('1s');
+  });
+
   it('writes edits into the draft', () => {
     const setDraft = renderAt('/settings/nodes/n1');
+    fireEvent.click(screen.getByRole('button', { name: /^Advanced Settings/ }));
     fireEvent.change(screen.getByLabelText(/cluster rpc port/i), { target: { value: '7400' } });
     expect(setDraft).toHaveBeenCalled();
     expect((setDraft.mock.calls[0][0] as ClusterConfig).nodes.n1.rpc_port).toBe(7400);

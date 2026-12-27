@@ -73,6 +73,8 @@ impl NodePlan {
             // from the config file or the ui.
             last_resort: false,
             disk_probe: true,
+            proxy_retry_duration: None,
+            proxy_retry_delay: None,
         }
     }
 }

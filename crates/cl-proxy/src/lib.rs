@@ -20,6 +20,7 @@ mod health;
 mod http01;
 mod middleware;
 mod relay;
+mod retry;
 mod route;
 mod server;
 
@@ -41,6 +42,7 @@ pub use middleware::{
     apply_headers, cors_origin_allowed, cors_response_headers, is_cors_preflight, is_upgrade,
     redirect_https, strip_hop_by_hop, strip_prefix,
 };
+pub use retry::{RetryPolicy, RetrySettings};
 pub use route::{
     LocalClients, Picked, RedirectTarget, Route, RouteOptions, RouteTable, SharedRoutes,
     STICKY_COOKIE,

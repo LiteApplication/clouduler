@@ -256,6 +256,21 @@ A websocket (over HTTP/1.1 or HTTP/2) is closed after an hour in which neither s
 
 The proxy's health check still uses HTTP/1.1, so the container must answer HTTP/1.1 on that port as well, or the route will look unhealthy.
 
+## Restarts and updates
+
+A container on another node is reached through that node's daemon, so while the daemon restarts, for a self-update or anything else, the container cannot be reached although it is running. A container that is being redeployed or restarted refuses connections for a moment too.
+
+A request that could not get a connection has not been sent, so the proxy holds it instead of answering 502:
+
+1. It tries the route's other replicas at once.
+2. If none accepts, it tries them all again every 250 ms for 25 seconds, then answers 502.
+
+This covers every method, request bodies and websocket upgrades. A sticky client moved to another replica gets a new cookie. A request the backend had already received is never sent twice, so one in flight when its connection is cut still fails.
+
+A route whose backends are all down therefore takes about 25 seconds to answer 502, and up to 30 when connections time out rather than being refused.
+
+Both timings are per node, the node doing the proxying: `nodes.<name>.proxy_retry_duration` and `nodes.<name>.proxy_retry_delay` ([cluster.yaml](/docs/reference/cluster-yaml)), or **Settings > Nodes > Advanced Settings** in the web UI. A change applies to the next request.
+
 ## Redirects and static backends
 
 <UiCli>
@@ -310,7 +325,7 @@ A deploy is refused (409) when a stack's proxy route uses a hostname that the da
 </Quirk>
 
 <Quirk title="Backend errors" severity="info">
-`bad gateway: {reason}` or `backend {addr} unreachable` means the container is down or listening on another port. `no route matches {host}{path}` means no route fits the request. The backend connect timeout is 5 seconds.
+`bad gateway: {reason}` or `backend {addr} unreachable` means the container is down or listening on another port. `no route matches {host}{path}` means no route fits the request. One connection attempt is limited to 5 seconds, and attempts repeat for 25 seconds by default before the 502 ([Restarts and updates](#restarts-and-updates)).
 </Quirk>
 
 <Quirk title="Port 80 or 443 already in use" severity="warn">

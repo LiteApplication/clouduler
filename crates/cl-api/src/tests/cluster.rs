@@ -130,6 +130,8 @@ fn loopback_node(rpc_port: u16) -> cl_config::Node {
         generate_secret_key: None,
         last_resort: false,
         disk_probe: true,
+        proxy_retry_duration: None,
+        proxy_retry_delay: None,
     }
 }
 

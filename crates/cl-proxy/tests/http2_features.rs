@@ -18,7 +18,8 @@ use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use cl_proxy::{
-    ensure_crypto_provider, CertStore, ProxyServer, RedirectTarget, Route, RouteOptions, RouteTable,
+    ensure_crypto_provider, CertStore, ProxyServer, RedirectTarget, RetryPolicy, RetrySettings,
+    Route, RouteOptions, RouteTable,
 };
 use cl_raft::CertificateState;
 use http_body_util::combinators::BoxBody;
@@ -80,7 +81,15 @@ async fn serve(routes: Vec<Route>) -> Proxy {
     let cert = make_cert();
     let certs = Arc::new(CertStore::new());
     certs.load(std::slice::from_ref(&cert));
-    let server = Arc::new(ProxyServer::new(Arc::new(RouteTable::new(routes)), certs));
+    // Short, so the dead-backend cases are answered promptly.
+    let server = Arc::new(
+        ProxyServer::new(Arc::new(RouteTable::new(routes)), certs).with_retry_settings(Arc::new(
+            RetrySettings::new(RetryPolicy {
+                duration: Duration::from_millis(300),
+                ..RetryPolicy::default()
+            }),
+        )),
+    );
     let https = free_addr();
     tokio::spawn(async move { server.serve_https(https).await.unwrap() });
     wait_for_port(https).await;

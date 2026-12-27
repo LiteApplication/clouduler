@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { DnsServerConfig } from '../../../api/types';
-import { CheckboxField, PortField, TextField } from '../../../components/FormFields';
+import { CheckboxField, TextField } from '../../../components/FormFields';
 import type { SectionProps } from './types';
 
 const DEFAULT_DNS_SERVER: DnsServerConfig = {
@@ -61,15 +61,6 @@ export function DnsServerFields({ draft, setDraft, disabled }: Pick<SectionProps
       />
       {d.enabled && (
         <>
-          <PortField
-            id="proxy-dns-server-port"
-            label="DNS server port"
-            value={d.port}
-            onChange={(port) => set({ port })}
-            hint="e.g. 53"
-            configKey="proxy.dns_server.port"
-            disabled={disabled}
-          />
           <DnsUpstreamField value={d.upstream ?? []} onChange={(upstream) => set({ upstream })} disabled={disabled} />
         </>
       )}

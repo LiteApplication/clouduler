@@ -48,7 +48,7 @@ Clouduler only accepts SSH URLs (`git@host:org/repo.git`); HTTP(S) is rejected.
 2. Tick **Back up cluster state to git**.
 3. **Repository URL**: `git@git.example.com:ops/clouduler-state.git`.
 4. **Encrypt secrets for**: paste an age public key (`age1...`), or click **Generate age key**. The browser creates a key pair and downloads `clouduler-age-key.txt`. Store that file outside the cluster; without it the secrets in Git cannot be recovered.
-5. **Branch**: `main`. Save.
+5. **Branch** (under **Advanced Settings**): `main`. Save.
 6. A **deploy key** appears. Click **Copy public key**. It starts with `ssh-ed25519 AAAA...`.
 
 <UiScreen scenario="lan-3-nodes" route="/settings/security?page=git-backup" caption="Settings, Sign-in and backup, Git backup." alt="Git backup settings" height={620} />

@@ -1,3 +1,4 @@
+import { AdvancedSettings } from '../../../components/AdvancedSettings';
 import { useEffect, useState } from 'react';
 import { api, ApiError } from '../../../api/client';
 import type { ClusterConfig, OidcClientSecretStatus } from '../../../api/types';
@@ -76,15 +77,6 @@ export function AuthSection({ draft, setDraft, disabled }: SectionProps) {
               ahead of turning it on. */}
           <OidcClientSecret disabled={disabled} />
           <TextField
-            id="oidc-usernameclaim"
-            label="Username claim"
-            value={a.oidc.username_claim}
-            onChange={(username_claim) => set({ oidc: { ...a.oidc!, username_claim } })}
-            hint="e.g. preferred_username"
-            configKey="auth.oidc.username_claim"
-            disabled={disabled}
-          />
-          <TextField
             id="oidc-adminclaim"
             label="Admin group claim"
             value={a.oidc.admin_claim}
@@ -101,6 +93,17 @@ export function AuthSection({ draft, setDraft, disabled }: SectionProps) {
             configKey="auth.oidc.admin_value"
             disabled={disabled}
           />
+          <AdvancedSettings>
+            <TextField
+              id="oidc-usernameclaim"
+              label="Username claim"
+              value={a.oidc.username_claim}
+              onChange={(username_claim) => set({ oidc: { ...a.oidc!, username_claim } })}
+              hint="e.g. preferred_username"
+              configKey="auth.oidc.username_claim"
+              disabled={disabled}
+            />
+          </AdvancedSettings>
         </div>
       )}
     </div>

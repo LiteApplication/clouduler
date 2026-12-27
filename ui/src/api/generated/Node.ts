@@ -56,4 +56,15 @@ last_resort?: boolean,
  * connectivity table asks. Turn off for disks that should not be touched
  * (an SD card); the node then reports no disk figure.
  */
-disk_probe?: boolean, };
+disk_probe?: boolean, 
+/**
+ * How long this node's reverse proxy keeps retrying a backend it cannot
+ * connect to before answering 502. `0s` tries each backend once. Unset
+ * is [`DEFAULT_PROXY_RETRY_DURATION`].
+ */
+proxy_retry_duration?: string, 
+/**
+ * The pause between two rounds of those retries. Unset is
+ * [`DEFAULT_PROXY_RETRY_DELAY`].
+ */
+proxy_retry_delay?: string, };

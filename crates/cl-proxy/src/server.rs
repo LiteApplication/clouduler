@@ -31,6 +31,7 @@ use crate::connector::BackendConnector;
 use crate::error::Result;
 use crate::http01::Http01Store;
 use crate::middleware;
+use crate::retry::{connect_with_patience, RetrySettings, SharedBody};
 use crate::route::{RedirectTarget, Route, RouteTable, STICKY_COOKIE};
 
 /// Path prefix ACME HTTP-01 validators request; the rest of the path is the
@@ -68,6 +69,7 @@ struct Backends {
     auth_gate: Option<Arc<AuthGate>>,
     http01: Arc<Http01Store>,
     peers: Arc<PeerPolicies>,
+    retry: Arc<RetrySettings>,
 }
 
 pub struct ProxyServer {
@@ -85,6 +87,7 @@ pub struct ProxyServer {
     peers: Arc<PeerPolicies>,
     /// Caps open client connections across the http and https listeners.
     connections: Arc<tokio::sync::Semaphore>,
+    retry: Arc<RetrySettings>,
 }
 
 /// Most client connections the proxy holds open at once, over both listeners.
@@ -183,7 +186,15 @@ impl ProxyServer {
             http01,
             peers: Arc::new(PeerPolicies::new()),
             connections: Arc::new(tokio::sync::Semaphore::new(MAX_CONNECTIONS)),
+            retry: Arc::default(),
         }
+    }
+
+    /// How long a request waits for a backend that cannot be connected to
+    /// before it is answered 502; see `retry`.
+    pub fn with_retry_settings(mut self, retry: Arc<RetrySettings>) -> Self {
+        self.retry = retry;
+        self
     }
 
     pub fn with_peer_policies(mut self, peers: Arc<PeerPolicies>) -> Self {
@@ -208,6 +219,7 @@ impl ProxyServer {
             auth_gate: self.auth_gate.clone(),
             http01: self.http01.clone(),
             peers: self.peers.clone(),
+            retry: self.retry.clone(),
         }
     }
 
@@ -914,16 +926,21 @@ async fn proxy(
                 "connection upgrades are not enabled for this route",
             );
         }
-        return match proxy_websocket(
-            req,
+        let (addr, connected) = connect_with_patience(
+            route.backends(),
             picked.addr,
-            scheme,
-            peer,
-            &backends.dialer,
-            h2_websocket,
+            backends.retry.get(),
+            |addr| backends.dialer.connect_tcp(addr, BACKEND_CONNECT_TIMEOUT),
+            |connected| connected.is_err(),
         )
-        .await
-        {
+        .await;
+        let stream = match connected {
+            Ok(stream) => stream,
+            Err(source) => {
+                return bad_gateway(crate::error::ProxyError::BackendUnreachable { addr, source })
+            }
+        };
+        return match proxy_websocket(req, addr, stream, scheme, peer, h2_websocket).await {
             Ok(resp) => resp,
             Err(e) => bad_gateway(e),
         };
@@ -949,38 +966,41 @@ async fn proxy(
         Version::HTTP_11
     };
 
-    let Ok(uri) = backend_uri(picked.addr, &parts.uri) else {
-        return bad_gateway("could not build backend uri");
-    };
-    parts.uri = uri;
-    // Rewriting Host to the backend address is the default because most
-    // containers ignore it; preserve_host leaves the client's value alone for
-    // the ones that build absolute URLs or virtual host on it.
-    if !options.preserve_host {
-        if let Ok(host) = HeaderValue::from_str(&picked.addr.to_string()) {
-            parts.headers.insert(HOST, host);
-        }
-    }
-
-    let outbound = Request::from_parts(parts, limited_body(body, options.max_body_size));
-
+    // Each attempt rewrites the uri and Host for the backend it dials.
+    let body = SharedBody::new(limited_body(body, options.max_body_size));
     let client = if options.http2 {
         &backends.client_h2
     } else {
         &backends.client
     };
-    let sent = client.request(outbound);
-    let result = match response_limit(options) {
-        Some(limit) => match tokio::time::timeout(limit, sent).await {
-            Ok(result) => result,
-            Err(_) => {
-                return status_response(
-                    StatusCode::GATEWAY_TIMEOUT,
-                    &format!("{} did not respond within {limit:?}", picked.addr),
-                )
-            }
-        },
-        None => sent.await,
+    let limit = response_limit(options);
+    let send = |addr: SocketAddr| {
+        let request = backend_request(&parts, body.handle(), addr, options.preserve_host);
+        async move {
+            let sent = client.request(request?);
+            Some(match limit {
+                Some(limit) => tokio::time::timeout(limit, sent).await.map_err(|_| limit),
+                None => Ok(sent.await),
+            })
+        }
+    };
+    let (addr, result) = connect_with_patience(
+        route.backends(),
+        picked.addr,
+        backends.retry.get(),
+        send,
+        |outcome| matches!(outcome, Some(Ok(Err(e))) if e.is_connect()),
+    )
+    .await;
+    let result = match result {
+        Some(Ok(result)) => result,
+        Some(Err(limit)) => {
+            return status_response(
+                StatusCode::GATEWAY_TIMEOUT,
+                &format!("{addr} did not respond within {limit:?}"),
+            )
+        }
+        None => return bad_gateway("could not build backend uri"),
     };
 
     let mut resp = match result {
@@ -993,13 +1013,16 @@ async fn proxy(
             rparts.version = Version::HTTP_11;
             Response::from_parts(rparts, incoming_to_proxy_body(rbody))
         }
-        Err(e) => return bad_gateway(format!("{} unreachable: {}", picked.addr, with_causes(&e))),
+        Err(e) => return bad_gateway(format!("{addr} unreachable: {}", with_causes(&e))),
     };
 
     if let Some(cfg) = headers_config(route) {
         middleware::apply_headers(resp.headers_mut(), &cfg.response, &cfg.remove_response);
     }
-    if let Some(value) = picked.set_cookie {
+    // A sticky client moved off an unreachable backend is pinned to the one
+    // that answered.
+    let moved = route.sticky && addr != picked.addr;
+    if let Some(value) = moved.then(|| addr.to_string()).or(picked.set_cookie) {
         if let Ok(v) = HeaderValue::from_str(&format!("{STICKY_COOKIE}={value}; Path=/; HttpOnly"))
         {
             resp.headers_mut().insert(hyper::header::SET_COOKIE, v);
@@ -1011,6 +1034,26 @@ async fn proxy(
         }
     }
     resp
+}
+
+/// The request as it goes to `addr`, or `None` when its path makes no uri.
+fn backend_request(
+    parts: &http::request::Parts,
+    body: ProxyBody,
+    addr: SocketAddr,
+    preserve_host: bool,
+) -> Option<Request<ProxyBody>> {
+    let mut parts = parts.clone();
+    parts.uri = backend_uri(addr, &parts.uri).ok()?;
+    // Rewriting Host to the backend address is the default because most
+    // containers ignore it; preserve_host leaves the client's value alone for
+    // the ones that build absolute URLs or virtual host on it.
+    if !preserve_host {
+        if let Ok(host) = HeaderValue::from_str(&addr.to_string()) {
+            parts.headers.insert(HOST, host);
+        }
+    }
+    Some(Request::from_parts(parts, body))
 }
 
 /// How long the backend has to return response headers, or `None` for no
@@ -1107,9 +1150,9 @@ fn websocket_key() -> HeaderValue {
 async fn proxy_websocket(
     mut req: Request<Incoming>,
     backend: SocketAddr,
+    stream: TcpStream,
     scheme: &str,
     peer: SocketAddr,
-    dialer: &Dialer,
     h2: bool,
 ) -> Result<Response<ProxyBody>> {
     let client_upgrade = hyper::upgrade::on(&mut req);
@@ -1152,13 +1195,6 @@ async fn proxy_websocket(
 
     let backend_req = Request::from_parts(parts, Empty::<Bytes>::new());
 
-    let stream = dialer
-        .connect_tcp(backend, BACKEND_CONNECT_TIMEOUT)
-        .await
-        .map_err(|e| crate::error::ProxyError::BackendUnreachable {
-            addr: backend,
-            source: e,
-        })?;
     let io = TokioIo::new(stream);
     let (mut sender, conn) = hyper::client::conn::http1::handshake(io)
         .await

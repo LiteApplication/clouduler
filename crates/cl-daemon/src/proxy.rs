@@ -300,6 +300,20 @@ fn dns_zone_keys(cfg: &ClusterConfig) -> Vec<String> {
     cloudflare.chain(others).collect()
 }
 
+/// What this node's proxy does about a backend it cannot connect to.
+fn retry_policy(cfg: &ClusterConfig, node: &str) -> cl_proxy::RetryPolicy {
+    let defaults = cl_proxy::RetryPolicy::default();
+    let node = cfg.node(node);
+    cl_proxy::RetryPolicy {
+        duration: node
+            .and_then(|n| n.proxy_retry_duration)
+            .unwrap_or(defaults.duration),
+        delay: node
+            .and_then(|n| n.proxy_retry_delay)
+            .unwrap_or(defaults.delay),
+    }
+}
+
 fn desired_of(cfg: &ClusterConfig, node: &str) -> Desired {
     Desired {
         listen: cfg
@@ -326,6 +340,7 @@ struct TaskCtx {
     dialer: Dialer,
     shared_routes: cl_proxy::SharedRoutes,
     nudges: cl_api::Nudges,
+    retry: Arc<cl_proxy::RetrySettings>,
 }
 
 struct Group {
@@ -457,8 +472,10 @@ pub fn start(args: StartProxyArgs<'_>) -> Proxy {
             dialer,
             shared_routes: task_routes,
             nudges,
+            retry: Arc::default(),
         };
         let mut cfg = boot_cfg;
+        ctx.retry.set(retry_policy(&cfg, &node));
         let mut desired = desired_of(&cfg, &node);
         let mut listen = build_listen(&desired, &ctx);
         let mut acme = build_acme(&desired, &cfg, &ctx);
@@ -484,6 +501,8 @@ pub fn start(args: StartProxyArgs<'_>) -> Proxy {
             }
 
             cfg = (**config_rx.borrow()).clone();
+            // Read per request, so it applies without restarting a listener.
+            ctx.retry.set(retry_policy(&cfg, &node));
             let live = desired_of(&cfg, &node);
             if live == desired {
                 continue;
@@ -544,6 +563,7 @@ fn build_listen(desired: &Desired, ctx: &TaskCtx) -> Option<Group> {
         http01,
         dialer,
         shared_routes,
+        retry,
         ..
     } = ctx;
     let Some((http_port, https_port)) = desired.listen else {
@@ -571,7 +591,8 @@ fn build_listen(desired: &Desired, ctx: &TaskCtx) -> Option<Group> {
             http01.clone(),
         )
         .with_dialer(dialer.clone())
-        .with_peer_policies(peers.clone()),
+        .with_peer_policies(peers.clone())
+        .with_retry_settings(retry.clone()),
     );
     let mut tasks = Supervisor::new();
     // Flipped by `reconcile_loop` once the first full route set is in place.

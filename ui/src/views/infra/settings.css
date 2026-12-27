@@ -44,7 +44,7 @@
    inset groups. */
 .settings .cfg .card{display:flex;flex-direction:column;gap:var(--space-4);background:none;border:0;box-shadow:none;padding:0;margin:0}
 .settings .cfg .card--grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(260px,100%),1fr))}
-.settings .cfg .card--grid>.banner{grid-column:1/-1}
+.settings .cfg .card--grid>.banner,.settings .cfg .card--grid>.advanced-settings{grid-column:1/-1}
 .settings .cfg .card.section{padding:var(--space-4);margin-top:var(--space-2);background:var(--surface-2);border:2px solid var(--line);border-radius:var(--radius-md)}
 .settings .cfg .card .card{padding:var(--space-3) var(--space-4);border:2px solid var(--line);border-radius:var(--radius-md);background:var(--surface-2)}
 .settings .cfg .card>.field,.settings .cfg .card .field{margin-bottom:0}
