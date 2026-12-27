@@ -310,7 +310,7 @@ tool_table! {
     "refresh_updates", true, args<NoArgs>, updates::refresh_updates,
         "Ask the image registries again whether any deployed image has a newer digest, then list the instances that are behind (cluster-wide). Can take several seconds. Follow with update_behind.";
     "update_behind", true, args<updates::UpdateBehindArgs>, updates::update_behind,
-        "Pull and recreate the instances of the FOCUSED stack that are behind their image (all of them, or narrowed with `service` and/or `instances`), per the last registry check (run refresh_updates first for fresh data). Rolls one restart per node at a time and stops at the first failure, rolling that instance back. Returns once scheduled; check list_problems.";
+        "Pull and recreate the instances of the FOCUSED stack that are behind their image (all of them, or narrowed with `service` and/or `instances`), per the last registry check (run refresh_updates first for fresh data). Rolls one restart per node at a time and stops at the first failure in the stack, rolling that instance back. Returns once scheduled; check list_problems.";
     "put_config", true, args<secrets::PutConfigArgs>, secrets::put_config,
         "Create or replace a cluster config (text) so a stack can mount it. Requires a \
                  focused stack. Refuses reserved names and configs owned by another stack.";

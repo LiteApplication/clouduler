@@ -665,9 +665,10 @@ type QueuedUpdate = (InstanceId, String, Option<String>);
 /// Each node works through its instances in parallel; within a node one image downloads
 /// while one instance restarts. Two instances of a service never restart together.
 ///
-/// The first failure stops the batch (a bad image would otherwise take down every replica):
-/// the failed instance returns to its previous digest (`rollback_target`), instances not yet
-/// restarting are failed as cancelled, and restarts underway on other nodes finish on their own.
+/// The first failure in a stack stops that stack's update (a bad image would otherwise take down
+/// every replica): the failed instance returns to its previous digest (`rollback_target`), the
+/// stack's instances not yet restarting are failed as cancelled, and restarts underway on other
+/// nodes finish on their own. Other stacks in the batch carry on.
 async fn roll_batch(worker: AppState, queued: Vec<QueuedUpdate>) {
     let mut lanes: std::collections::BTreeMap<String, Vec<QueuedUpdate>> = Default::default();
     let mut pending = std::collections::HashMap::new();
@@ -677,10 +678,7 @@ async fn roll_batch(worker: AppState, queued: Vec<QueuedUpdate>) {
     }
     let batch = Arc::new(Batch {
         worker,
-        inner: parking_lot::Mutex::new(BatchState {
-            failed_by: None,
-            pending,
-        }),
+        inner: parking_lot::Mutex::new(BatchState { pending }),
         services: Default::default(),
     });
 
@@ -704,14 +702,24 @@ struct Batch {
 
 type ServiceLocks = std::collections::HashMap<(String, String), Arc<tokio::sync::Mutex<()>>>;
 
+/// Instances whose restart has not begun, with their node.
 struct BatchState {
-    failed_by: Option<InstanceId>,
     pending: std::collections::HashMap<InstanceId, String>,
 }
 
+impl BatchState {
+    fn cancel_stack(&mut self, stack: &str) -> Vec<(InstanceId, String)> {
+        let (cancelled, kept): (Vec<_>, _) = std::mem::take(&mut self.pending)
+            .into_iter()
+            .partition(|(instance, _)| instance.stack == stack);
+        self.pending = kept.into_iter().collect();
+        cancelled
+    }
+}
+
 impl Batch {
-    fn halted(&self) -> bool {
-        self.inner.lock().failed_by.is_some()
+    fn is_pending(&self, instance: &InstanceId) -> bool {
+        self.inner.lock().pending.contains_key(instance)
     }
 
     fn claim(&self, instance: &InstanceId) -> bool {
@@ -733,13 +741,9 @@ impl Batch {
         pin_before: Option<&str>,
         reason: &str,
     ) {
-        let cancelled: Vec<(InstanceId, String)> = {
-            let mut inner = self.inner.lock();
-            inner.failed_by.get_or_insert_with(|| instance.clone());
-            inner.pending.drain().collect()
-        };
+        let cancelled = self.inner.lock().cancel_stack(&instance.stack);
 
-        warn!(%instance, %reason, "update failed, halting the rolling update");
+        warn!(%instance, %reason, "update failed, halting the stack's rolling update");
         let worker = &self.worker;
         let cluster_state = worker.cluster.snapshot().await;
         let pin_now = cluster_state
@@ -773,7 +777,7 @@ impl Batch {
                 &cancelled_node,
                 UpdatePhase::Failed,
                 Some(format!(
-                    "cancelled: the update of {instance} failed, so the rolling update stopped"
+                    "cancelled: the update of {instance} failed, so the rolling update of its stack stopped"
                 )),
             )
             .await;
@@ -798,12 +802,16 @@ async fn roll_node(batch: Arc<Batch>, items: Vec<QueuedUpdate>) {
 
     let downloader = async {
         for item in items {
-            if batch.halted() {
-                break;
-            }
             let (instance, node, pin_before) = &item;
+            if !batch.is_pending(instance) {
+                continue;
+            }
             match super::instances::pull_instance(&batch.worker, instance).await {
                 Ok(digest) => {
+                    // Cancelled during the download: its failed record must stay.
+                    if !batch.is_pending(instance) {
+                        continue;
+                    }
                     // Downloaded, waiting for the restart slot: the record should say waiting, not downloading.
                     cl_sched::progress::submit(
                         &batch.worker.cluster,
@@ -828,7 +836,6 @@ async fn roll_node(batch: Arc<Batch>, items: Vec<QueuedUpdate>) {
                             .fail(instance, node, pin_before.as_deref(), &e.to_string())
                             .await;
                     }
-                    break;
                 }
             }
         }
@@ -940,6 +947,26 @@ pub(crate) async fn wait_for_update(
             return None;
         }
         tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    }
+}
+
+#[cfg(test)]
+mod batch_tests {
+    use super::{BatchState, InstanceId};
+
+    #[test]
+    fn a_failure_cancels_only_its_own_stack() {
+        let id = |stack: &str, service: &str| InstanceId::new(stack, service, 0);
+        let mut state = BatchState {
+            pending: [("n8n", "db"), ("n8n", "n8n"), ("netbird", "dashboard")]
+                .map(|(stack, service)| (id(stack, service), "n1".to_string()))
+                .into(),
+        };
+        assert_eq!(state.cancel_stack("n8n").len(), 2);
+        assert_eq!(
+            state.pending.keys().collect::<Vec<_>>(),
+            [&id("netbird", "dashboard")]
+        );
     }
 }
 
