@@ -27,6 +27,7 @@ import { Dns } from './views/infra/Dns';
 import { Storage } from './views/infra/Storage';
 import { DriveDetail } from './views/infra/DriveDetail';
 import { NetworkDetail } from './views/infra/NetworkDetail';
+import { VolumeDetail } from './views/infra/VolumeDetail';
 import { Settings } from './views/infra/Settings';
 
 export function App() {
@@ -95,6 +96,7 @@ function Shell() {
                 <Route path="/dns" element={<Dns />} />
                 <Route path="/storage/:tab?" element={<Storage />} />
                 <Route path="/storage/drives/:name" element={<DriveDetail />} />
+                <Route path="/storage/drives/:name/*" element={<VolumeDetail />} />
                 <Route path="/networks/:name" element={<NetworkDetail />} />
                 <Route path="/settings/:tab?/:node?" element={<Settings />} />
                 <Route path="/more" element={<PhoneMore />} />

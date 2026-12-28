@@ -386,6 +386,8 @@ export const api = {
     post<void>(`/api/volumes/${encodeURIComponent(drive)}/${encodeURIComponent(volume)}/unfreeze`),
   deleteVolume: (drive: string, volume: string) =>
     del<void>(`/api/volumes/${encodeURIComponent(drive)}/${encodeURIComponent(volume)}`),
+  createVolumePlaceholder: (drive: string, volume: string) =>
+    post<{ node: string }>(`/api/volumes/${encodeURIComponent(drive)}/${encodeURIComponent(volume)}/placeholder`),
   failbackDrive: (drive: string) => post<void>(`/api/drives/${encodeURIComponent(drive)}/failback`),
   resolveDrive: (drive: string, keep: string) =>
     post<void>(`/api/drives/${encodeURIComponent(drive)}/resolve`, { keep }),

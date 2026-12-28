@@ -1079,6 +1079,14 @@ export function buildHttpRoutes(): HttpRoute[] {
       delete db.state.volumes[`${params.drive}/${params.volume}`];
       commit(db);
     }),
+    route('POST', '/api/volumes/:drive/:volume/placeholder', ({ db, params }) => {
+      const v = need(db.state.volumes[`${params.drive}/${params.volume}`], 'volume');
+      v.looks_empty = false;
+      v.generation += 1;
+      for (const n of Object.keys(v.replicas)) v.replicas[n] = v.generation;
+      commit(db);
+      return { node: v.primary };
+    }),
     route('POST', '/api/volumes/:drive/:volume/sync', ({ db, params }) => {
       const v = need(db.state.volumes[`${params.drive}/${params.volume}`], 'volume');
       v.generation += 1;

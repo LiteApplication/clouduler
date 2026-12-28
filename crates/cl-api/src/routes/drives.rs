@@ -46,6 +46,15 @@ pub fn router() -> Router<AppState> {
             "/api/volumes/{drive}/{volume}",
             axum::routing::delete(delete_volume),
         )
+        .route(
+            "/api/volumes/{drive}/{volume}/placeholder",
+            post(create_placeholder),
+        )
+        // Node-to-node only, HMAC authenticated: what `create_placeholder` forwards to the source node.
+        .route(
+            "/api/nodes/internal/{name}/volumes/placeholder",
+            post(internal_create_placeholder),
+        )
 }
 
 #[derive(Serialize)]
@@ -466,6 +475,116 @@ async fn sync_volume(
         return Err(ApiError::Conflict(msg));
     }
     Ok(StatusCode::OK)
+}
+
+#[derive(Serialize, Deserialize)]
+struct PlaceholderResult {
+    /// The node the file was written on; replication takes it to the others.
+    node: String,
+}
+
+/// Puts [`cl_drive::PLACEHOLDER_FILE`] in the source copy, so a volume meant to hold nothing yet
+/// stops reading as empty. The sync guard ignores it, so it never lets a lost source wipe replicas.
+async fn create_placeholder(
+    _admin: RequireAdmin,
+    State(state): State<AppState>,
+    Path((drive, volume)): Path<(String, String)>,
+) -> Result<Json<PlaceholderResult>, ApiError> {
+    let id = VolumeId::new(drive, volume);
+    let cluster_state = state.cluster.snapshot().await;
+    let record = cluster_state
+        .volumes
+        .get(&id)
+        .ok_or_else(|| ApiError::NotFound(format!("no volume {id}")))?;
+    let served_by = state
+        .cluster_config
+        .read()
+        .await
+        .drives
+        .get(&id.drive)
+        .filter(|d| d.is_served())
+        .map(|d| d.served_by.clone());
+    let source = match served_by {
+        Some(candidates) => cl_raft::served::choose_active_server(
+            &candidates,
+            &cluster_state.unreachable,
+            cluster_state.served.get(&id.drive),
+        )
+        .map(str::to_string)
+        .ok_or_else(|| ApiError::Conflict(format!("no node is serving {}", id.drive)))?,
+        None => record.primary.clone(),
+    };
+    if cluster_state.unreachable.contains(&source) {
+        return Err(ApiError::Unavailable(format!(
+            "node {source} is unreachable"
+        )));
+    }
+    if !cluster_state.drive_healthy(&source, &id.drive) {
+        return Err(ApiError::Conflict(format!(
+            "drive {} is not healthy on {source}",
+            id.drive
+        )));
+    }
+    let primary = record.primary.clone();
+    drop(cluster_state);
+
+    if source == state.node_name {
+        write_placeholder(&state, &id).await?;
+    } else {
+        let path = format!("/api/nodes/internal/{source}/volumes/placeholder");
+        internal_peer::post_json_body::<_, PlaceholderResult>(&state, &source, &path, &id).await?;
+    }
+    // Bumps the generation so the next sync pass carries the file over.
+    let response = state
+        .cluster
+        .submit(ClusterRequest::TouchVolume { id, primary })
+        .await
+        .map_err(ApiError::not_leader)?;
+    if let Some(msg) = response.error {
+        return Err(ApiError::Conflict(msg));
+    }
+    Ok(Json(PlaceholderResult { node: source }))
+}
+
+async fn internal_create_placeholder(
+    _auth: InternalAuth,
+    State(state): State<AppState>,
+    Path(node): Path<String>,
+    Json(id): Json<VolumeId>,
+) -> Result<Json<PlaceholderResult>, ApiError> {
+    if node != state.node_name {
+        return Err(ApiError::Conflict(format!(
+            "this node is {}, not {node}",
+            state.node_name
+        )));
+    }
+    write_placeholder(&state, &id).await?;
+    Ok(Json(PlaceholderResult { node }))
+}
+
+/// Writes the file in this node's copy. An existing one is left alone; the volume directory is
+/// not created, so a drive that is not mounted does not get a stray tree.
+async fn write_placeholder(state: &AppState, id: &VolumeId) -> Result<(), ApiError> {
+    let registry = {
+        let config = state.cluster_config.read().await;
+        cl_drive::DriveRegistry::new(&config, &state.node_name)
+    };
+    let dir = registry
+        .and_then(|r| r.volume_path(id))
+        .map_err(|e| ApiError::Conflict(e.to_string()))?;
+    // `create_new` never follows a symlink a container may have planted under that name.
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(dir.join(cl_drive::PLACEHOLDER_FILE))
+    {
+        Ok(_) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
+        Err(e) => Err(ApiError::Conflict(format!(
+            "could not write the placeholder in {}: {e}",
+            dir.display()
+        ))),
+    }
 }
 
 #[derive(Serialize)]

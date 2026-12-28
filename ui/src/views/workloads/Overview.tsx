@@ -11,6 +11,7 @@ import { cpuPercent, memPercent, useNodeMetrics } from '../../hooks/useNodeMetri
 import { Banner, Button, Chip, Icon, Meter, NodeCard, PageHeader, StackCard, StatusBadge, type Status } from '../../ds';
 import { daysUntil, formatBytes, relativeTime } from '../../lib/format';
 import { nodeStatus } from '../../lib/status';
+import { volumePath } from '../infra/volumes';
 import { matchesFilter, STACK_FILTERS, stackSummaries } from './stackStatus';
 import { StackLinks } from './StackLinks';
 
@@ -168,12 +169,12 @@ export function Overview() {
           />
         ))}
         {volumes.filter((v) => v.sync_refused).slice(0, 2).map((v) => (
-          <Banner key={`refused-${v.id}`} tone="danger" title={`Sync refused for ${v.id}`} action="Open storage" onAction={() => navigate('/storage')}>
+          <Banner key={`refused-${v.id}`} tone="danger" title={`Sync refused for ${v.id}`} action="Open volume" onAction={() => navigate(volumePath(v.id))}>
             {v.sync_refused!.reason}
           </Banner>
         ))}
         {volumes.filter((v) => v.looks_empty).slice(0, 2).map((v) => (
-          <Banner key={`empty-${v.id}`} tone="danger" title={`${v.id} looks empty`} action="Open storage" onAction={() => navigate('/storage')}>
+          <Banner key={`empty-${v.id}`} tone="danger" title={`${v.id} looks empty`} action="Open volume" onAction={() => navigate(volumePath(v.id))}>
             Its source found no files on two scans in a row. Check it before the empty copy replicates.
           </Banner>
         ))}

@@ -16,6 +16,11 @@ export function splitId(id: string): [string, string] {
   return [drive, rest.join('/')];
 }
 
+/** The page of one volume, `/storage/drives/<drive>/<volume>`. */
+export function volumePath(id: string): string {
+  return `/storage/drives/${id.split('/').map(encodeURIComponent).join('/')}`;
+}
+
 /** A titled section: heading and optional secondary actions, then its content. */
 export function StorageSection({ id, title, sub, actions, children }: { id: string; title: string; sub?: string; actions?: ReactNode; children: ReactNode }) {
   return (
@@ -114,7 +119,7 @@ export function VolumesTable({ volumes, onCompare, showDrive = true }: { volumes
       rows={volumes.map((v) => ({ ...v, id: v.id }))}
       empty="No volumes yet."
       columns={[
-        { key: 'name', header: 'Volume', render: (v) => <strong>{showDrive ? v.id : splitId(v.id)[1]}</strong> },
+        { key: 'name', header: 'Volume', render: (v) => <Link to={volumePath(v.id)}><strong>{showDrive ? v.id : splitId(v.id)[1]}</strong></Link> },
         { key: 'gen', header: 'Generation', mono: true, render: (v) => v.generation },
         { key: 'primary', header: 'Primary', render: (v) => v.primary },
         {
@@ -154,7 +159,7 @@ export function VolumesTable({ volumes, onCompare, showDrive = true }: { volumes
 /** What every copy of one volume holds, side by side, inline under the
  *  volumes. The primary is never overridden from here: restore from a backup
  *  or delete the volume. */
-export function CompareCopies({ volume, onClose }: { volume: VolumeState | null; onClose: () => void }) {
+export function CompareCopies({ volume, onClose, onDeleted = onClose }: { volume: VolumeState | null; onClose?: () => void; onDeleted?: () => void }) {
   const confirm = useConfirm();
   const toast = useToast();
   const ref = useRef<HTMLDivElement>(null);
@@ -192,7 +197,7 @@ export function CompareCopies({ volume, onClose }: { volume: VolumeState | null;
     try {
       await api.deleteVolume(drive, name);
       toast(`Deleted ${volume.id}.`);
-      onClose();
+      onDeleted?.();
     } catch (e) {
       toast(e instanceof ApiError ? e.message : 'Could not delete the volume.', { tone: 'danger' });
     }
@@ -203,7 +208,7 @@ export function CompareCopies({ volume, onClose }: { volume: VolumeState | null;
       id="copies-h"
       title={`Copies of ${volume.id}`}
       sub={`Generation ${volume.generation}, primary on ${volume.primary}. Read from the disks just now.`}
-      actions={<Button size="sm" variant="ghost" onClick={onClose}>Close</Button>}
+      actions={onClose && <Button size="sm" variant="ghost" onClick={onClose}>Close</Button>}
     >
       <div ref={ref} style={{ scrollMarginTop: 'var(--space-4)' }}>
         <Panel>

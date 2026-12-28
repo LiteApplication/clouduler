@@ -89,6 +89,11 @@ fn drive_links(subject: &str) -> Vec<AlertLink> {
     ]
 }
 
+/// Links for a `drive/volume` subject.
+fn volume_links(subject: &str) -> Vec<AlertLink> {
+    vec![link("Open volume", format!("/storage/drives/{subject}"))]
+}
+
 fn instance_links(id: &str) -> Vec<AlertLink> {
     vec![
         link("Open instance", format!("/instances/{id}")),
@@ -352,7 +357,7 @@ fn from_problem(b: &mut Builder, state: &ClusterState, p: &Problem) {
                 format!("Sync of {} refused", p.subject),
                 p.detail.clone(),
             );
-            o.links = drive_links(&p.subject);
+            o.links = volume_links(&p.subject);
             o
         }
         "served_conflict" => {
@@ -362,7 +367,7 @@ fn from_problem(b: &mut Builder, state: &ClusterState, p: &Problem) {
                 format!("Served drive {} has diverged copies", p.subject),
                 p.detail.clone(),
             );
-            o.links = drive_links(&p.subject);
+            o.links = vec![link("Open drive", format!("/storage/drives/{}", p.subject))];
             o
         }
         "served_failback_blocked" => {
@@ -372,7 +377,7 @@ fn from_problem(b: &mut Builder, state: &ClusterState, p: &Problem) {
                 format!("Served drive {} did not go back", p.subject),
                 p.detail.clone(),
             );
-            o.links = drive_links(&p.subject);
+            o.links = vec![link("Open drive", format!("/storage/drives/{}", p.subject))];
             o
         }
         "volume_empty" => {
@@ -382,7 +387,7 @@ fn from_problem(b: &mut Builder, state: &ClusterState, p: &Problem) {
                 format!("Volume {} is empty", p.subject),
                 p.detail.clone(),
             );
-            o.links = drive_links(&p.subject);
+            o.links = volume_links(&p.subject);
             o
         }
         "volume" => {
@@ -392,7 +397,7 @@ fn from_problem(b: &mut Builder, state: &ClusterState, p: &Problem) {
                 format!("Volume {} has a replica problem", p.subject),
                 p.detail.clone(),
             );
-            o.links = drive_links(&p.subject);
+            o.links = volume_links(&p.subject);
             if p.detail.contains("behind the primary") {
                 b.min_age.insert(
                     format!("volume.replica_error:{}", p.subject),

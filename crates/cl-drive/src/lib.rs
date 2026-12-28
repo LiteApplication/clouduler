@@ -25,7 +25,7 @@ pub mod served;
 pub mod sync;
 pub mod transport;
 
-pub use delta::{BoxFuture, DeltaEngine, SyncEngine, SyncStats};
+pub use delta::{BoxFuture, DeltaEngine, SyncEngine, SyncStats, PLACEHOLDER_FILE};
 pub use error::{DriveError, Result};
 pub use gate::{StartGuard, TransferGate};
 pub use migration::{InstanceControl, MigrationJob};

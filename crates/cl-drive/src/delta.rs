@@ -51,6 +51,10 @@ pub(crate) const MAX_DELTA_FILE: u64 = 8 * 1024 * 1024;
 const DROP_CHECK_MIN_FILES: usize = 200;
 const DROP_FRACTION: usize = 20;
 
+/// The file an operator puts at a volume's root to mark it as meant to be there. It is not
+/// data: counted, it would let an empty source wipe a populated replica.
+pub const PLACEHOLDER_FILE: &str = ".clouduler-placeholder";
+
 /// Refuses a sync that would delete a destination's data because the source
 /// lost its own (empty or nearly empty tree over a populated one). A volume
 /// deliberately emptied needs one file left, or its replicas cleared by hand;
@@ -60,7 +64,9 @@ pub(crate) fn guard_against_data_loss(
     local: &scan::Manifest,
     remote: &scan::Manifest,
 ) -> Result<()> {
-    let (have, held) = (local.files.len(), remote.files.len());
+    let data_files =
+        |m: &scan::Manifest| m.files.len() - usize::from(m.files.contains_key(PLACEHOLDER_FILE));
+    let (have, held) = (data_files(local), data_files(remote));
     let reason = if have == 0 && held > 0 {
         format!("the source holds no files but the destination holds {held}")
     } else if held >= DROP_CHECK_MIN_FILES && have * DROP_FRACTION < held {
@@ -778,6 +784,16 @@ mod tests {
         let err = guard_against_data_loss(&id, &manifest_of(0), &manifest_of(3)).unwrap_err();
         assert!(matches!(err, DriveError::DestructiveSync { .. }), "{err}");
         assert!(err.to_string().contains("holds 3"), "{err}");
+    }
+
+    #[test]
+    fn a_placeholder_does_not_count_as_data() {
+        let id = VolumeId::new("fast", "db");
+        let mut placeholder = manifest_of(1);
+        let meta = placeholder.files.pop_first().unwrap().1;
+        placeholder.files.insert(PLACEHOLDER_FILE.into(), meta);
+        assert!(guard_against_data_loss(&id, &placeholder, &manifest_of(3)).is_err());
+        assert!(guard_against_data_loss(&id, &manifest_of(0), &placeholder).is_ok());
     }
 
     #[test]

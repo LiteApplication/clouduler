@@ -232,6 +232,7 @@ curl -N -H "Authorization: Bearer $KEY" \
 | POST | `/api/volumes/{drive}/{volume}/freeze` | admin | none | 202 | Pauses replication. |
 | POST | `/api/volumes/{drive}/{volume}/unfreeze` | admin | none | 202 | |
 | DELETE | `/api/volumes/{drive}/{volume}` | admin | none | 204 | |
+| POST | `/api/volumes/{drive}/{volume}/placeholder` | admin | none | `{node}` | Writes `.clouduler-placeholder` at the root of the source copy. |
 
 ### Certificates, DNS and proxy
 

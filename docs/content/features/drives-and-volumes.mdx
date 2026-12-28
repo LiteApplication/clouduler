@@ -128,6 +128,8 @@ Click **Open fast** for the drive page (`/storage/drives/fast`): its nodes, an *
 
 <UiScreen scenario="lan-3-nodes" route="/storage/drives/fast" caption="Drive detail." alt="Drive detail page for fast" height={480} />
 
+Click a volume name, or **Open volume** on an alert, for the volume page (`/storage/drives/fast/vaultwarden`): its state and row actions, the stacks that mount it, what every copy holds, and **Create placeholder file**.
+
 State badges: **In sync**, **Syncing**, **Sync refused**, **Frozen**, **Looks empty**.
 
 <UiScreen scenario="volume-trouble" route="/storage" caption="Volumes needing attention: fast/vaultwarden has Sync refused, fast/immich-db is Frozen and bulk/immich-library Looks empty." alt="Storage page with a refused, a frozen and an empty-looking volume" />
@@ -208,6 +210,10 @@ When several volumes are due in the same pass, a node syncs them in order of pri
 ## When a sync is refused
 
 Clouduler refuses a sync that would wipe a populated copy: a source that is empty over a populated destination, or a destination of 200 or more files where the source has less than a twentieth of them. The volume row shows **`fast/vaultwarden` refused to sync** with the reason. A volume is marked **Looks empty** only after two consecutive empty scans. The UI deliberately has no "pick the winner" button. Inspect the copies (**Inspect** shows file count, bytes and newest file per node), decide which one is right, and fix it by hand with freeze and unfreeze.
+
+### An empty volume that is meant to be empty
+
+**Create placeholder file** on the volume page writes an empty `.clouduler-placeholder` at the root of the source copy (the primary, or the active server of a served drive), which clears **Looks empty** on the next scan. The sync guard does not count this file, so a source holding only the placeholder still cannot wipe a populated copy. Some databases refuse to initialise a directory that is not empty.
 
 **Delete everywhere** (in the Inspect sheet) removes the volume, files included, from every node and cannot be undone; you must type the volume id to confirm. It is refused while the volume is frozen or any deployed stack mounts it (remove it from the stack first), even if that stack has no running instance.
 
