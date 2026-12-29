@@ -1,5 +1,6 @@
 //! `/api/drives`, `/api/volumes`.
 
+use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::routing::{get, post};
@@ -9,7 +10,7 @@ use cl_raft::state::{DriveHealthSource, DriveHealthState, DriveOverride};
 use cl_raft::Request as ClusterRequest;
 use serde::{Deserialize, Serialize};
 
-use crate::auth::internal::InternalAuth;
+use crate::auth::internal::{InternalAuth, InternalBodyAuth};
 use crate::auth::{Identity, RequireAdmin};
 use crate::drive_recovery::{self, RecoverOutcome};
 use crate::error::ApiError;
@@ -547,11 +548,14 @@ async fn create_placeholder(
 }
 
 async fn internal_create_placeholder(
-    _auth: InternalAuth,
+    auth: InternalBodyAuth,
     State(state): State<AppState>,
     Path(node): Path<String>,
-    Json(id): Json<VolumeId>,
+    body: Bytes,
 ) -> Result<Json<PlaceholderResult>, ApiError> {
+    auth.check(&body)?;
+    let id: VolumeId = serde_json::from_slice(&body)
+        .map_err(|e| ApiError::BadRequest(format!("invalid placeholder request: {e}")))?;
     if node != state.node_name {
         return Err(ApiError::Conflict(format!(
             "this node is {}, not {node}",

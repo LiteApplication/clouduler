@@ -207,3 +207,23 @@ async fn a_correctly_signed_internal_usage_request_answers_with_a_real_reading()
     assert_eq!(value["local"], true);
     assert!(value["cpu_count"].as_u64().unwrap() > 0);
 }
+
+#[tokio::test]
+async fn internal_placeholder_accepts_the_signed_body_it_is_forwarded() {
+    let h = harness().await;
+    let path = "/api/nodes/internal/n0/volumes/placeholder";
+    let body = serde_json::to_vec(&cl_raft::ids::VolumeId::new("data", "v")).unwrap();
+    let hash = cl_secret::internal_auth::body_sha256_hex(&body);
+    let now = cl_secret::internal_auth::unix_now();
+    for (ts, sent, expected) in [
+        (now, b"{}".to_vec(), StatusCode::UNAUTHORIZED),
+        // The harness has no drives, so getting past auth ends in a conflict.
+        (now + 1, body, StatusCode::CONFLICT),
+    ] {
+        let mut req = internal_request(&h, "POST", path, ts, &hash, sent).await;
+        req.headers_mut()
+            .insert("content-type", "application/json".parse().unwrap());
+        let resp = h.router.clone().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), expected);
+    }
+}
