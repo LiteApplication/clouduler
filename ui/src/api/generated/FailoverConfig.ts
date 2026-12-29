@@ -32,4 +32,9 @@ stop_grace: string,
  * How long a node that is rebooting or powering off may spend pushing its
  * volumes to other nodes before it goes down. `0s` skips the push.
  */
-shutdown_push_timeout: string, };
+shutdown_push_timeout: string, 
+/**
+ * Move an instance that keeps crashing to another node. Off, it restarts
+ * in place with a growing delay.
+ */
+move_crash_looping: boolean, };

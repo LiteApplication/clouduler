@@ -40,6 +40,11 @@ pub struct FailoverConfig {
     #[cfg_attr(feature = "ts", ts(type = "string"))]
     #[serde(with = "humantime_serde", default = "default_shutdown_push_timeout")]
     pub shutdown_push_timeout: Duration,
+
+    /// Move an instance that keeps crashing to another node. Off, it restarts
+    /// in place with a growing delay.
+    #[serde(default)]
+    pub move_crash_looping: bool,
 }
 
 /// Longest `failover.shutdown_push_timeout` accepted.
@@ -59,6 +64,7 @@ impl Default for FailoverConfig {
             probe_interval: default_probe_interval(),
             stop_grace: default_stop_grace(),
             shutdown_push_timeout: default_shutdown_push_timeout(),
+            move_crash_looping: false,
         }
     }
 }

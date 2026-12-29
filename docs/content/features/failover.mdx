@@ -197,6 +197,7 @@ It is a worst-case warning, not a sign that something is broken: it assumes a co
   {key: 'failover.fence_timeout', type: 'duration', default: '15s', reload: 'restart', description: 'How long a node may lack quorum before it stops its own containers.', quirks: 'Must be greater than probe_interval, else: invalid config at failover.probe_interval: must be shorter than fence_timeout (...), or a node cannot be missed before it fences.'},
   {key: 'failover.probe_interval', type: 'duration', default: '5s', reload: 'restart', description: 'How often the leader probes each node and each node rechecks quorum. Also the per-probe timeout.', quirks: 'Error if zero: must not be zero.'},
   {key: 'failover.stop_grace', type: 'duration', default: '30s', reload: 'live', description: 'Default time a container gets to stop cleanly before it is killed.', quirks: 'Zero is an error (must not be zero). Maximum 600s (must be at most 600s). Sub-second values are truncated to whole seconds. Migrations use this value, not the service stop_grace_period.'},
+  {key: 'failover.move_crash_looping', type: 'bool', default: 'false', reload: 'live', description: 'Move a crash-looping instance to another node. See Crash-loop rescheduling under Node lifecycle.'},
   {key: 'services.<name>.stop_grace_period', type: 'duration', default: 'failover.stop_grace', reload: 'n/a', description: 'Stack file: per-service stop wait. Counts toward the fence margin.', quirks: 'Applies the next time the instance is stopped. Ignored by moves and rebalance.'},
 ]} />
 

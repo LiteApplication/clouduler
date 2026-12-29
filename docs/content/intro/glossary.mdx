@@ -59,7 +59,7 @@ A network kind that sends traffic for an address range through a router containe
 
 ### Crash loop {#crash-loop}
 
-An instance that keeps dying and restarting. After repeated kills the cluster moves it to another node. [Read more](/docs/features/placement).
+An instance that keeps dying and restarting. It restarts with a growing delay, or moves to another node if `failover.move_crash_looping` is on. [Read more](/docs/features/node-lifecycle#crash-loop-rescheduling).
 
 ## D
 

@@ -1,7 +1,7 @@
 import { AdvancedSettings } from '../../../components/AdvancedSettings';
 import type { ClusterConfig } from '../../../api/types';
 import { Icon } from '../../../components/Icon';
-import { DurationField } from '../../../components/FormFields';
+import { CheckboxField, DurationField } from '../../../components/FormFields';
 import { fenceMarginWarning } from '../../../lib/validate';
 import type { SectionProps } from './types';
 
@@ -54,6 +54,15 @@ export function FailoverSection({ draft, setDraft, disabled }: SectionProps) {
           value={f.shutdown_push_timeout}
           onChange={(shutdown_push_timeout) => set({ shutdown_push_timeout })}
           configKey="failover.shutdown_push_timeout"
+          disabled={disabled}
+        />
+        <CheckboxField
+          id="fo-crash-move"
+          label="Move containers that keep crashing to another node"
+          value={f.move_crash_looping}
+          onChange={(move_crash_looping) => set({ move_crash_looping })}
+          configKey="failover.move_crash_looping"
+          hint="Can work around an image built for the wrong architecture, but does not solve it."
           disabled={disabled}
         />
       </AdvancedSettings>

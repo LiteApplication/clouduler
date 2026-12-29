@@ -42,7 +42,7 @@ const CONFIG_SETTLE_TIMEOUT: Duration = Duration::from_secs(5);
 /// The window `CRASH_LOOP_THRESHOLD` is counted over.
 const CRASH_LOOP_WINDOW: Duration = Duration::from_secs(120);
 
-/// First in-place restart delay once an instance has crash-looped everywhere (see
+/// First in-place restart delay once an instance crash-loops and is not moved (see
 /// `try_reschedule_away`), doubled per loop up to `CRASH_BACKOFF_MAX`; otherwise a container
 /// that dies on start busy-loops docker calls, pulls and logs.
 const CRASH_BACKOFF_BASE: Duration = Duration::from_secs(30);
@@ -433,7 +433,7 @@ impl Scheduler {
             }
         });
 
-        // A crash-looped-everywhere instance restarts in place on a growing delay. Dropped before
+        // A crash-looping instance that stays here restarts in place on a growing delay. Dropped before
         // the crash-loop bookkeeping so a deferred start is not counted.
         {
             let now = Instant::now();
@@ -453,7 +453,7 @@ impl Scheduler {
             info!(actions = actions.len(), fenced, "reconciling");
         }
 
-        // A repeatedly restarted instance is not fixed by restarting: ask the leader to move it.
+        // A repeatedly restarted instance may be moved by the leader (`failover.move_crash_looping`).
         // The restart still happens either way, so a refused move does not leave it down.
         {
             let keep: BTreeSet<&InstanceId> =
@@ -1019,7 +1019,7 @@ impl Scheduler {
         }
     }
 
-    /// Ask the leader to move a crash-looping instance via `BeginMigration` (as a manual move
+    /// With `failover.move_crash_looping` on, ask the leader to move a crash-looping instance via `BeginMigration` (as a manual move
     /// or `clouduler rebalance` does, so racing redeploys are rejected there).
     ///
     /// Skipped (restart in place) for pinned, global or anchored instances (same exclusions as
@@ -1042,6 +1042,10 @@ impl Scheduler {
         }
 
         let live = self.live_config(state);
+        if !live.failover.move_crash_looping {
+            warn!(instance = %id, "keeps restarting here, restarting in place (failover.move_crash_looping is off)");
+            return false;
+        }
         let desired =
             desired_instances(state, &live.egress_networks(), &live.port_gated_networks());
         let desired = with_container_routers(desired, state, &live);

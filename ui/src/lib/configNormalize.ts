@@ -49,7 +49,7 @@ export function normalizeConfig(cfg: ClusterConfig): ClusterConfig {
       through_proxy: cfg.web.through_proxy ?? true,
       backend_port: cfg.web.backend_port ?? 8444,
     },
-    failover: { ...cfg.failover, stop_grace: cfg.failover.stop_grace ?? '30s', shutdown_push_timeout: cfg.failover.shutdown_push_timeout ?? '15m' },
+    failover: { ...cfg.failover, stop_grace: cfg.failover.stop_grace ?? '30s', shutdown_push_timeout: cfg.failover.shutdown_push_timeout ?? '15m', move_crash_looping: cfg.failover.move_crash_looping ?? false },
     networks: mapValues(cfg.networks, (net) => ({
       ...net,
       subnet: nullable(net.subnet),

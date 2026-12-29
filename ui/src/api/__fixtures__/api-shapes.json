@@ -831,6 +831,7 @@
     },
     "failover": {
       "fence_timeout": "15s",
+      "move_crash_looping": false,
       "node_timeout": "1m",
       "probe_interval": "5s",
       "shutdown_push_timeout": "15m",

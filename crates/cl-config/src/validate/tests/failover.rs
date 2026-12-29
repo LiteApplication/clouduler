@@ -10,6 +10,7 @@ fn a_fence_that_may_outlast_node_timeout_is_warned_about() {
         probe_interval: Duration::from_secs(5),
         stop_grace: Duration::from_secs(grace),
         shutdown_push_timeout: Duration::from_secs(900),
+        move_crash_looping: false,
     };
     assert!(f(30, 60, 30).fence_margin_warning().is_some());
     assert!(f(29, 60, 30).fence_margin_warning().is_none());

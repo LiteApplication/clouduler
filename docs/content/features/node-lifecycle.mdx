@@ -128,11 +128,15 @@ It skips instances pinned to a node, global services, instances in a colocate gr
 
 ## Crash-loop rescheduling
 
-An instance restarted 3 times within 120 seconds on one node is a crash loop. Instead of restarting forever, Clouduler moves it to the least-loaded eligible node it has not been moved away from in the last 30 minutes, through the same move pipeline. Log: `instance keeps restarting here, moving it to another node`. Restarts caused by an operator restarting docker on the node are ignored.
+An instance restarted 3 times within 120 seconds on one node is a crash loop. By default it stays on its node and restarts with a delay that starts at 30 seconds, doubles, and caps at 10 minutes (`keeps restarting here, restarting in place (failover.move_crash_looping is off)`).
 
-If it cannot be moved (pinned, global, in a colocate group, or every node already tried), it restarts in place with a delay that starts at 30 seconds, doubles, and caps at 10 minutes (`keeps restarting here but cannot be safely moved (pinned, global, or colocated), restarting in place`). Redeploying with a changed spec gives every node another try.
+To have it moved instead, set `failover.move_crash_looping: true`, or turn on **Move containers that keep crashing to another node** under the failover advanced settings. The change is live. Clouduler then moves it to the least-loaded eligible node it has not been moved away from in the last 30 minutes, through the same move pipeline. Log: `instance keeps restarting here, moving it to another node`. Restarts caused by an operator restarting docker on the node are ignored.
+
+If it cannot be moved (pinned, global, in a colocate group, or every node already tried), it restarts in place with the same growing delay (`keeps restarting here but cannot be safely moved (pinned, global, or colocated), restarting in place`). Redeploying with a changed spec gives every node another try.
 
 The move also waits while the network is suspect. Each node keeps a rolling history of its own probes of its peers (see [Who can reach whom](#who-can-reach-whom)). If any of this node's links is **flapping**, the instance restarts in place (`keeps restarting here, but this node's links to its peers are flapping, restarting in place`), because the crash may be a network fault and a move would start a drive sync over the same links. A peer whose link from this node is flapping or down is never picked as the target. This reads only the history of the node the instance is running on; a peer that is down is not a reason to hold the move back.
+
+Moving can work around an image built for the wrong CPU architecture (`exec format error`), if it lands on a node that matches. It is not a solution: the container can still be placed on a node that cannot run it. Use an image built for every architecture in the cluster, or pin the service to a matching node.
 
 A crash loop caused by a too-small memory limit does not get fixed by moving; the same limit applies everywhere. Raise the limit.
 
