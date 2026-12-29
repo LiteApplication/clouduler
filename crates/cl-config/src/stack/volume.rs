@@ -23,6 +23,13 @@ pub struct VolumeMount {
     /// Fill the volume from the image's content at `target`. Only on a drive
     /// volume that is not read-only.
     pub seed: Option<VolumeSeed>,
+    /// Owner user id the volume's root is given before each start. Drive
+    /// volumes only, as are `gid` and `mode`; a tmpfs has its own in `tmpfs`.
+    pub uid: Option<u32>,
+    /// Owner group id of the volume's root.
+    pub gid: Option<u32>,
+    /// Permission bits of the volume's root.
+    pub mode: Option<u32>,
 }
 
 /// When a drive volume is filled from the content of the image directory it is
@@ -81,7 +88,7 @@ impl<'de> Deserialize<'de> for OctalMode {
         let digits = digits.trim();
         if digits.starts_with("0x") || digits.starts_with("0X") {
             return Err(serde::de::Error::custom(format!(
-                "tmpfs mode `{digits}` is hex, write octal digits such as 1777 or 0755"
+                "mode `{digits}` is hex, write octal digits such as 1777 or 0755"
             )));
         }
         let digits = digits.strip_prefix("0o").unwrap_or(digits);
@@ -92,12 +99,12 @@ impl<'de> Deserialize<'de> for OctalMode {
                 ""
             };
             serde::de::Error::custom(format!(
-                "tmpfs mode `{digits}` is not an octal number such as 1777 or 0755{hint}"
+                "mode `{digits}` is not an octal number such as 1777 or 0755{hint}"
             ))
         })?;
         if bits > 0o7777 {
             return Err(serde::de::Error::custom(format!(
-                "tmpfs mode `{digits}` is out of range, the most it can be is 7777"
+                "mode `{digits}` is out of range, the most it can be is 7777"
             )));
         }
         Ok(OctalMode(bits))
@@ -125,6 +132,12 @@ struct LongVolume {
     tmpfs: Option<RawTmpfsOptions>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     seed: Option<VolumeSeed>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    uid: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    gid: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    mode: Option<OctalMode>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
@@ -153,7 +166,12 @@ impl TryFrom<RawVolume> for VolumeMount {
                             .to_string(),
                     );
                 }
+                let owned = long.uid.is_some() || long.gid.is_some() || long.mode.is_some();
                 if long.kind.as_deref() == Some("tmpfs") {
+                    if owned {
+                        return Err("a tmpfs volume takes uid, gid and mode under its tmpfs key"
+                            .to_string());
+                    }
                     if long.source.is_some() {
                         return Err(
                             "a tmpfs volume cannot have a source, it has no backing drive"
@@ -177,10 +195,18 @@ impl TryFrom<RawVolume> for VolumeMount {
                             }
                         })),
                         seed: None,
+                        uid: None,
+                        gid: None,
+                        mode: None,
                     });
                 }
                 match long.source {
                     None => {
+                        if owned {
+                            return Err(
+                                "uid, gid and mode need a drive volume as the source".to_string()
+                            );
+                        }
                         if long.seed.is_some() {
                             return Err(
                                 "seed needs a drive volume as the source, an anonymous volume has nothing to fill"
@@ -194,10 +220,19 @@ impl TryFrom<RawVolume> for VolumeMount {
                             read_only: long.read_only,
                             tmpfs: None,
                             seed: None,
+                            uid: None,
+                            gid: None,
+                            mode: None,
                         })
                     }
                     Some(source) => {
                         let (drive, volume) = split_source(&source)?;
+                        if owned && long.read_only {
+                            return Err(
+                                "uid, gid and mode change the volume, so it cannot be read_only"
+                                    .to_string(),
+                            );
+                        }
                         if long.seed.is_some() {
                             if long.read_only {
                                 return Err(
@@ -217,6 +252,9 @@ impl TryFrom<RawVolume> for VolumeMount {
                             read_only: long.read_only,
                             tmpfs: None,
                             seed: long.seed,
+                            uid: long.uid,
+                            gid: long.gid,
+                            mode: long.mode.map(|m| m.0),
                         })
                     }
                 }
@@ -243,16 +281,23 @@ impl From<VolumeMount> for RawVolume {
                     gid: tmpfs.gid,
                 }),
                 seed: None,
+                uid: None,
+                gid: None,
+                mode: None,
             });
         }
-        if let (Some(d), Some(vol), Some(seed)) = (&v.drive, &v.volume, v.seed) {
+        let long_only = v.seed.is_some() || v.uid.is_some() || v.gid.is_some() || v.mode.is_some();
+        if let (Some(d), Some(vol), true) = (&v.drive, &v.volume, long_only) {
             return RawVolume::Long(LongVolume {
                 kind: Some("volume".to_string()),
                 source: Some(format!("{d}/{vol}")),
                 target: target.to_string(),
                 read_only: v.read_only,
                 tmpfs: None,
-                seed: Some(seed),
+                seed: v.seed,
+                uid: v.uid,
+                gid: v.gid,
+                mode: v.mode.map(OctalMode),
             });
         }
         match (&v.drive, &v.volume) {
@@ -269,6 +314,9 @@ impl From<VolumeMount> for RawVolume {
                 read_only: v.read_only,
                 tmpfs: None,
                 seed: None,
+                uid: None,
+                gid: None,
+                mode: None,
             }),
         }
     }
@@ -315,6 +363,9 @@ fn parse_short(raw: &str) -> Result<VolumeMount, String> {
             read_only: false,
             tmpfs: None,
             seed: None,
+            uid: None,
+            gid: None,
+            mode: None,
         }),
         [source, target] => {
             if source.starts_with('/') {
@@ -330,6 +381,9 @@ fn parse_short(raw: &str) -> Result<VolumeMount, String> {
                 read_only: false,
                 tmpfs: None,
                 seed: None,
+                uid: None,
+                gid: None,
+                mode: None,
             })
         }
         [source, target, mode] => {
@@ -355,6 +409,9 @@ fn parse_short(raw: &str) -> Result<VolumeMount, String> {
                 read_only,
                 tmpfs: None,
                 seed: None,
+                uid: None,
+                gid: None,
+                mode: None,
             })
         }
         _ => Err(format!("invalid volume syntax \"{raw}\"")),
@@ -568,5 +625,41 @@ mod tests {
         .unwrap();
         assert_eq!(v.drive.as_deref(), Some("fast"));
         assert!(v.read_only);
+    }
+
+    #[test]
+    fn ownership_parses_and_round_trips_in_the_long_form() {
+        let v: VolumeMount = serde_yaml::from_str(
+            "{ type: volume, source: fast/db, target: /db, uid: 999, gid: 998, mode: \"0700\" }",
+        )
+        .unwrap();
+        assert_eq!((v.uid, v.gid, v.mode), (Some(999), Some(998), Some(0o700)));
+        let yaml = serde_yaml::to_string(&v).unwrap();
+        assert_eq!(
+            serde_yaml::from_str::<VolumeMount>(&yaml).unwrap(),
+            v,
+            "{yaml}"
+        );
+    }
+
+    #[test]
+    fn ownership_is_refused_where_it_cannot_apply() {
+        for (yaml, why) in [
+            ("{ target: /db, uid: 999 }", "need a drive volume"),
+            (
+                "{ type: volume, source: fast/db, target: /db, read_only: true, gid: 999 }",
+                "cannot be read_only",
+            ),
+            (
+                "{ type: tmpfs, target: /db, mode: 700 }",
+                "under its tmpfs key",
+            ),
+        ] {
+            let err = serde_yaml::from_str::<RawVolume>(yaml)
+                .map_err(|e| e.to_string())
+                .and_then(VolumeMount::try_from)
+                .unwrap_err();
+            assert!(err.contains(why), "{yaml}: {err}");
+        }
     }
 }

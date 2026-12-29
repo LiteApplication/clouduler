@@ -276,6 +276,31 @@ impl StackFile {
         Ok(())
     }
 
+    /// A volume has one root, so two mounts of it cannot ask for different
+    /// owners or modes: each start would undo the other's.
+    pub(super) fn validate_volume_ownership(&self) -> Result<()> {
+        let mut wanted = BTreeMap::new();
+        for (name, svc) in &self.services {
+            for v in &svc.volumes {
+                for (key, value) in [("uid", v.uid), ("gid", v.gid), ("mode", v.mode)] {
+                    let Some(value) = value else { continue };
+                    let slot = (v.drive.as_deref(), v.volume.as_deref(), key);
+                    if *wanted.entry(slot).or_insert(value) != value {
+                        return Err(ConfigError::invalid(
+                            format!("services.{name}.volumes"),
+                            format!(
+                                "{key} of {}/{} differs from another mount of the same volume",
+                                v.drive.as_deref().unwrap_or_default(),
+                                v.volume.as_deref().unwrap_or_default()
+                            ),
+                        ));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn validate_colocate(&self) -> Result<()> {
         for (name, svc) in &self.services {
             let Some(ext) = &svc.x_clouduler else {

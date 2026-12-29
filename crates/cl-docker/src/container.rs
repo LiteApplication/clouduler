@@ -164,6 +164,8 @@ pub struct ContainerSpec {
     pub mounts: Vec<BindMount>,
     /// Drive volumes to fill from the image before the container is created.
     pub seeds: Vec<crate::seed::VolumeSeed>,
+    /// Drive volume roots whose owner or mode is set before each start.
+    pub ownership: Vec<crate::ownership::VolumeOwnership>,
     pub tmpfs: Vec<TmpfsMount>,
     /// Makes the container's root filesystem read-only.
     pub read_only: bool,

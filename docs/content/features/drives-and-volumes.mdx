@@ -115,6 +115,25 @@ services:
 
 Owners and modes are kept, and the volume's root takes the directory's owner and mode. The copy runs on the node that is about to start the container, before it starts. A `.clouduler-seed.json` file in the volume root records what was copied, so replication, failover and migration carry it along and the next node does not copy again. An interrupted copy is redone on the next start. When several services mount the volume, only the one that seeded it refreshes it. If the image directory is a symlink, the link is followed. A `seed` needs a read-write mount of a volume of its own, not the whole drive.
 
+## Owner and permissions
+
+Set `uid`, `gid` or `mode` in the long syntax when an image runs as a user that cannot write to a fresh volume:
+
+```yaml
+services:
+  db:
+    image: postgres:17
+    volumes:
+      - type: volume
+        source: fast/db
+        target: /var/lib/postgresql/data
+        uid: 999
+        gid: 999
+        mode: "0700"
+```
+
+The node sets them on the volume's root each time Clouduler creates, starts or recreates the container, after any `seed`, and creates the directory if it is missing. Files inside the volume keep their own owner and mode. A restart done by Docker itself, under the service's restart policy, does not set them again. If they cannot be set, the container is not started.
+
 ## Look at drives and volumes
 
 <UiCli>

@@ -32,6 +32,7 @@ mod handle;
 mod image;
 mod logs;
 mod network;
+mod ownership;
 mod seed;
 
 pub use action::LABEL_ACTION_HOLD;
@@ -49,4 +50,5 @@ pub use handle::DockerHandle;
 pub use image::{ImageRef, LocalImage, RegistryCredentials, DOCKER_HUB};
 pub use logs::{LogLine, LogOptions, LogStream, Tail};
 pub use network::NetworkSpec;
+pub use ownership::{apply_volume_ownership, VolumeOwnership};
 pub use seed::{SeedMode, VolumeSeed, SEED_MARKER};

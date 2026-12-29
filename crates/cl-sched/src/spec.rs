@@ -125,6 +125,7 @@ pub fn build(
     // filesystem, say) would initialise empty and look healthy.
     let mut mounts: Vec<BindMount> = Vec::new();
     let mut seeds: Vec<cl_docker::VolumeSeed> = Vec::new();
+    let mut ownership: Vec<cl_docker::VolumeOwnership> = Vec::new();
     for v in &service.volumes {
         // A volume binds to the node's local directory for its drive.
         // Anonymous mounts name no drive, so there is nothing to bind.
@@ -146,6 +147,14 @@ pub fn build(
             container_path: v.target.display().to_string(),
             read_only: v.read_only,
         });
+        if v.uid.is_some() || v.gid.is_some() || v.mode.is_some() {
+            ownership.push(cl_docker::VolumeOwnership {
+                host_path: host_path.display().to_string(),
+                uid: v.uid,
+                gid: v.gid,
+                mode: v.mode,
+            });
+        }
         if let Some(seed) = v.seed {
             seeds.push(cl_docker::VolumeSeed {
                 host_path: host_path.display().to_string(),
@@ -242,6 +251,7 @@ pub fn build(
         labels,
         mounts,
         seeds,
+        ownership,
         tmpfs,
         read_only: service.read_only,
         ports: service.ports.iter().flat_map(port_mappings).collect(),

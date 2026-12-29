@@ -603,6 +603,13 @@ impl Reconciler {
         }
     }
 
+    /// Seeds, then sets ownership, so the stack's values win over the image's.
+    async fn prepare_volumes(&self, id: &InstanceId, spec: &ContainerSpec) -> Result<()> {
+        self.seed_volumes(id, spec).await?;
+        cl_docker::apply_volume_ownership(&spec.ownership)?;
+        Ok(())
+    }
+
     /// Fill the spec's seeded volumes from its image, before the container that mounts them exists.
     async fn seed_volumes(&self, id: &InstanceId, spec: &ContainerSpec) -> Result<()> {
         if spec.seeds.is_empty() {
@@ -643,7 +650,7 @@ impl Reconciler {
                     info!(instance = %id, "down for a move, not creating");
                     return Ok(());
                 };
-                self.seed_volumes(id, &target.spec).await?;
+                self.prepare_volumes(id, &target.spec).await?;
                 info!(instance = %id, "creating");
                 let container_id = self.create_container(id, &target.spec).await?;
                 if let Some(egress) = &target.spec.egress_network {
@@ -663,6 +670,9 @@ impl Reconciler {
                     return Ok(());
                 };
                 info!(instance = %id, "starting");
+                if let Some(target) = target {
+                    cl_docker::apply_volume_ownership(&target.spec.ownership)?;
+                }
                 if let Err(e) = self.docker.start(&name).await {
                     if let (true, Some(target)) = (is_stale_network_error(&e), target) {
                         warn!(instance = %id, error = %e, "container's network no longer exists, recreating");
@@ -744,7 +754,7 @@ impl Reconciler {
         self.docker.remove(name, true).await.ok();
 
         self.report(id, UpdatePhase::Starting, None).await;
-        self.seed_volumes(id, &target.spec).await?;
+        self.prepare_volumes(id, &target.spec).await?;
         let container_id = self.create_container(id, &target.spec).await?;
         if let Some(egress) = &target.spec.egress_network {
             self.docker

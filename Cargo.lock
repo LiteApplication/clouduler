@@ -987,6 +987,7 @@ dependencies = [
  "bytes",
  "futures",
  "ipnet",
+ "nix",
  "serde_json",
  "tar",
  "tempfile",

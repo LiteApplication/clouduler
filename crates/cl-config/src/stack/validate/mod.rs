@@ -26,6 +26,7 @@ impl StackFile {
         self.validate_stop_grace_periods()?;
         self.validate_colocate()?;
         self.validate_sync_hooks()?;
+        self.validate_volume_ownership()?;
         if let Some(defaults) = &self.x_clouduler {
             defaults.validate_presentation()?;
         }
