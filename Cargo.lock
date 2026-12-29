@@ -1185,7 +1185,7 @@ dependencies = [
 
 [[package]]
 name = "cl-sched"
-version = "0.30.2"
+version = "0.31.2"
 dependencies = [
  "cl-config",
  "cl-docker",
@@ -1300,7 +1300,7 @@ checksum = "1c133bc6a41be0d194c306b5506d15e6feeea7b1d6604bd3f8310dfb2ca96486"
 
 [[package]]
 name = "clouduler"
-version = "0.31.1"
+version = "0.31.2"
 dependencies = [
  "anyhow",
  "cl-api",
