@@ -153,6 +153,19 @@ pub(crate) async fn drive(
                 c.labels.get(cl_docker::LABEL_INSTANCE).map(String::as_str) == Some(&id.to_string())
             })
             .cloned();
+        // The listing carries no exit code, so an ended run's container is inspected.
+        let found = match found {
+            Some(c) if run.is_some() && !c.running => match docker.inspect(&name).await {
+                Ok(full) => full,
+                Err(e) => {
+                    warn!(instance = %id, error = %e, "could not inspect the job container");
+                    // Out of both lists, the diff leaves it alone until the next pass.
+                    actual.retain(|a| a.id != c.id);
+                    continue;
+                }
+            },
+            other => other,
+        };
         let step_error = step_errors.read().await.get(&id).cloned();
         let step = decide(run, found.as_ref(), step_error.as_deref(), &schedule, now);
         debug!(instance = %id, ?step, "job step");
