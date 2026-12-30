@@ -24,6 +24,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::{IpAddr, Ipv6Addr};
+use std::ops::RangeInclusive;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -274,7 +275,10 @@ pub fn start(
                 }
             }
 
-            if let Err(e) = ensure_overlay_snat(&cfg, &node_name).await {
+            let marked = cluster
+                .read(|state| crate::proxy::marked_overlays(&cfg, state))
+                .await;
+            if let Err(e) = ensure_overlay_snat(&cfg, &node_name, &marked).await {
                 warn!(error = %e, "cannot apply the overlay source NAT towards the other nodes");
             }
 
@@ -614,7 +618,11 @@ fn remove_wan_chain_v6() -> std::result::Result<(), cl_net::NetError> {
 /// Keeps an overlay container able to reach the other nodes' addresses on
 /// the cluster network, where each node's reverse proxy answers. See
 /// `cl_firewall::egress::overlay_snat_plan` for why this needs a source NAT.
-async fn ensure_overlay_snat(cfg: &ClusterConfig, node_name: &str) -> Result<()> {
+async fn ensure_overlay_snat(
+    cfg: &ClusterConfig,
+    node_name: &str,
+    marked: &[(ipnet::Ipv4Net, RangeInclusive<u16>)],
+) -> Result<()> {
     let others: Vec<std::net::Ipv4Addr> = cfg
         .nodes
         .iter()
@@ -631,7 +639,7 @@ async fn ensure_overlay_snat(cfg: &ClusterConfig, node_name: &str) -> Result<()>
     } else {
         Vec::new()
     };
-    let plan = overlay_snat_plan(overlay_pool(), &others, &proxy_ports);
+    let plan = overlay_snat_plan(overlay_pool(), &others, &proxy_ports, marked);
     tokio::task::spawn_blocking(move || apply_plan(&plan))
         .await
         .context("iptables task panicked")?
@@ -1289,6 +1297,7 @@ mod tests {
                 open_ports: Vec::new(),
                 proxy: false,
                 shortcut: Default::default(),
+                login_bypass: Default::default(),
                 container: None,
             },
         );
@@ -1305,6 +1314,7 @@ mod tests {
                 open_ports: Vec::new(),
                 proxy: false,
                 shortcut: Default::default(),
+                login_bypass: Default::default(),
                 container: None,
             },
         );

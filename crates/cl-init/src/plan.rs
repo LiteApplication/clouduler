@@ -107,6 +107,7 @@ pub fn new_cluster(plan: &ClusterPlan) -> Result<ClusterConfig> {
         open_ports: Vec::new(),
         proxy: false,
         shortcut: Default::default(),
+        login_bypass: Default::default(),
         container: None,
         domain: plan.internal_domain.clone(),
     };

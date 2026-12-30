@@ -29,7 +29,7 @@ pub use acme::{
     renewal_tick, run_renewal_loop, AcmeConfig, IssuedCertificate, RenewalLoop, ZoneResolver,
     DEFAULT_PROPAGATION_TIMEOUT, LETS_ENCRYPT_STAGING_URL, RENEWAL_WINDOW,
 };
-pub use allow::{Denied, HostAllow, PeerPolicies, StackPolicy};
+pub use allow::{Caller, Denied, HostAllow, PeerPolicies, Sources, StackPolicy};
 pub use ari::RenewalSchedule;
 pub use auth_gate::AuthGate;
 pub use certs::{ensure_crypto_provider, parse_certified_key, CertResolver, CertStore};

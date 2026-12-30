@@ -121,6 +121,7 @@ pub(crate) async fn harness() -> Harness {
                 open_ports: Vec::new(),
                 proxy: false,
                 shortcut: Default::default(),
+                login_bypass: Default::default(),
                 container: None,
             },
         )]),

@@ -425,12 +425,16 @@ async fn move_managed_allocations(state: &AppState, old: &str, new: &str) -> Res
     Ok(())
 }
 
+/// Every place a network names another one: `access` and the per link maps.
 fn rename_in_access(config: &mut cl_config::ClusterConfig, old: &str, new: &str) {
     for net in config.networks.values_mut() {
-        let Some(access) = net.access.as_mut() else {
-            continue;
-        };
-        for allowed in access.iter_mut() {
+        if let Some(on) = net.shortcut.remove(old) {
+            net.shortcut.insert(new.to_string(), on);
+        }
+        if let Some(bypass) = net.login_bypass.remove(old) {
+            net.login_bypass.insert(new.to_string(), bypass);
+        }
+        for allowed in net.access.iter_mut().flatten() {
             if allowed == old {
                 *allowed = new.to_string();
             }
@@ -805,6 +809,20 @@ networks:
             config.networks["tailnet"].access.clone().unwrap(),
             vec!["home".to_string()]
         );
+    }
+
+    #[test]
+    fn renaming_a_network_rewrites_the_per_link_maps() {
+        let mut config =
+            cl_config::ClusterConfig::parse(include_str!("../../../../examples/cluster.yaml"))
+                .expect("example parses");
+        let net = config.networks.get_mut("tailnet").unwrap();
+        net.shortcut.insert("lan".into(), false);
+        net.login_bypass.insert("lan".into(), Default::default());
+        rename_in_access(&mut config, "lan", "home");
+        let net = &config.networks["tailnet"];
+        assert_eq!(net.shortcut.keys().collect::<Vec<_>>(), ["home"]);
+        assert_eq!(net.login_bypass.keys().collect::<Vec<_>>(), ["home"]);
     }
 
     /// Re-serializing after a rename must not pad the file with default values.

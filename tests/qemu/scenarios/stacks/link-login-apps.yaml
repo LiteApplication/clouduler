@@ -1,0 +1,14 @@
+# A caller on a second network, whose link to wan keeps the default.
+version: "3.8"
+
+networks:
+  apps: {}
+
+services:
+  other:
+    image: alpine:3.20
+    restart: always
+    networks: [apps]
+    x-clouduler:
+      node: n2
+    command: ["sh", "-c", "while true; do sleep 5; done"]

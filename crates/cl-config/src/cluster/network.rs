@@ -4,6 +4,7 @@ use ipnet::{IpNet, Ipv4Net};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::{IpAddr, Ipv4Addr};
+use std::ops::RangeInclusive;
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
@@ -102,7 +103,43 @@ pub struct Network {
     // which is exported to the UI bindings and may only change in a minor release.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub shortcut: BTreeMap<String, bool>,
+    /// Per link (this network as the client side, the key as a network listed
+    /// in `access`): who skips the login of `authenticated` routes on the
+    /// target. A missing key means containers do and other clients do not.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub login_bypass: BTreeMap<String, LoginBypass>,
 }
+
+/// Who skips the login of `authenticated` routes over one link.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
+#[serde(deny_unknown_fields)]
+pub struct LoginBypass {
+    /// Containers of stacks on the source network.
+    #[serde(default = "default_true_bool")]
+    pub containers: bool,
+    /// Every other client on the source network.
+    #[serde(default)]
+    pub others: bool,
+}
+
+impl Default for LoginBypass {
+    fn default() -> Self {
+        Self {
+            containers: true,
+            others: false,
+        }
+    }
+}
+
+/// Source ports marking a node's connections for containers that must not be
+/// taken for trusted ones: one slice of `MARK_PORT_SLICE` ports per network,
+/// from here. Below the usual ephemeral range, so nothing lands there by
+/// chance.
+pub const MARK_PORT_BASE: u16 = 20000;
+pub const MARK_PORT_SLICE: u16 = 1000;
+/// Networks that can switch the container bypass off.
+pub const MAX_MARKED_NETWORKS: usize = 10;
 
 /// One port a managed network exposes on the address of the node holding the
 /// container of `stack`/`service`.
@@ -307,6 +344,30 @@ impl ClusterConfig {
             })
             .map(|(name, _)| name.as_str())
             .or_else(|| self.container_client_network(ip).map(|(name, _)| name))
+    }
+
+    /// The login bypass of the link from network `from` to network `to`.
+    pub fn login_bypass(&self, from: &str, to: &str) -> LoginBypass {
+        self.networks
+            .get(from)
+            .and_then(|n| n.login_bypass.get(to))
+            .copied()
+            .unwrap_or_default()
+    }
+
+    /// Networks with a link whose containers must log in, each with the source
+    /// ports its containers reach another node's proxy from. Every node derives
+    /// the same assignment from the config.
+    pub fn marked_networks(&self) -> impl Iterator<Item = (&str, RangeInclusive<u16>)> {
+        self.networks
+            .iter()
+            .filter(|(_, net)| net.login_bypass.values().any(|b| !b.containers))
+            .take(MAX_MARKED_NETWORKS)
+            .zip(0u16..)
+            .map(|((name, _), i)| {
+                let first = MARK_PORT_BASE + i * MARK_PORT_SLICE;
+                (name.as_str(), first..=first + (MARK_PORT_SLICE - 1))
+            })
     }
 
     /// The container network whose routed range holds `ip`, for one that

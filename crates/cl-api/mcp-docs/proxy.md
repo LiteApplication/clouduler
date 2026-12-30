@@ -231,7 +231,7 @@ proxy:
     middlewares:
       - authenticated:               # bare `authenticated` = any user of the provider
           groups: [family, admins]   # at least one of these
-          allow_internal: true       # default: containers skip the login
+          allow_internal: true       # default: containers skip the login, unless their network link says otherwise
 ```
 
 This is a separate identity provider client and group namespace from
@@ -291,6 +291,14 @@ The proxy strips its cookies before forwarding, so backends never see them.
 the real TCP peer, which must be in a container overlay or nat subnet, or be a
 node's address on the cluster network. Set `allow_internal: false` to require a login from
 them too. Caveat: a host process on a node counts as internal.
+
+**Per network link.** `networks.<src>.login_bypass.<dst>: { containers, others }` in
+the cluster config (`<dst>` must be in `<src>.access`) decides who calling from
+`<src>` skips the login of routes on `<dst>`: containers of stacks on `<src>`
+(default true) and any other client with an address on `<src>` (default false).
+`allow_internal: false` on the route asks both. Private and container networks
+only, not managed ones. Across nodes a container is recognised by the source port
+range (20000-29999) its node sends it from.
 
 ### CORS
 

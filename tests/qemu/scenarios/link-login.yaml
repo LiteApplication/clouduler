@@ -1,0 +1,42 @@
+# Who skips a route's login is set per link. Containers on the cluster network are told to
+# log in, on their own node (seen by their overlay address) and on another one (seen only as
+# their node, told apart by the source port it gives them). Containers on a second network
+# keep the default and go through.
+name: link-login
+description: login_bypass on a link, seen from the same node and from another one.
+
+cluster_network:
+  access: [wan]
+  login_bypass: { wan: { containers: false } }
+
+networks:
+  apps: { type: private, subnet: 192.168.60.0/24, access: [wan, cluster] }
+
+proxy:
+  auth: { host: login, networks: [wan], issuer: "https://idp.invalid", client_id: qemu }
+
+guest_probe: exec-probe.sh
+# The cli validates a stack against its own copy of the config.
+cli_sees_addresses: true
+
+nodes:
+  - { name: n1, role: manager, ip: 10.10.0.1, addresses: { apps: 192.168.60.1 } }
+  - { name: n2, role: manager, ip: 10.10.0.2, addresses: { apps: 192.168.60.2 } }
+  - { name: n3, role: manager, ip: 10.10.0.3, addresses: { apps: 192.168.60.3 } }
+
+steps:
+  - wait_quorum: { timeout: 40 }
+  - deploy_stack: { file: stacks/link-login.yaml, name: link }
+  - deploy_stack: { file: stacks/link-login-apps.yaml, name: apps }
+  - wait_running: { stack: link, service: web, timeout: 150 }
+  - wait_running: { stack: link, service: near, timeout: 150 }
+  - wait_running: { stack: link, service: far, timeout: 150 }
+  - wait_running: { stack: apps, service: other, timeout: 150 }
+  - assert_exec: { node: n2, cmd: "iptables -t nat -S CLDR-OVL-SNAT", matches: "to-ports 20000-20999", timeout: 90 }
+
+  # The default link, across nodes: in without a login. This also shows the route is up.
+  - assert_exec: { node: n2, cmd: "cx apps_other_0 wget -S -T 3 -O - --header 'Host: web.wan.test' http://10.10.0.1/ 2>&1", matches: "Welcome to nginx", timeout: 90 }
+
+  # The link with the bypass off, from the proxy's own node and from another.
+  - assert_exec: { node: n1, cmd: "cx link_near_0 wget -S -T 3 -O - --header 'Host: web.wan.test' http://10.10.0.1/ 2>&1", matches: "HTTP/1.1 (302|401)", absent: "Welcome to nginx", timeout: 60 }
+  - assert_exec: { node: n2, cmd: "cx link_far_0 wget -S -T 3 -O - --header 'Host: web.wan.test' http://10.10.0.1/ 2>&1", matches: "HTTP/1.1 (302|401)", absent: "Welcome to nginx", timeout: 60 }

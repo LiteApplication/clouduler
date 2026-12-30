@@ -81,6 +81,26 @@ describe('network access graph', () => {
     expect('access' in latest.networks.lan).toBe(false);
   });
 
+  it('sets who skips login on a link, and forgets it with the link', () => {
+    const initial = {
+      ...base,
+      networks: { ...base.networks, lan: { ...base.networks.lan, access: ['tun'] } },
+    } as unknown as ClusterConfig;
+    render(<Harness initial={initial} />);
+    fireEvent.click(screen.getByTestId('edge-lan-tun'));
+    const containers = () => screen.getByRole('switch', { name: 'Containers skip login' });
+    expect(containers().getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(containers());
+    fireEvent.click(screen.getByRole('switch', { name: 'Other requests skip login' }));
+    expect(latest.networks.lan.login_bypass).toEqual({ tun: { containers: false, others: true } });
+    fireEvent.click(containers());
+    fireEvent.click(screen.getByRole('switch', { name: 'Other requests skip login' }));
+    expect('login_bypass' in latest.networks.lan).toBe(false);
+    fireEvent.click(containers());
+    fireEvent.click(screen.getByRole('button', { name: 'Delete link' }));
+    expect('login_bypass' in latest.networks.lan).toBe(false);
+  });
+
   it('drops the links to a removed network', () => {
     const initial = {
       ...base,

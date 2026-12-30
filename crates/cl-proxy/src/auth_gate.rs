@@ -67,8 +67,22 @@ use sha2::{Digest, Sha256};
 use tokio::sync::RwLock;
 use tracing::warn;
 
+use crate::allow::Caller;
 use crate::route::RouteTable;
 use crate::server::{empty_body, text_body, ProxyBody};
+
+/// Whether `caller` skips the login of a route on network `to`, by the setting
+/// of the link from its own network. A container whose network cannot be told,
+/// and one with no link to `to`, skips it; other clients do not.
+fn skips_login(cfg: &ClusterConfig, caller: &Caller, peer: IpAddr, to: &str) -> bool {
+    match caller {
+        Caller::Internal(Some(from)) => cfg.login_bypass(from, to).containers,
+        Caller::Internal(None) => true,
+        Caller::Outside => cfg
+            .client_network(peer)
+            .is_some_and(|from| cfg.login_bypass(from, to).others),
+    }
+}
 
 /// Reserved name of the sealed cluster secret holding the proxy login's OIDC
 /// client secret. Distinct from the dashboard's `_clouduler_oidc_client_secret`.
@@ -484,14 +498,14 @@ impl AuthGate {
     // ---- the middleware ----
 
     /// Decide what a request to an `authenticated` route should get.
-    /// `internal` says the TCP peer is a container or node of this cluster.
+    /// `caller` says what the TCP peer is, for the logins that may be skipped.
     pub async fn evaluate(
         &self,
         req: &Request<Incoming>,
         scheme: &str,
         policy: &Authenticated,
         network: Option<&str>,
-        internal: bool,
+        caller: &Caller,
         peer: IpAddr,
     ) -> GateOutcome {
         let Some(portal) = network.and_then(|n| self.portal_for_network(n)) else {
@@ -503,7 +517,7 @@ impl AuthGate {
         let Portal {
             auth: settings,
             fqdn: portal,
-            ..
+            network: portal_network,
         } = portal;
         let Some(host) = req.headers().get(HOST).and_then(|v| v.to_str().ok()) else {
             return GateOutcome::Respond(status_response(
@@ -522,7 +536,9 @@ impl AuthGate {
                 urlencode(&format!("{scheme}://{host}/"))
             )));
         }
-        if policy.allow_internal && internal {
+        if policy.allow_internal
+            && skips_login(&self.config_rx.borrow(), caller, peer, &portal_network)
+        {
             return GateOutcome::Allow(None);
         }
         let visitor =
@@ -1838,6 +1854,32 @@ fn groups_header(groups: &[String]) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_link_decides_who_skips_the_login() {
+        let cfg = ClusterConfig::parse(
+            r#"
+cluster: { name: t, network: lan }
+networks:
+  lan: { type: private, subnet: 192.168.1.0/24, access: [wan], login_bypass: { wan: { containers: false, others: true } } }
+  wan: { type: public }
+nodes:
+  n1: { id: 6d5a1c9e-2f0b-4c6a-9a43-0f6f0a1b2c3d, role: manager, network: { lan: 192.168.1.10 } }
+web: { network: lan, address: dashboard.example.com }
+"#,
+        )
+        .expect("valid config");
+        let lan: IpAddr = "192.168.1.50".parse().unwrap();
+        let on = |from: &str| Caller::Internal(Some(from.into()));
+        assert!(!skips_login(&cfg, &on("lan"), lan, "wan"));
+        assert!(skips_login(&cfg, &Caller::Outside, lan, "wan"));
+        // No link from lan to itself, and nothing known about the caller.
+        assert!(skips_login(&cfg, &on("lan"), lan, "lan"));
+        assert!(!skips_login(&cfg, &Caller::Outside, lan, "lan"));
+        assert!(skips_login(&cfg, &Caller::Internal(None), lan, "wan"));
+        let internet = "198.51.100.7".parse().unwrap();
+        assert!(!skips_login(&cfg, &Caller::Outside, internet, "wan"));
+    }
+
     #[test]
     fn a_group_name_with_a_comma_stays_one_entry() {
         let groups = vec!["admins".to_string(), "a,b".to_string(), "100%".to_string()];

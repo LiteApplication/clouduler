@@ -13,7 +13,8 @@
 //! only for a peer that is in one.
 
 use std::collections::{HashMap, HashSet};
-use std::net::IpAddr;
+use std::net::{IpAddr, SocketAddr};
+use std::ops::RangeInclusive;
 use std::sync::Arc;
 
 use arc_swap::ArcSwap;
@@ -128,6 +129,29 @@ pub struct PeerPolicies {
     /// Subnets container traffic comes from, and the nodes' own addresses.
     /// See `set_internal`.
     internal: ArcSwap<Vec<ipnet::IpNet>>,
+    /// See `set_sources`.
+    sources: ArcSwap<Sources>,
+}
+
+/// What tells which network's container an address inside the cluster is.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Sources {
+    /// Stack overlay subnet -> the network it is on, for a same node caller.
+    pub overlays: Vec<(ipnet::IpNet, String)>,
+    /// The nodes' own addresses, which another node's containers arrive from.
+    pub nodes: Vec<IpAddr>,
+    /// Source ports a node gives the connections of a network's containers.
+    pub marks: Vec<(RangeInclusive<u16>, String)>,
+}
+
+/// Who is on the other end of a connection, as far as a login is concerned.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Caller {
+    /// A container or node of this cluster, with the network it is on when that
+    /// can be told.
+    Internal(Option<String>),
+    /// Anything else.
+    Outside,
 }
 
 impl PeerPolicies {
@@ -154,6 +178,28 @@ impl PeerPolicies {
     pub fn is_internal(&self, peer: IpAddr) -> bool {
         let peer = peer.to_canonical();
         self.internal.load().iter().any(|n| n.contains(&peer))
+    }
+
+    pub fn set_sources(&self, sources: Sources) {
+        self.sources.store(Arc::new(sources));
+    }
+
+    pub fn caller(&self, peer: SocketAddr) -> Caller {
+        let ip = peer.ip().to_canonical();
+        let sources = self.sources.load();
+        let overlay = sources.overlays.iter().find(|(n, _)| n.contains(&ip));
+        let mark = || {
+            let from_node = sources.nodes.contains(&ip);
+            sources
+                .marks
+                .iter()
+                .find(|(ports, _)| from_node && ports.contains(&peer.port()))
+        };
+        match overlay.map(|(_, n)| n).or_else(|| mark().map(|(_, n)| n)) {
+            Some(network) => Caller::Internal(Some(network.clone())),
+            None if self.is_internal(ip) => Caller::Internal(None),
+            None => Caller::Outside,
+        }
     }
 
     /// Refuse `host` on a route published on `route_network` when the peer's
@@ -232,6 +278,27 @@ mod tests {
 
     fn peer(s: &str) -> IpAddr {
         s.parse().unwrap()
+    }
+
+    #[test]
+    fn a_caller_is_placed_by_its_overlay_or_by_a_nodes_source_port() {
+        let p = PeerPolicies::new();
+        p.set_internal(vec![
+            "10.244.1.0/24".parse().unwrap(),
+            "10.0.0.2/32".parse().unwrap(),
+        ]);
+        p.set_sources(Sources {
+            overlays: vec![("10.244.1.0/24".parse().unwrap(), "lan".into())],
+            nodes: vec!["10.0.0.2".parse().unwrap()],
+            marks: vec![(20000..=20999, "lan".into())],
+        });
+        let caller = |addr: &str| p.caller(addr.parse().unwrap());
+        let lan = Caller::Internal(Some("lan".into()));
+        assert_eq!(caller("10.244.1.5:40000"), lan);
+        assert_eq!(caller("10.0.0.2:20500"), lan);
+        assert_eq!(caller("10.0.0.2:40000"), Caller::Internal(None));
+        // The ports only mean something coming from a node.
+        assert_eq!(caller("10.0.0.9:20500"), Caller::Outside);
     }
 
     #[test]

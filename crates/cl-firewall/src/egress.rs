@@ -4,6 +4,7 @@
 
 use std::collections::BTreeSet;
 use std::net::{Ipv4Addr, Ipv6Addr};
+use std::ops::RangeInclusive;
 
 use cl_config::{Protocol, EGRESS_POOL_BASE, NAT_POOL_BASE};
 use ipnet::{Ipv4Net, Ipv6Net};
@@ -271,10 +272,15 @@ pub const OVERLAY_SNAT_CHAIN: &str = "CLDR-OVL-SNAT";
 ///
 /// A node's own address is never listed: it is delivered locally, before
 /// `POSTROUTING`.
+///
+/// `marked` are overlay subnets whose containers must not be taken for trusted
+/// ones on every route: their connections to a proxy leave from the given
+/// source ports, which is all the remote proxy can tell them apart by.
 pub fn overlay_snat_plan(
     pool: Ipv4Net,
     node_addrs: &[Ipv4Addr],
     proxy_ports: &[u16],
+    marked: &[(Ipv4Net, RangeInclusive<u16>)],
 ) -> IptablesPlan {
     let mut chain = ChainSpec::new("nat", OVERLAY_SNAT_CHAIN);
     let pool = pool.to_string();
@@ -287,6 +293,25 @@ pub fn overlay_snat_plan(
     for addr in node_addrs {
         let addr = format!("{addr}/32");
         if !ports.is_empty() {
+            // Ahead of the pool wide rule, which would keep their own port.
+            for (subnet, sources) in marked {
+                chain.push(&[
+                    "-s",
+                    &subnet.to_string(),
+                    "-d",
+                    &addr,
+                    "-p",
+                    "tcp",
+                    "-m",
+                    "multiport",
+                    "--dports",
+                    &ports,
+                    "-j",
+                    "MASQUERADE",
+                    "--to-ports",
+                    &format!("{}-{}", sources.start(), sources.end()),
+                ]);
+            }
             chain.push(&[
                 "-s",
                 &pool,
@@ -666,11 +691,28 @@ mod tests {
     }
 
     #[test]
+    fn marked_subnets_get_their_source_ports_ahead_of_the_pool_rule() {
+        let plan = overlay_snat_plan(
+            "10.244.0.0/16".parse().unwrap(),
+            &["100.64.0.1".parse().unwrap()],
+            &[443],
+            &[("10.244.3.0/24".parse().unwrap(), 20000..=20999)],
+        );
+        let rules = rules(&plan, OVERLAY_SNAT_CHAIN);
+        assert_eq!(
+            rules[0],
+            "-s 10.244.3.0/24 -d 100.64.0.1/32 -p tcp -m multiport --dports 443 -j MASQUERADE --to-ports 20000-20999"
+        );
+        assert!(rules[1].starts_with("-s 10.244.0.0/16"));
+    }
+
+    #[test]
     fn the_overlay_snat_only_masquerades_proxy_ports_and_pings_towards_the_listed_nodes() {
         let plan = overlay_snat_plan(
             "10.244.0.0/16".parse().unwrap(),
             &[Ipv4Addr::new(100, 64, 0, 1), Ipv4Addr::new(100, 64, 0, 2)],
             &[443, 80, 443],
+            &[],
         );
         let rules = rules(&plan, OVERLAY_SNAT_CHAIN);
         assert_eq!(
@@ -687,6 +729,7 @@ mod tests {
             "10.244.0.0/16".parse().unwrap(),
             &[Ipv4Addr::new(100, 64, 0, 1)],
             &[],
+            &[],
         );
         assert_eq!(
             self::rules(&no_proxy, OVERLAY_SNAT_CHAIN),
@@ -696,7 +739,7 @@ mod tests {
         );
         // No address, no rule: the chain is still replaced so a removed node
         // stops being NATed.
-        let empty = overlay_snat_plan("10.244.0.0/16".parse().unwrap(), &[], &[80]);
+        let empty = overlay_snat_plan("10.244.0.0/16".parse().unwrap(), &[], &[80], &[]);
         assert!(self::rules(&empty, OVERLAY_SNAT_CHAIN).is_empty());
     }
 

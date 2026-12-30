@@ -46,12 +46,13 @@ pub use cluster::{
     ContainerOpenPort, ContainerView, DnsConfig, DnsProviderKind, DnsPublishMode, DnsZoneConfig,
     Drive, DriveMode, EffectiveLogging, EgressFallback, Failback, FailoverConfig, GitBackupConfig,
     ImageUpdatesConfig, InterfaceAddress, LogDriver, LogShipConfig, LogSinkKind, LoggingConfig,
-    ManagedOpenPort, McpConfig, Network, NetworkKind, Node, NodeAddress, NodeRole, OidcConfig,
-    OpenPort, PortalPalette, PrivateAddress, ProxyAuthConfig, ProxyConfig, PublicAddress,
-    SecretsConfig, SelfUpdateConfig, SyslogFacility, SyslogProtocol, TerraformConfig, WebConfig,
-    DEFAULT_LOG_MAX_FILE, DEFAULT_LOG_MAX_SIZE, DEFAULT_PROXY_RETRY_DELAY,
-    DEFAULT_PROXY_RETRY_DURATION, DEFAULT_RPC_PORT, DEFAULT_STOP_GRACE, DEFAULT_TERRAFORM_IMAGE,
-    DEFAULT_WEB_BACKEND_PORT, LOG_DRIVERS, MAX_STOP_GRACE, MIN_IMAGE_CHECK_INTERVAL,
+    LoginBypass, ManagedOpenPort, McpConfig, Network, NetworkKind, Node, NodeAddress, NodeRole,
+    OidcConfig, OpenPort, PortalPalette, PrivateAddress, ProxyAuthConfig, ProxyConfig,
+    PublicAddress, SecretsConfig, SelfUpdateConfig, SyslogFacility, SyslogProtocol,
+    TerraformConfig, WebConfig, DEFAULT_LOG_MAX_FILE, DEFAULT_LOG_MAX_SIZE,
+    DEFAULT_PROXY_RETRY_DELAY, DEFAULT_PROXY_RETRY_DURATION, DEFAULT_RPC_PORT, DEFAULT_STOP_GRACE,
+    DEFAULT_TERRAFORM_IMAGE, DEFAULT_WEB_BACKEND_PORT, LOG_DRIVERS, MAX_STOP_GRACE,
+    MIN_IMAGE_CHECK_INTERVAL,
 };
 pub use error::{ConfigError, Result};
 pub use netalloc::{

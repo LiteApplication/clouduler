@@ -85,6 +85,7 @@ export type { LogShipConfig } from './LogShipConfig';
 export type { LogShipStatus } from './LogShipStatus';
 export type { LogSinkKind } from './LogSinkKind';
 export type { LoggingConfig } from './LoggingConfig';
+export type { LoginBypass } from './LoginBypass';
 export type { ManagedOpenPort } from './ManagedOpenPort';
 export type { MatrixOptions } from './MatrixOptions';
 export type { MatrixStyle } from './MatrixStyle';

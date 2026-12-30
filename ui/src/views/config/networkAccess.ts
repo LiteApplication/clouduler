@@ -1,7 +1,7 @@
 // Pure helpers for the network access graph: which networks may have an
 // outgoing edge, which may be a target, and the implicit public edges.
 
-import type { NetworkConfig, NetworkKind } from '../../api/types';
+import type { LoginBypass, NetworkConfig, NetworkKind } from '../../api/types';
 
 type Networks = Record<string, NetworkConfig>;
 
@@ -73,6 +73,27 @@ export function withShortcut(net: NetworkConfig, to: string, on: boolean): Recor
   const next = { ...(net.shortcut ?? {}) };
   if (on) delete next[to];
   else next[to] = false;
+  return Object.keys(next).length > 0 ? next : undefined;
+}
+
+/** Whether links from `net` have containers that can be made to log in, and
+ *  other clients that can be let through without. A managed network's addresses
+ *  are reachable from outside, so they vouch for nobody. */
+export function bypassChoices(net: NetworkConfig): { containers: boolean; others: boolean } {
+  const lan = net.type === 'private' && !net.managed;
+  return { containers: lan, others: lan || (net.type === 'container' && net.container?.proxy === true) };
+}
+
+/** Who skips the login on the link to `to` (containers only, unless set). */
+export function loginBypass(net: NetworkConfig, to: string): LoginBypass {
+  return net.login_bypass?.[to] ?? { containers: true, others: false };
+}
+
+/** The `login_bypass` map after setting one link; `undefined` when it ends up empty. */
+export function withLoginBypass(net: NetworkConfig, to: string, value: LoginBypass): Record<string, LoginBypass> | undefined {
+  const next = { ...(net.login_bypass ?? {}) };
+  if (value.containers && !value.others) delete next[to];
+  else next[to] = value;
   return Object.keys(next).length > 0 ? next : undefined;
 }
 

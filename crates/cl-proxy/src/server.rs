@@ -827,14 +827,14 @@ async fn proxy(
                 "this route requires login, but the proxy has no auth gate configured",
             );
         };
-        let internal = backends.peers.is_internal(peer.ip());
+        let caller = backends.peers.caller(peer);
         match gate
             .evaluate(
                 &req,
                 scheme,
                 policy,
                 route.options.network.as_deref(),
-                internal,
+                &caller,
                 peer.ip(),
             )
             .await

@@ -103,6 +103,7 @@ async fn renaming_a_network_into_an_overlay_collision_is_rejected() {
                     open_ports: Vec::new(),
                     proxy: false,
                     shortcut: Default::default(),
+                    login_bypass: Default::default(),
                     container: None,
                 },
             );

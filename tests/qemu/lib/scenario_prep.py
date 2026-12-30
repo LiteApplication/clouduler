@@ -189,7 +189,7 @@ def main():
         # The cli validates stacks against this config: a managed network a
         # service lists must have an implementing node in it.
         for net_name, addr in (nodes_by_name[ns["name"]].get("addresses") or {}).items():
-            if extra_networks[net_name].get("managed"):
+            if extra_networks[net_name].get("managed") or scenario.get("cli_sees_addresses"):
                 control_network[net_name] = addr
         if vpn and ns["name"] == vpn["egress_node"]:
             control_network[vpn["network"]] = "eth2"
@@ -201,11 +201,15 @@ def main():
             "drives": {d: f"/srv/clouduler/{d}" for d in ns["drives"]},
         }
 
+    # `cluster_network:` adds keys to the cluster network's own entry, whose
+    # subnet differs between the guests' config and the cli's.
+    cluster_extra = scenario.get("cluster_network") or {}
+
     def build_cluster(nodes_block, internal_subnet, key_file):
         return {
             "cluster": {"name": scenario.get("name", "qemu-test"), "network": "cluster"},
             "networks": {
-                "cluster": {"type": "private", "subnet": internal_subnet, "domain": "cl.test"},
+                "cluster": {"type": "private", "subnet": internal_subnet, "domain": "cl.test", **cluster_extra},
                 # A route on a subnetted network only answers a TCP peer inside
                 # that subnet (docs/proxy.md, "Network gating"); the http_port
                 # forward the publishing scenario asserts against arrives over

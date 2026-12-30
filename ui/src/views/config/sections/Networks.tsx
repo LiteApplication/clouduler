@@ -1,10 +1,10 @@
 import { useState } from 'react';
 import { api, ApiError } from '../../../api/client';
-import type { ClusterConfig, NetworkConfig, NetworkKind } from '../../../api/types';
+import type { ClusterConfig, LoginBypass, NetworkConfig, NetworkKind } from '../../../api/types';
 import { canServeDns, isLastServed, isServingDns, removeDnsNetwork, renameDnsNetwork, toggleDnsNetwork } from '../dnsServerNetworks';
 import { BottomSheet, Tag } from '../../../ds';
 import { NetworkGraph } from '../NetworkGraph';
-import { canHaveAccess, withShortcut } from '../networkAccess';
+import { canHaveAccess, withLoginBypass, withShortcut } from '../networkAccess';
 import { Icon } from '../../../components/Icon';
 import { CheckboxField, CidrField, CidrListField, SelectField, TextField } from '../../../components/FormFields';
 import { managedNetworkError } from '../../../lib/managedNetwork';
@@ -42,6 +42,13 @@ export function renameNetworkInDraft(draft: ClusterConfig, oldName: string, newN
     if (c.shortcut && oldName in c.shortcut) {
       const { [oldName]: v, ...rest } = c.shortcut;
       networks[n] = { ...c, shortcut: { ...rest, [newName]: v } };
+    }
+  }
+
+  for (const [n, c] of Object.entries(networks)) {
+    if (c.login_bypass && oldName in c.login_bypass) {
+      const { [oldName]: v, ...rest } = c.login_bypass;
+      networks[n] = { ...c, login_bypass: { ...rest, [newName]: v } };
     }
   }
 
@@ -83,6 +90,10 @@ export function NetworksSection({ draft, setDraft, disabled, original }: Section
     const next = { ...draft.networks[from] };
     if (access === undefined) delete next.access;
     else next.access = access;
+    // A login setting belongs to its link and goes with it.
+    const kept = Object.entries(next.login_bypass ?? {}).filter(([to]) => next.access?.includes(to));
+    if (kept.length > 0) next.login_bypass = Object.fromEntries(kept);
+    else delete next.login_bypass;
     setDraft({ ...draft, networks: { ...draft.networks, [from]: next } });
   };
 
@@ -91,6 +102,14 @@ export function NetworksSection({ draft, setDraft, disabled, original }: Section
     const sc = withShortcut(next, to, on);
     if (sc) next.shortcut = sc;
     else delete next.shortcut;
+    setDraft({ ...draft, networks: { ...draft.networks, [from]: next } });
+  };
+
+  const setBypass = (from: string, to: string, value: LoginBypass) => {
+    const next = { ...draft.networks[from] };
+    const lb = withLoginBypass(next, to, value);
+    if (lb) next.login_bypass = lb;
+    else delete next.login_bypass;
     setDraft({ ...draft, networks: { ...draft.networks, [from]: next } });
   };
 
@@ -134,6 +153,7 @@ export function NetworksSection({ draft, setDraft, disabled, original }: Section
         link={link && draft.networks[link[0]]?.access?.includes(link[1]) ? link : null}
         networks={draft.networks}
         onShortcut={setShortcut}
+        onBypass={setBypass}
         onDelete={(from, to) => setAccess(from, (draft.networks[from].access ?? []).filter((x) => x !== to))}
         onClose={() => setLink(null)}
       />
@@ -220,6 +240,11 @@ function NetworkForm({
         const { [n]: _gone, ...rest } = c.shortcut;
         if (Object.keys(rest).length > 0) cleaned.shortcut = rest;
         else delete cleaned.shortcut;
+      }
+      if (c.login_bypass) {
+        const { [n]: _bypass, ...rest } = c.login_bypass;
+        if (Object.keys(rest).length > 0) cleaned.login_bypass = rest;
+        else delete cleaned.login_bypass;
       }
       next[other] = cleaned;
     }

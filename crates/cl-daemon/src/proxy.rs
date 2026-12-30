@@ -13,6 +13,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::SocketAddr;
+use std::ops::RangeInclusive;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -30,7 +31,7 @@ use cl_net::Allocations;
 use cl_proxy::{
     ensure_crypto_provider, issue_certificate, issue_certificate_http01, AcmeConfig, CertStore,
     Http01Store, LocalClients, RedirectTarget, RenewalSchedule, Route, RouteOptions, RouteTable,
-    ZoneResolver, DEFAULT_PROPAGATION_TIMEOUT, LETS_ENCRYPT_STAGING_URL,
+    Sources, ZoneResolver, DEFAULT_PROPAGATION_TIMEOUT, LETS_ENCRYPT_STAGING_URL,
 };
 use cl_raft::node::ClusterNode;
 use cl_raft::state::{
@@ -38,7 +39,7 @@ use cl_raft::state::{
 };
 use cl_sched::run::{overlay_name, overlay_network_name};
 use cl_secret::{ClusterKey, Sealed};
-use ipnet::IpNet;
+use ipnet::{IpNet, Ipv4Net};
 use tracing::{info, warn};
 
 /// Restricts a route to clients on `network`, when that network is subnetted
@@ -218,6 +219,57 @@ fn internal_peer_subnets(cfg: &ClusterConfig, state: &ClusterState) -> Vec<IpNet
             .map(IpNet::from),
     );
     subnets
+}
+
+/// The overlay subnets of every stack on `network`.
+fn overlay_subnets(cfg: &ClusterConfig, state: &ClusterState, network: &str) -> Vec<Ipv4Net> {
+    let Some(allocations) = Allocations::decode(state.overlay.as_deref()) else {
+        return Vec::new();
+    };
+    let overlays = overlays_on_network(cfg, state, network);
+    allocations
+        .subnets_of_overlays(overlays.iter().map(String::as_str))
+        .collect()
+}
+
+/// Container subnets that reach another node's proxy from marked source ports,
+/// see [`ClusterConfig::marked_networks`].
+pub(crate) fn marked_overlays(
+    cfg: &ClusterConfig,
+    state: &ClusterState,
+) -> Vec<(Ipv4Net, RangeInclusive<u16>)> {
+    cfg.marked_networks()
+        .flat_map(|(network, ports)| {
+            overlay_subnets(cfg, state, network)
+                .into_iter()
+                .map(move |subnet| (subnet, ports.clone()))
+        })
+        .collect()
+}
+
+/// What the proxy tells the network of a container by: its overlay address, or
+/// from another node, that node's marked source ports.
+fn caller_sources(cfg: &ClusterConfig, state: &ClusterState) -> Sources {
+    Sources {
+        overlays: cfg
+            .networks
+            .keys()
+            .flat_map(|network| {
+                overlay_subnets(cfg, state, network)
+                    .into_iter()
+                    .map(move |subnet| (IpNet::V4(subnet), network.clone()))
+            })
+            .collect(),
+        nodes: cfg
+            .nodes
+            .values()
+            .filter_map(|node| cfg.internal_ip(node))
+            .collect(),
+        marks: cfg
+            .marked_networks()
+            .map(|(network, ports)| (ports, network.to_string()))
+            .collect(),
+    }
 }
 
 const RECONCILE_INTERVAL: Duration = Duration::from_secs(5);
@@ -738,6 +790,7 @@ async fn reconcile_loop(
             peers.replace(crate::restrict::proxy_policies(&stacks));
         }
         peers.set_internal(internal_peer_subnets(&cfg, &state));
+        peers.set_sources(caller_sources(&cfg, &state));
 
         // Static backends need a dns lookup each. On the first pass publish
         // what is already known rather than leaving every hostname unrouted
@@ -2694,6 +2747,7 @@ services:
                 open_ports: Vec::new(),
                 proxy: false,
                 shortcut: Default::default(),
+                login_bypass: Default::default(),
                 container: None,
             },
         );

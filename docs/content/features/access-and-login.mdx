@@ -183,7 +183,7 @@ Policy on the route:
 
 - `authenticated` (bare): any signed-in visitor.
 - `authenticated: {groups: [family, admins]}`: needs at least one listed group, matched exactly against the groups claim.
-- `allow_internal` (default `true`): a request whose TCP peer comes from inside the cluster (container overlays, nat networks, and the nodes' own addresses on the cluster network) skips the login. Set `allow_internal: false` to force login for in-cluster callers too.
+- `allow_internal` (default `true`): a request whose TCP peer comes from inside the cluster (container overlays, nat networks, and the nodes' own addresses on the cluster network) skips the login. Set `allow_internal: false` to force login for in-cluster callers too. Which callers skip it can also be set per [network link](#login-per-network-link).
 - `forward_headers` (default `false`): tell the app who the visitor is, see below.
 - `jwt_secret`: name of a cluster secret that signs a JWT for the app to verify, see below.
 
@@ -273,12 +273,36 @@ The route's network must be listed in `proxy.auth.networks`, otherwise validatio
 
 Cookies the gate uses (all HttpOnly, SameSite=Lax): `cl_proxy_portal` on the portal host, `cl_proxy_auth` on each protected app host, `cl_proxy_login` (10 minutes, sealed) while a login is in flight. Sign out of apps through `/.well-known/clouduler-logout` on the app's host, which ends the portal session, every app session handed out from it and any remembered address.
 
+#### Login per network link
+
+`networks.<client network>.login_bypass` sets who skips the login when a client on that network calls a route on a network listed in its `access`. In the UI, click the link in the network graph under **Settings**, tab **Network**.
+
+```yaml title="cluster.yaml (excerpt)"
+networks:
+  lan:
+    type: private
+    subnet: 192.168.1.0/24
+    access: [wan]
+    login_bypass:
+      wan: { containers: false, others: true }
+```
+
+- `containers` (default `true`): containers of stacks on this network skip the login.
+- `others` (default `false`): every other client with an address on this network skips it, whoever is behind that address. A visitor let through this way has no identity, and groups are not checked.
+
+A route with `allow_internal: false` asks for a login in both cases. Only private and container networks take the setting, not managed ones, whose addresses are reachable from outside. A container network has no containers of its own, so only `others` applies there.
+
+A node's proxy sees a container on another node as that node. To tell them apart, a node sends the connections of containers that must log in from a reserved source port range (20000 to 29999, one block of 1000 per network), so at most 10 networks can set `containers: false`. Limits:
+
+- A container that reaches the proxy through a nat, egress or wireguard network is not recognised, and skips the login.
+- After the setting changes or a stack is first deployed, it takes a few seconds to apply on every node. Connections already open keep what they had.
+
 **Cloudflare proxy.** On the **Service login** settings page, **Proxy the portal through Cloudflare** (`proxy.auth.cloudflare_proxy`, off by default) publishes the portal's DNS records with Cloudflare's proxy on. It only affects the public networks you listed, and the checkbox appears only when one is listed. It follows the same rule as route hostnames: see `cloudflare_proxy` in [Proxy and TLS](/docs/features/proxy-and-tls).
 
 **Remember this IP address.** Networks listed in `proxy.auth.remember_ip` offer a checkbox "Let visitors remember their IP address". A visitor whose own network (the network whose subnet holds their address, not the route's network) is listed is then trusted for `remember_ip_ttl` (default 30 days). Everyone sharing that address, such as everyone behind a NAT router, is let in too. Off by default. Ticking the box only shows a confirmation page; the address is saved by the button on that page, which submits a POST carrying a short-lived token tied to the visitor's address, so a crafted link cannot save it. The portal only hands a login to an `https` page, except for a route published without TLS.
 
 <Quirk title="In-cluster callers skip the login" severity="warn">
-`allow_internal` defaults to true. Containers on the cluster's networks reach a protected app without logging in. Set it to false on routes where that matters.
+`allow_internal` defaults to true. Containers on the cluster's networks reach a protected app without logging in. Set it to false on routes where that matters, or switch it off for one [network link](#login-per-network-link).
 </Quirk>
 
 <Quirk title="Groups are a snapshot" severity="info">

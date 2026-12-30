@@ -1,0 +1,36 @@
+# A web server behind a login, and two callers of it: one on its node, one on another.
+version: "3.8"
+
+networks:
+  cluster: {}
+
+services:
+  web:
+    image: nginx:1.27-alpine
+    restart: always
+    networks: [cluster]
+    x-clouduler:
+      node: n1
+      proxy:
+        - host: web
+          network: wan
+          port: 80
+          tls: false
+          middlewares:
+            - authenticated: {}
+
+  near:
+    image: alpine:3.20
+    restart: always
+    networks: [cluster]
+    x-clouduler:
+      node: n1
+    command: ["sh", "-c", "while true; do sleep 5; done"]
+
+  far:
+    image: alpine:3.20
+    restart: always
+    networks: [cluster]
+    x-clouduler:
+      node: n2
+    command: ["sh", "-c", "while true; do sleep 5; done"]

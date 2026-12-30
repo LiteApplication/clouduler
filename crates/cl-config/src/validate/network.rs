@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::cluster::{
     ClusterConfig, ContainerDns, ContainerNetwork, Network, NetworkKind, MANAGED_MAX_PREFIX,
-    MANAGED_MIN_PREFIX,
+    MANAGED_MIN_PREFIX, MAX_MARKED_NETWORKS,
 };
 use crate::error::{ConfigError, Result};
 use crate::netalloc::{
@@ -22,6 +22,7 @@ impl ClusterConfig {
             }
             check_publish_dns(name, net)?;
             self.check_shortcut(name, net)?;
+            self.check_login_bypass(name, net)?;
             check_unaddressable_has_no_domain(name, net)?;
             self.check_container_block(name, net)?;
             check_domain(name, net, &mut domains)?;
@@ -66,6 +67,52 @@ impl ClusterConfig {
                     format!("no network named {target}"),
                 ));
             }
+        }
+        Ok(())
+    }
+
+    /// `login_bypass` belongs to a link, so its target must be in `access`:
+    /// a setting that outlived its link would keep applying unseen.
+    fn check_login_bypass(&self, name: &str, net: &Network) -> Result<()> {
+        if net.login_bypass.is_empty() {
+            return Ok(());
+        }
+        let at = format!("networks.{name}.login_bypass");
+        let invalid = |message: String| Err(ConfigError::invalid(at.clone(), message));
+        let container = net.kind == NetworkKind::Container;
+        if !(container || net.kind.is_subnetted()) {
+            return invalid(format!(
+                "a {} network has no clients of its own; login_bypass is only allowed on private and container networks",
+                net.kind
+            ));
+        }
+        if net.managed {
+            return invalid(
+                "a managed network's addresses are also reachable from outside, so they cannot vouch for a caller".to_string(),
+            );
+        }
+        for (target, bypass) in &net.login_bypass {
+            if !net.access.iter().flatten().any(|a| a == target) {
+                return invalid(format!(
+                    "{target} is not in networks.{name}.access; login_bypass is a setting of a link"
+                ));
+            }
+            if container && !bypass.containers {
+                return invalid(
+                    "no stack runs on a container network, so there are no containers to make log in".to_string(),
+                );
+            }
+        }
+        if self
+            .networks
+            .values()
+            .filter(|n| n.login_bypass.values().any(|b| !b.containers))
+            .count()
+            > MAX_MARKED_NETWORKS
+        {
+            return invalid(format!(
+                "at most {MAX_MARKED_NETWORKS} networks can switch the container login bypass off"
+            ));
         }
         Ok(())
     }

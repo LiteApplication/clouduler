@@ -111,6 +111,49 @@ fn shortcut_is_a_per_link_map_on_networks_with_clients() {
     }
 }
 
+#[test]
+fn login_bypass_is_a_setting_of_a_link() {
+    use crate::cluster::LoginBypass;
+    const LAN: &str =
+        "lan:       { type: private,  subnet: 192.168.1.0/24, domain: lan.example.com }";
+    let with = |rest: &str| {
+        let lan = format!(
+            "lan:       {{ type: private,  subnet: 192.168.1.0/24, domain: lan.example.com, {rest} }}"
+        );
+        parse(&[(LAN, lan.as_str())])
+    };
+
+    let cfg = with("access: [wan], login_bypass: { wan: { containers: false } }").expect("valid");
+    let set = cfg.login_bypass("lan", "wan");
+    assert!(!set.containers && !set.others);
+    // Unset links, either way round, keep containers in and others out.
+    assert_eq!(cfg.login_bypass("wan", "lan"), LoginBypass::default());
+    let marked: Vec<_> = cfg.marked_networks().collect();
+    assert_eq!(marked, [("lan", 20000..=20999)]);
+    let yaml = serde_yaml::to_string(&cfg).unwrap();
+    assert_eq!(ClusterConfig::parse(&yaml).unwrap(), cfg);
+
+    let cfg = with("access: [wan], login_bypass: { wan: { others: true } }").expect("valid");
+    assert!(cfg.login_bypass("lan", "wan").containers);
+    assert!(cfg.marked_networks().next().is_none());
+
+    let err = with("login_bypass: { wan: { others: true } }").unwrap_err();
+    assert!(
+        err.to_string().contains("is not in networks.lan.access"),
+        "{err}"
+    );
+
+    let ctn = format!(
+        "{WAN_ANCHOR}\n  ctn: {{ type: container, subnet: 100.64.0.0/10, access: [wan], login_bypass: {{ wan: {{ containers: false }} }}, container: {{ stack: a, service: b }} }}"
+    );
+    let err = parse(&[(WAN_ANCHOR, &ctn)]).unwrap_err();
+    assert!(
+        err.to_string()
+            .contains("no stack runs on a container network"),
+        "{err}"
+    );
+}
+
 /// Two distinct names whose derived value (octet or table id) collides,
 /// found by search so the test does not hard-code a hash.
 fn colliding_names<K: PartialEq + Ord>(key: impl Fn(&str) -> K) -> (String, String) {

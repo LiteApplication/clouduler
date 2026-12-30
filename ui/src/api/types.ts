@@ -956,6 +956,14 @@ export interface NetworkConfig {
    *  address from the cluster DNS instead of this network's node address.
    *  Missing key = true. */
   shortcut?: Record<string, boolean>;
+  /** Per link (key = a network in `access`): who skips the login of
+   *  `authenticated` routes there. Missing = containers do, others do not. */
+  login_bypass?: Record<string, LoginBypass>;
+}
+
+export interface LoginBypass {
+  containers: boolean;
+  others: boolean;
 }
 
 export type DriveModeConfig = 'replicated' | 'served';
