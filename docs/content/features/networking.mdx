@@ -653,7 +653,7 @@ networks:
 <UiCli>
 <UiCli.Ui>
 
-In **Settings**, tab **Network**, page **Networks**, choose the type **Container**. The card then shows the router stack and service, the routed subnet, the nodes that route through it, the allowed networks, the open ports, the reverse proxy switch and the DNS servers and domains instead of the address range and DNS domain. A container network shows no field in the node settings. The network detail page (`/networks/NAME`) shows the router and the hosts routed through it.
+In **Settings**, tab **Network**, page **Networks**, choose the type **Container**. The card then shows the router stack and service, the routed address ranges, the nodes that route through it, the allowed networks, the open ports, the reverse proxy switch and, instead of the address range, two DNS settings: **Hostname domain** (the network's own `domain`) and **Forwarding DNS servers** with **Forwarded domains** (`container.dns`). The **?** next to each field explains it. A container network shows no field in the node settings. The network detail page (`/networks/NAME`) shows the router and the hosts routed through it.
 
 </UiCli.Ui>
 <UiCli.Cli>

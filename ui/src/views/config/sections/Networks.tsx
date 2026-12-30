@@ -126,6 +126,12 @@ export function NetworksSection({ draft, setDraft, disabled, original }: Section
               <div className="net-access">
                 <MultiPick
                   label="Can reach"
+                  help={
+                    sheetNet.type === 'container'
+                      ? 'Networks the router side may reach. Containers of stacks on these networks can also reach the routed ranges through the router.'
+                      : undefined
+                  }
+                  configKey={`networks.${sheetName}.access`}
                   options={validTargets(draft.networks, sheetName)}
                   selected={sheetNet.access ?? []}
                   onChange={(access) => setAccess(sheetName, access)}
@@ -302,6 +308,11 @@ function NetworkForm({
           <SelectField
             id={`net-${name}-type`}
             label="Network type"
+            help={
+              net.type === 'container'
+                ? 'A container network sends traffic for its routed ranges through a router container, such as a VPN client.'
+                : undefined
+            }
             value={net.type}
             onChange={(type) => {
               const kind = type as NetworkKind;
@@ -328,6 +339,7 @@ function NetworkForm({
             <CidrListField
               id={`net-${name}-subnet`}
               label="Routed address ranges"
+              help="The IPv4 ranges behind the router. Stacks on this network and the routed hosts send traffic for them through the router. More specific routes still win, and 0.0.0.0/0 makes the router the default route."
               value={[net.subnet, ...(net.subnets ?? [])].filter(Boolean).join(', ')}
               onChange={(text) => {
                 const [first, ...rest] = text.split(/[,\s]+/).filter(Boolean);
@@ -391,7 +403,12 @@ function NetworkForm({
           {net.type !== 'wireguard' && net.type !== 'egress' && net.type !== 'nat' && (
             <TextField
               id={`net-${name}-domain`}
-              label="DNS domain"
+              label={net.type === 'container' ? 'Hostname domain' : 'DNS domain'}
+              help={
+                net.type === 'container'
+                  ? 'Completes short hostnames published on this network: "app" becomes "app.<domain>". Only the cluster DNS answers these names, for the router side, and nothing is sent to a DNS provider. Optional.'
+                  : undefined
+              }
               value={net.domain ?? ''}
               onChange={(domain) => updateNetwork(name, { domain: domain || null })}
               configKey={`networks.${name}.domain`}
@@ -426,6 +443,11 @@ function NetworkForm({
               <CheckboxField
                 id={`net-${name}-dns-server`}
                 label="Serve cluster DNS on this network"
+                help={
+                  net.type === 'container'
+                    ? 'Lets the router and the peers behind it query the cluster DNS server. Needs the router to be allowed to reach the reverse proxy.'
+                    : undefined
+                }
                 value={on}
                 onChange={(v) => {
                   const next = toggleDnsNetwork(draft.networks, list, name, v);

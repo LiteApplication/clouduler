@@ -3,7 +3,7 @@ import { parseDocument } from 'yaml';
 import { useClusterState } from '../../../state/store';
 import { api, ApiError, encodeText } from '../../../api/client';
 import type { ClusterConfig, ContainerDns, ContainerNetwork, ContainerOpenPort, ManagedOpenPort, EgressFallback, InterfaceAddress, OpenPort, PortProtocol } from '../../../api/types';
-import { CheckOption, useConfirm } from '../../../ds';
+import { CheckOption, HelpTip, useConfirm } from '../../../ds';
 import { Icon } from '../../../components/Icon';
 import { CheckboxField, IpField, PortField, SelectField, TextField } from '../../../components/FormFields';
 
@@ -32,7 +32,11 @@ export function MultiPick({
   onChange,
   disabled,
   empty,
+  help,
+  configKey,
 }: {
+  help?: string;
+  configKey?: string;
   label: string;
   options: string[];
   selected: string[];
@@ -46,6 +50,7 @@ export function MultiPick({
     <div className="field" role="group" aria-label={label}>
       <div className="fld__head">
         <label>{label}</label>
+        {(help || configKey) && <HelpTip label={label} configKey={configKey}>{help}</HelpTip>}
       </div>
       {all.length === 0 && <p className="field-hint">{empty}</p>}
       {all.map((o) => (
@@ -72,8 +77,10 @@ function ListField({
   onChange,
   placeholder,
   configKey,
+  help,
   disabled,
 }: {
+  help?: string;
   id: string;
   label: string;
   items: string[];
@@ -94,6 +101,7 @@ function ListField({
       }}
       hint={placeholder}
       configKey={configKey}
+      help={help}
       disabled={disabled}
     />
   );
@@ -118,7 +126,8 @@ export function ContainerDnsEditor({
     <>
       <ListField
         id={`net-${name}-container-dns-servers`}
-        label="DNS servers"
+        label="Forwarding DNS servers"
+        help="DNS servers behind the router, asked in order for the forwarded domains. They are queried from the nodes, so a node listed under routed hosts must be able to reach them. Set together with Forwarded domains."
         items={servers}
         onChange={(s) => commit({ servers: s, domains })}
         placeholder="Comma separated, e.g. 192.168.102.2, 192.168.76.2"
@@ -127,7 +136,8 @@ export function ContainerDnsEditor({
       />
       <ListField
         id={`net-${name}-container-dns-domains`}
-        label="DNS domains"
+        label="Forwarded domains"
+        help="Names under these domains are resolved by the forwarding DNS servers, for every container in the cluster. The most specific domain wins. Lowercase, no trailing dot, and a domain can belong to only one container network."
         items={domains}
         onChange={(d) => commit({ servers, domains: d })}
         placeholder="Comma separated, e.g. priv.example.net"
@@ -137,6 +147,9 @@ export function ContainerDnsEditor({
     </>
   );
 }
+
+const ROUTER_SERVICE_HELP =
+  'The service that forwards the traffic, such as a WireGuard or Tailscale client. It must run exactly one replica. Do not list this network on it: it is attached automatically.';
 
 /** The router + routing options of a `container`-kind network. */
 export function ContainerNetworkForm({
@@ -163,6 +176,7 @@ export function ContainerNetworkForm({
       <SelectField
         id={`net-${name}-container-stack`}
         label="Router stack"
+        help="The stack that holds the router service. Until it is deployed, the router is reported as missing."
         value={value.stack}
         onChange={(stack) => set({ stack, service: '' })}
         options={[
@@ -176,6 +190,7 @@ export function ContainerNetworkForm({
         <SelectField
           id={`net-${name}-container-service`}
           label="Router service"
+          help={ROUTER_SERVICE_HELP}
           value={value.service}
           onChange={(service) => set({ service })}
           options={[
@@ -189,6 +204,7 @@ export function ContainerNetworkForm({
         <TextField
           id={`net-${name}-container-service`}
           label="Router service"
+          help={ROUTER_SERVICE_HELP}
           value={value.service}
           onChange={(service) => set({ service })}
           configKey={`networks.${name}.container.service`}
@@ -197,6 +213,8 @@ export function ContainerNetworkForm({
       )}
       <MultiPick
         label="Hosts routed through the router"
+        help="Nodes whose own traffic to the routed ranges, and that of all their containers, goes through the router. While the router is down they use their normal routes. Stacks that list this network use the router without their node being ticked."
+        configKey={`networks.${name}.container.hosts`}
         options={Object.keys(draft.nodes)}
         selected={value.hosts ?? []}
         onChange={(hosts) => set({ hosts })}
@@ -209,10 +227,13 @@ export function ContainerNetworkForm({
         onChange={(open_ports) => set({ open_ports })}
         disabled={disabled}
         withTarget
+        help="Node ports the router side may reach. Everything else is refused, apart from the reverse proxy when it is allowed below."
+        configKey={`networks.${name}.container.open_ports`}
       />
       <CheckboxField
         id={`net-${name}-container-proxy`}
         label="Let the router reach the reverse proxy (80/443)"
+        help="Opens the reverse proxy ports of every node to the router side, which can then use routes published on this network and on the networks it can reach. Also required to serve cluster DNS on this network."
         value={value.proxy ?? false}
         onChange={(proxy) => set({ proxy })}
         configKey={`networks.${name}.container.proxy`}
@@ -332,7 +353,11 @@ export function OpenPortsEditor({
   withTarget = false,
   openAll,
   onOpenAllChange,
+  help,
+  configKey,
 }: {
+  help?: string;
+  configKey?: string;
   idPrefix: string;
   ports: ContainerOpenPort[];
   onChange: (ports: ContainerOpenPort[]) => void;
@@ -389,6 +414,7 @@ export function OpenPortsEditor({
       )}
       <div className="fld__head">
         <label>Open ports</label>
+        {(help || configKey) && <HelpTip label="Open ports" configKey={configKey}>{help}</HelpTip>}
       </div>
       {ports.map((p) => (
         <div key={`${p.protocol}-${p.port}`} className="flex-row" style={{ gap: 8, marginBottom: 4 }}>
@@ -410,11 +436,12 @@ export function OpenPortsEditor({
       )}
       {!disabled && adding && (
         <div className="flex-row" style={{ gap: 8 }}>
-          <PortField id={`${idPrefix}-open-port`} label="Port" value={port} onChange={setPort} disabled={disabled} />
+          <PortField id={`${idPrefix}-open-port`} label="Port" help={withTarget ? 'The port the router side connects to.' : undefined} value={port} onChange={setPort} disabled={disabled} />
           {withTarget && (
             <PortField
               id={`${idPrefix}-open-port-target`}
               label="Target port (blank = same)"
+              help="The port on the node the traffic is forwarded to. Blank keeps the same port."
               value={targetPort}
               onChange={setTargetPort}
               disabled={disabled}
@@ -423,6 +450,7 @@ export function OpenPortsEditor({
           <SelectField
             id={`${idPrefix}-open-port-protocol`}
             label="Protocol"
+            help={withTarget ? 'Whether the port is opened for TCP or for UDP.' : undefined}
             value={protocol}
             onChange={setProtocol}
             options={[

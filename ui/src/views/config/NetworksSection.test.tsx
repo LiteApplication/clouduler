@@ -38,7 +38,7 @@ describe('NetworksSection container kind', () => {
     expect(latest.networks.tun.container).toEqual({
       stack: '', service: '', hosts: [], open_ports: [], proxy: false,
     });
-    expect(screen.getAllByLabelText('DNS domain').length).toBeGreaterThan(0);
+    expect(screen.getAllByLabelText('Hostname domain').length).toBeGreaterThan(0);
     fireEvent.change(document.querySelector('#net-tun-type')!, { target: { value: 'private' } });
     expect(latest.networks.tun.container).toBeUndefined();
   });
