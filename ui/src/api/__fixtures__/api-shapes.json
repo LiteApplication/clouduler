@@ -1118,7 +1118,7 @@
       "memory_total_bytes": 0,
       "memory_used_bytes": 0,
       "uptime_seconds": 0,
-      "version": "0.32.1"
+      "version": "0.32.2"
     }
   },
   "nodeMetrics": [
@@ -1142,7 +1142,7 @@
         "memory_total_bytes": 0,
         "memory_used_bytes": 0,
         "uptime_seconds": 0,
-        "version": "0.32.1"
+        "version": "0.32.2"
       }
     }
   ],
@@ -1479,7 +1479,7 @@
     "node": "n0",
     "reachable": 1,
     "state_version": 0,
-    "version": "0.32.1",
+    "version": "0.32.2",
     "voters": 1
   },
   "updates": [
