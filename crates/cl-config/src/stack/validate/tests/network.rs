@@ -329,58 +329,6 @@ services:
     stack(raw).validate(&all).expect("open_all opens port 25");
 }
 
-#[test]
-fn expose_port_a_wireguard_node_has_open_is_accepted() {
-    let raw = r#"
-services:
-  a:
-    image: x
-    x-clouduler:
-      expose:
-        - port: 22
-          published: 51413
-          network: vpn
-"#;
-    let yaml = CLUSTER_YAML.replace(
-        "  vpn:\n    type: egress\n",
-        "  vpn:\n    type: wireguard\n",
-    );
-    let mut cfg = ClusterConfig::parse(&yaml).expect("patched cluster is valid");
-
-    let err = stack(raw).validate(&cfg).unwrap_err();
-    assert!(err
-        .to_string()
-        .contains("no node has 51413/tcp open on network vpn"));
-
-    cfg.nodes.get_mut("n1").unwrap().network.insert(
-        "vpn".to_string(),
-        crate::cluster::NodeAddress::Interface(crate::cluster::InterfaceAddress {
-            interface: "wg-vpn".to_string(),
-            open_ports: [crate::cluster::OpenPort {
-                port: 51413,
-                protocol: crate::stack::Protocol::Tcp,
-            }]
-            .into_iter()
-            .collect(),
-            open_all: false,
-            fallback: None,
-        }),
-    );
-    stack(raw)
-        .validate(&cfg)
-        .expect("n1's tunnel has the port open");
-
-    let mut tunnel = crate::cluster::InterfaceAddress::new("wg-vpn");
-    tunnel.open_all = true;
-    cfg.nodes.get_mut("n1").unwrap().network.insert(
-        "vpn".to_string(),
-        crate::cluster::NodeAddress::Interface(tunnel),
-    );
-    stack(raw)
-        .validate(&cfg)
-        .expect("open_all opens every tunnel port");
-}
-
 fn net_stack(allowed: &str) -> StackFile {
     stack(&format!(
         "services:\n  web:\n    image: x\n    networks: [tailscale]\nnetworks:\n  tailscale:\n{allowed}"

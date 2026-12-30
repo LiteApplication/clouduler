@@ -1,4 +1,4 @@
-//! Host-side IPv6 preparation for nat, egress and wireguard bridges, and the
+//! Host-side IPv6 preparation for nat and egress bridges, and the
 //! small pure helpers the egress wiring uses to decide what to install.
 //!
 //! Containers get a ULA /64 per bridge and are NATed out (NAT66), so the host
@@ -71,8 +71,6 @@ fn is_virtual(name: &str) -> bool {
         || name.starts_with("docker")
         || name.starts_with("br-")
         || name.starts_with("clex-")
-        || std::fs::read_to_string(sys.join("ifalias"))
-            .is_ok_and(|a| a.trim() == cl_net::egress::WIREGUARD_LINK_ALIAS)
 }
 
 fn scan_conf() -> Vec<ConfEntry> {
@@ -211,20 +209,8 @@ pub enum RoutePlan {
     Blocked,
 }
 
-/// A wireguard tunnel routes by cryptokey and has no next hop, so it is routed
-/// exactly when it carries a v6 address. An egress interface needs a default
-/// route naming a gateway.
-pub fn route_plan(wireguard: bool, tunnel_has_v6: bool, route_show: &str) -> RoutePlan {
-    if wireguard {
-        return if tunnel_has_v6 {
-            RoutePlan::Routed {
-                via: None,
-                onlink: false,
-            }
-        } else {
-            RoutePlan::Blocked
-        };
-    }
+/// An egress interface needs a default route naming a gateway.
+pub fn route_plan(route_show: &str) -> RoutePlan {
     match default_gateway_v6(route_show) {
         Some(gw) => RoutePlan::Routed {
             via: Some(gw),
@@ -306,38 +292,21 @@ mod tests {
     }
 
     #[test]
-    fn wireguard_routes_only_with_a_v6_tunnel_address() {
-        assert_eq!(
-            route_plan(true, true, ""),
-            RoutePlan::Routed {
-                via: None,
-                onlink: false
-            }
-        );
-        assert_eq!(
-            route_plan(true, false, "default via fe80::1 dev x"),
-            RoutePlan::Blocked
-        );
-    }
-
-    #[test]
     fn egress_routes_only_with_a_gateway() {
         assert_eq!(
-            route_plan(false, false, "default via fe80::1 dev eth0"),
+            route_plan("default via fe80::1 dev eth0"),
             RoutePlan::Routed {
                 via: Some("fe80::1".to_string()),
                 onlink: false
             }
         );
-        assert_eq!(route_plan(false, false, ""), RoutePlan::Blocked);
+        assert_eq!(route_plan(""), RoutePlan::Blocked);
     }
 
     #[test]
     fn an_onlink_default_keeps_its_flag() {
         assert_eq!(
             route_plan(
-                false,
-                false,
                 "default via 2001:660:3203:40a::1 dev eth0 metric 1024 onlink pref medium\n"
             ),
             RoutePlan::Routed {

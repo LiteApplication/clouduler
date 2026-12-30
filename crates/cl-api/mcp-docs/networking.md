@@ -165,9 +165,8 @@ place.
 
 ## Name-derived egress and nat allocations
 
-An `egress`, `wireguard` or `nat` network's bridge subnet is a `/24` whose
-third octet is a hash of the network's name (`10.245.x.0/24` for egress and
-wireguard, `10.246.x.0/24` for nat), and an egress or wireguard network's
+An `egress` or `nat` network's bridge subnet is a `/24` whose
+third octet is a hash of the network's name (`10.245.x.0/24` for egress, `10.246.x.0/24` for nat), and an egress network's
 policy routing table is `5000 + hash % 1000`. These are derived so every node
 agrees without coordinating, but two names can collide and would then silently
 share a subnet or a routing table. Cluster config validation refuses such a
@@ -176,9 +175,9 @@ changed to avoid collisions, because that would renumber networks that already
 exist. Host interface names in a node's `network` map are validated as real
 interface names (letters, digits, `_`, `.`, `-`; at most 15 bytes).
 
-## IPv6 on egress, wireguard and nat bridges
+## IPv6 on egress and nat bridges
 
-The overlay is IPv4 only. The node-local bridges of `egress`, `wireguard` and
+The overlay is IPv4 only. The node-local bridges of `egress` and
 `nat` networks also carry IPv6, automatically, as a ULA /64 plus NAT66 applied
 by clouduler itself (docker only NATs the IPv4 side).
 
@@ -200,20 +199,17 @@ by clouduler itself (docker only NATs the IPv4 side).
   `egress_iptables_plan_v6` (MASQUERADE of the ULA out of the interface plus the
   `CLDR-FWD-<bridge>` kill-switch ending in `-i bridge -j DROP`), `nat66_plan`
   (MASQUERADE `! -o bridge` plus a forward accept), `container_input_plan_v6`
-  (the `CLDR-IN` twin) and `wireguard_ingress_iptables_plan_v6`.
-* v6 is wanted on a node that implements any egress or wireguard network, or
+  (the `CLDR-IN` twin).
+* v6 is wanted on a node that implements any egress network, or
   when the cluster has any nat network, and only if `ip6tables` exists.
 * Kill-switch: an egress network gets `ip -6 rule add iif <bridge> lookup N
   priority 5100` and `default via <gw> dev <iface> table N` only when the
   interface has an IPv6 default route with a gateway (a bare device route does
-  not count); a wireguard network gets `default dev <iface> table N` only when
-  the config has an IPv6 `Address` (`WireguardConfig.addresses` takes several,
-  comma-separated or repeated; `address_v4()`/`address_v6()` return the first
-  of each family). Either way the v6 kill-switch plan is applied; with no route
+  not count). Either way the v6 kill-switch plan is applied; with no route
   it is only the bridge-wide drop (after replies), so IPv6 never bypasses a
   v4-only VPN. A nat bridge has no kill-switch of its own: with no host IPv6
   default route its traffic simply fails fast.
-* Chain names: egress and wireguard bridges reuse `CLDR-NAT-<bridge>` and
+* Chain names: egress bridges reuse `CLDR-NAT-<bridge>` and
   `CLDR-FWD-<bridge>` (in the ip6tables tables); a nat network uses
   `CLDR-NAT-v6-<bridge>` and `CLDR-FWD-v6-<bridge>` (`nat66_chain`,
   `nat66_fwd_chain`), named after its docker bridge.
@@ -231,8 +227,8 @@ by clouduler itself (docker only NATs the IPv4 side).
   a container's router advertisement must not install a host route), because
   enabling forwarding otherwise makes the kernel ignore router advertisements
   and a SLAAC host loses its default route; then
-  `net.ipv6.conf.all.forwarding=1`; `disable_ipv6=0` on each egress and
-  wireguard bridge (docker handles its own nat bridge).
+  `net.ipv6.conf.all.forwarding=1`; `disable_ipv6=0` on each egress
+  bridge (docker handles its own nat bridge).
 * No `ip6tables` binary (`ip6tables_available()`, checked once): clouduler warns
   once and never enables v6 on bridges, failing closed.
 
@@ -325,10 +321,10 @@ edits the lists.
 * Gateway: first host address, same IP and MAC on every node, like the stack overlays. Containers use it as their resolver when their primary network is this one. Containers on other nodes cannot reach a node address (the anycast MAC), so they use the gateway or other containers' addresses.
 * Node address: each implementing node holds its own address on the network on a node port: a veth (`cl_net::managed::port_veth_name`, peer enslaved to the bridge) with a unique MAC (`node_port_mac`, `0x0a` + FNV of key/node, never the anycast `0x02` gateway MAC the tunnel filter drops), `arp_ignore=1`/`arp_announce=2`/loose rp_filter, and a `/32` route per other node address via it (`reconcile_peer_routes`). The bridge itself carries only the gateway. This is the entry point for clients outside the overlay. An explicit value (`nodes.N.network.NET: 192.168.32.254`) must be inside the subnet, not the network, broadcast or gateway address, and unique on the network. An empty value (`NET:` or `NET: null`, the default) gets an automatic address from the top of the subnet downward, by a stable hash of the node name, skipping the gateway, explicit addresses and other nodes (`ClusterConfig::node_address_on`, `managed_node_addresses`). A node that lists the network needs an IPv4 address on the cluster network (the VXLAN underlay), or the config is refused.
 * Container pool: the subnet minus network, broadcast, gateway and every node address (`ClusterConfig::managed_reserved`). The leader allocates in raft under the `@NET` key and releases on instance removal. A container never gets a node address.
-* Not a stack overlay: `StackFile::overlay_network` skips managed networks. Each service that lists one gets an extra post-create attachment (a `ContainerAttachment`, like container networks), next to the stack overlay and one egress, wireguard or nat network. With no non-managed overlay candidate the alphabetically first managed network is the primary (`StackFile::primary_network`) and its gateway the resolver. Placement: the node must list the network (`does not implement network NET`). Internal DNS answers `SERVICE.STACK` and bare names on a managed network too, with the address on a network the asker shares (primary first), else the target's primary address.
+* Not a stack overlay: `StackFile::overlay_network` skips managed networks. Each service that lists one gets an extra post-create attachment (a `ContainerAttachment`, like container networks), next to the stack overlay and one egress or nat network. With no non-managed overlay candidate the alphabetically first managed network is the primary (`StackFile::primary_network`) and its gateway the resolver. Placement: the node must list the network (`does not implement network NET`). Internal DNS answers `SERVICE.STACK` and bare names on a managed network too, with the address on a network the asker shares (primary first), else the target's primary address.
 * `networks.NET.open_ports` (managed only): list of `{port, protocol, target_port, stack, service}`. Each port is opened on the node address of the node that holds that service's container, and only there (`cl_daemon::managed::open_ports`, a userspace forwarder from `cl_net::expose`). With several replicas on that node the lowest instance is used. No duplicate port/protocol, no port 0. Not allowed on a non-managed network.
 * `networks.NET.proxy: true` (managed only): the reverse proxy serves 80/443 for the network's hostnames on any node, relaying to the node that runs the container, and DNS is published for the network. Not allowed on a non-managed network.
-* Masquerade is off: the internet needs a nat, egress or wireguard network.
+* Masquerade is off: the internet needs a nat or egress network.
 
 DNS: a stack route hostname on a managed network is published (Cloudflare, TTL 60) as the address of the node that **owns** the container, one A record per node holding a healthy container (`proxy::desired_dns_hosts`, `proxy::healthy_nodes`: wanted running and `container_status.running`), never a container address; no healthy container, no record. `dns_publish` does not apply to them. The client DNS server (`client_dns::managed_answers`) answers the same node addresses to clients whose network reaches the managed network and nothing else: DNS never names an entry node (the data plane forwards instead, see below). With `proxy: false` the proxy serves none of the network's hostnames (`routes_for`). Static routes and redirects cannot be published on a managed network: the API refuses them (`cannot be published on it`), so use a stack route or another network. `web.network` and `proxy.auth.networks` may be managed (validation); the portal and dashboard hostnames then name the nodes holding an address there, and only the client DNS server resolves them.
 
@@ -369,19 +365,12 @@ they survive a docker restart), and chain contents are replaced with one atomic
   interface has no default route is locked down with a plain drop. The v6
   twin of both chains (NAT66 and kill-switch) lives in `ip6tables`; a nat
   network has `CLDR-NAT-v6-<bridge>` and `CLDR-FWD-v6-<bridge>` there.
-* `CLDR-WGIN-<iface>` per wireguard tunnel: opened ports (ingress rules and the
-  interface's `open_ports`) are accepted on their original destination port,
-  everything else new from the tunnel is dropped, in both `INPUT` and
-  `DOCKER-USER`. A v6 twin in `ip6tables` does the same, with the DNAT going to
-  the node's IPv6 tunnel address (a tunnel without one gets the default deny and
-  the port accepts, but no DNAT).
 
-When an egress, nat or wireguard network is removed (or this node stops
+When an egress or nat network is removed (or this node stops
 implementing it), the next tick removes its docker network, chains and their
-jumps, ip rule and routing table, bridge and, for wireguard, the tunnel link.
-Only objects with clouduler's own names are touched, and a wireguard link is
-removed only if clouduler created it (it stamps `ifalias`
-`clouduler:wireguard`). A network whose docker network still has containers
+jumps, ip rule and routing table, and bridge. Only objects with clouduler's own
+names are touched.
+A network whose docker network still has containers
 attached keeps its bridge and kill-switch until they are gone.
 
 ## Per-stack restrictions
@@ -413,7 +402,7 @@ no stack uses the feature the chains below do not exist.
 A `host:port` entry can only narrow what routing and `CLDR-IN` already carry:
 overlay containers have no route to the internet, and to a node's own ports
 only the ones listed above are reachable. Reaching the outside takes a `nat`,
-`egress` or `wireguard` network, which has its own kind of list, below.
+`egress` network, which has its own kind of list, below.
 Rules are only ever replaced from state that was read successfully: with no
 cluster config replicated yet, an unreadable address book or a stack file that
 does not parse, the previous rules stay in place instead of the stacks being
@@ -424,7 +413,7 @@ Hostname entries are enforced by the proxy, see "Per-stack host lists" in
 
 ### Wan lists
 
-An `allowed` list on an `egress`, `wireguard` or `nat` network (`docs/stacks.md`,
+An `allowed` list on an `egress` or `nat` network (`docs/stacks.md`,
 "Restricting the outside") filters what leaves through that network's bridge.
 That bridge is shared by every stack on it, so `cl_daemon::wan` tells stacks
 apart by the address each of their containers holds on it, read from docker
@@ -793,11 +782,6 @@ up" step: since `apply_egress_iptables` always flushes and repopulates its
 chains from scratch, switching back is just the same rebuild picking the
 other interface once the probe succeeds again.
 
-This only applies to `egress`-kind addresses. A `wireguard`-kind address can
-carry a `fallback` block (the schema is shared), but the reconcile loop
-never probes it — a wireguard tunnel doesn't have a "second interface" to
-fail over to the way a plain egress address does.
-
 ## NAT networks
 
 A `nat`-kind network is `egress`'s opposite number: instead of forcing a
@@ -821,8 +805,7 @@ services:
 
 No node address is declared or needed — a `nat` network takes no entry
 under `nodes.<name>.network` at all, and one is rejected as invalid if
-given. Every node implements it identically, so unlike `egress` or
-`wireguard` it never restricts which node a service attached to it can land
+given. Every node implements it identically, so unlike `egress` it never restricts which node a service attached to it can land
 on: the scheduler treats membership in `ClusterConfig::everywhere_networks()` as an
 automatic pass in `cl_sched::place::rejection`, the same way a served
 drive's name in `served_drives` bypasses the "does this node have a local
@@ -857,7 +840,7 @@ locally hosted route, not just one on a matching network name. This only
 works because every node derives the same subnet for the same nat network
 name without coordinating, same as the interface names and VXLAN VNIs above.
 
-A service attaches to at most one network from `{egress, wireguard, nat}` at
+A service attaches to at most one network from `{egress, nat}` at
 once, alongside its normal overlay network, the same "one extra network,
 attached after creation with its default route pointed at it" mechanism
 `egress` uses (see above) — `nat` is simply a different kind entry in that

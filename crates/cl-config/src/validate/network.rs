@@ -359,7 +359,7 @@ impl ClusterConfig {
         Ok(())
     }
 
-    /// Egress, wireguard and nat networks derive their bridge subnet and (for the
+    /// Egress and nat networks derive their bridge subnet and (for the
     /// first two) routing table from a hash of their name. Names that hash alike
     /// would share them and rewrite each other's default route every tick, so
     /// refuse the config; the allocation cannot change without renumbering live
@@ -373,7 +373,7 @@ impl ClusterConfig {
         for (name, net) in &self.networks {
             let at = format!("networks.{name}");
             match net.kind {
-                NetworkKind::Egress | NetworkKind::Wireguard => {
+                NetworkKind::Egress => {
                     let octet = subnet_octet(name);
                     if let Some(other) = egress_octets.insert(octet, name) {
                         return Err(ConfigError::invalid(
@@ -488,11 +488,7 @@ fn check_publish_dns(name: &str, net: &Network) -> Result<()> {
 }
 
 fn check_unaddressable_has_no_domain(name: &str, net: &Network) -> Result<()> {
-    if matches!(
-        net.kind,
-        NetworkKind::Egress | NetworkKind::Wireguard | NetworkKind::Nat
-    ) && net.domain.is_some()
-    {
+    if matches!(net.kind, NetworkKind::Egress | NetworkKind::Nat) && net.domain.is_some() {
         return Err(ConfigError::invalid(
             format!("networks.{name}.domain"),
             format!(

@@ -31,8 +31,8 @@ export default function lan3Nodes() {
       deployedAgoSecs: 86400 * 3,
     });
   b.tweak((db) => {
-    // A WireGuard network imported on atlas only, with one port let in through it.
-    (db.config.networks as Record<string, unknown>).vpn = { type: 'wireguard', subnet: null, domain: null };
+    // A VPN egress network, on atlas only.
+    (db.config.networks as Record<string, unknown>).vpn = { type: 'egress', subnet: null, domain: null };
     (db.config.nodes.atlas.network as Record<string, unknown>).vpn = 'wg-vpn';
     db.state.nodes.atlas.networks.push('vpn');
     // A container network: 100.64.0.0/10 routed through the netbird router stack.
@@ -49,15 +49,6 @@ export default function lan3Nodes() {
         proxy: true,
       },
     };
-    db.state.secrets['_clouduler_wg_vpn_atlas'] = {
-      name: '_clouduler_wg_vpn_atlas',
-      sealed: '',
-      revision: 1,
-      key_fingerprint: 'a1b2c3d4e5f60718',
-      owner: null,
-    };
-    db.wireguardIngress.push({ id: 'wgin-1', network: 'vpn', port: 51820, protocol: 'udp', target_port: 51820 });
-
     // Reserved `_clouduler_*` configs, exactly as the server stores them (base64 json).
     const reserved = (name: string, value: unknown) => {
       db.state.configs[name] = { name, content: encodeText(JSON.stringify(value)), revision: 1, owner: null };

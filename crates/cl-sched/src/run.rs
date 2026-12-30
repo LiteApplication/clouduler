@@ -1767,7 +1767,7 @@ pub fn overlay_name(stack: &str, network: &str) -> String {
 
 /// The one declared network a stack gets a VXLAN overlay for: a private network
 /// if declared (its domain is what containers resolve on), else a public network (needed
-/// cross-node for the proxy; isolated per stack). A stack with only egress or wireguard
+/// cross-node for the proxy; isolated per stack). A stack with only egress
 /// networks needs none and must not wait for an address on one.
 pub fn overlay_network_name<'a>(file: &'a StackFile, cfg: &ClusterConfig) -> Option<&'a str> {
     file.overlay_network(cfg)

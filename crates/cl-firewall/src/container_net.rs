@@ -134,7 +134,7 @@ pub struct FilterInput<'a> {
 ///   and router-sourced traffic towards `allowed` destinations.
 ///
 /// Ports are matched on the original destination port (`--ctorigdstport`),
-/// which survives DNAT, exactly like `wireguard_ingress_iptables_plan`.
+/// which survives DNAT, so a published port can be opened by its number.
 ///
 /// Ordering note for the caller: the `INPUT` jump must be evaluated before
 /// `CLDR-IN`, which drops container pools (the segment lives in one).

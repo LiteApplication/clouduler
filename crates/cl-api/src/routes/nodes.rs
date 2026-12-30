@@ -418,7 +418,7 @@ pub fn total_memory_bytes() -> u64 {
     sys.total_memory()
 }
 
-/// Host interfaces an operator might use as an `egress`/`wireguard` node address (not managed by
+/// Host interfaces an operator might use as an `egress` node address (not managed by
 /// clouduler or docker). Best-effort autofill; the field stays free text.
 fn is_managed_interface(name: &str) -> bool {
     name == "lo"

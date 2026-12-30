@@ -138,7 +138,7 @@ impl NodeAddress {
     }
 
     /// The ports this address declares open: the router's on a public
-    /// network, the tunnel's on an egress or wireguard one, the node's own on
+    /// network, the tunnel's on an egress one, the node's own on
     /// a private one. Empty for an address that declares none.
     pub fn open_ports(&self) -> Option<&BTreeSet<OpenPort>> {
         match self {
@@ -197,7 +197,7 @@ pub struct PrivateAddress {
     pub open_all: bool,
 }
 
-/// A node's address on an egress or wireguard network: the local host
+/// A node's address on an egress network: the local host
 /// interface (a VPN tunnel, usually) a service egresses through.
 /// `open_ports` names ports the tunnel's far end forwards back to this node,
 /// so the scheduler only places a service exposing one where it will arrive.
@@ -356,7 +356,7 @@ pub struct PublicAddress {
 
 impl NodeAddress {
     /// Whether this address declares every port open (`open_all`), on a public
-    /// network's router, an egress or wireguard tunnel, or a private address.
+    /// network's router, an egress tunnel, or a private address.
     pub fn opens_all_ports(&self) -> bool {
         match self {
             NodeAddress::Public(p) => p.open_all,

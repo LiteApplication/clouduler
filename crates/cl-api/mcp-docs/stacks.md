@@ -92,7 +92,7 @@ networks:
 * An IPv4 or IPv6 literal is accepted in both forms. With a port an IPv6
   literal needs brackets (`[2001:db8::1]:443/tcp`); without one it is bare
   (`2001:db8::1`, brackets optional). A bare literal such as `::1:80` that could be address plus port is rejected: write `[addr]:port` or `[addr]`. The overlay has no IPv6, so an IPv6 entry only does anything
-  on an `egress`, `wireguard` or `nat` network.
+  on an `egress` or `nat` network.
 * The restriction is per stack and applies to every service in it.
 * On `private` and `public` networks, a `host:port` entry must sit
   on the network the stack's containers live on (the private
@@ -108,7 +108,7 @@ networks:
   evaluates it before the managed network's own accept rules, so only the
   listed `host:port` entries get through); it does not filter traffic a
   container sends directly out of its own managed interface.
-* `egress`, `wireguard` and `nat` networks take a list too, which works
+* `egress` and `nat` networks take a list too, which works
   differently: see "Restricting the outside" below.
 * A `container` network takes no list: the router container decides what is
   reachable, and a list is a validation error.
@@ -141,7 +141,7 @@ Things to know before relying on it:
 
 ### Restricting the outside
 
-A list on an `egress`, `wireguard` or `nat` network (the networks a service
+A list on an `egress` or `nat` network (the networks a service
 leaves the cluster through) limits what the stack's containers can reach out
 there. Deny by default once the key is present, allow everything when it is
 absent, as everywhere else.
@@ -149,7 +149,7 @@ absent, as everywhere else.
 ```yaml
 networks:
   cluster: {}
-  vpn:                                # an egress, wireguard or nat network
+  vpn:                                # an egress or nat network
     allowed:
       - api.github.com                # this name, any port
       - "*.githubusercontent.com"     # any name below it, never the apex

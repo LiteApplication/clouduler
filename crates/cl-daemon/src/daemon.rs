@@ -444,14 +444,7 @@ pub async fn run(
     // ordering against a stack deploy does not matter.
     let overlay = crate::overlay::start(&cfg, &node_name, &cluster, docker.clone());
     let wan_sources = crate::wan::start(wan.clone(), cluster.clone(), docker.clone(), cfg.clone());
-    let egress = crate::egress::start(
-        &cfg,
-        &node_name,
-        &cluster,
-        docker.clone(),
-        key_rx.clone(),
-        wan,
-    );
+    let egress = crate::egress::start(&cfg, &node_name, &cluster, docker.clone(), wan);
 
     let container_net = crate::container_net::start(&cfg, &node_name, &cluster);
     let net_access = crate::netaccess::start(&cfg, &node_name, &cluster);
@@ -1655,6 +1648,13 @@ async fn watch_leadership(
                 }
             });
 
+            // Up to 0.34 there were `type: wireguard` networks.
+            cl_config::legacy_cleanup!(through = "0.35", {
+                if let Err(e) = store_upgraded_config(&cluster).await {
+                    warn!(error = %e, "could not store the upgraded cluster config");
+                }
+            });
+
             let current = live_config(&*cluster.snapshot().await, &cfg);
             if let Err(e) = seed_roster(&current, &cluster).await {
                 warn!(error = %e, "could not publish the node roster");
@@ -2021,7 +2021,7 @@ fn to_state(
             .filter(|name| node.hosts_on(name, cfg.is_managed_network(name)))
             .cloned()
             .collect(),
-        // Public networks declare open ports on the router address; wireguard
+        // Public networks declare open ports on the router address; egress
         // ones on the tunnel interface address (a VPN provider's port
         // forwarding, e.g. AirVPN). Either way, this is the set of ports the
         // scheduler may place a raw `x-clouduler.expose` entry on this node for.

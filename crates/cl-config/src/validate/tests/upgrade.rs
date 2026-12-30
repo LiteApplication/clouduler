@@ -75,3 +75,18 @@ fn two_internal_networks_ask_for_a_choice() {
     let err = ClusterConfig::parse(&raw).unwrap_err().to_string();
     assert!(err.contains("cluster.network"), "{err}");
 }
+
+#[test]
+fn a_wireguard_network_becomes_an_egress_one() {
+    if !crate::legacy_active!("0.35") {
+        return;
+    }
+    let egress = BASE.replace("networks:\n", "networks:\n  vpn:       { type: egress }\n");
+    assert_ne!(egress, BASE);
+    let old = egress.replace("type: egress", "type: wireguard");
+    assert!(needs_upgrade(&old));
+    assert_eq!(
+        ClusterConfig::parse(&old).expect("upgraded"),
+        ClusterConfig::parse(&egress).unwrap()
+    );
+}

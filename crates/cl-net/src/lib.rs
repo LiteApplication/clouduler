@@ -20,7 +20,6 @@ pub mod listeners;
 pub mod managed;
 pub mod relay;
 pub mod vxlan;
-pub mod wireguard;
 
 pub use error::{NetError, Result};
 pub use ipam::{is_managed_key, managed_docker_name, managed_key, Allocations, ManagedSync};

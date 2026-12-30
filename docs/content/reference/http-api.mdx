@@ -117,7 +117,7 @@ curl -N -H "Authorization: Bearer $KEY" \
 | GET | `/api/config` | user | none | Cluster config JSON | |
 | PUT | `/api/config` | admin | `{"config": {...}}` | 200 | Applies the config at once. |
 | POST | `/api/config/validate` | user | `{"config": {...}}` | `{valid, errors: [{path, message}]}` | |
-| POST | `/api/config/networks/{name}/rename` | admin | `{"new_name": "..."}` | 200 | Also rewrites stacks, redirects, static routes, WireGuard and the `access` lists of networks. |
+| POST | `/api/config/networks/{name}/rename` | admin | `{"new_name": "..."}` | 200 | Also rewrites stacks, redirects, static routes and the `access` lists of networks. |
 | GET | `/api/networks/{name}/status` | any | none | 200 | For a container network: `router` (stack, service, instance, node, ip, running, state `missing`, `down` or `up`) and `nodes`, each node's address on the shared segment. Empty for other kinds. 404 for an unknown network. |
 | POST | `/api/config/drives/{name}/rename` | admin | `{"new_name": "..."}` | 200 | Also rewrites stacks' volume mounts. |
 
@@ -249,7 +249,7 @@ curl -N -H "Authorization: Bearer $KEY" \
 | GET, PUT | `/api/oidc/client-secret` | user, admin | PUT: `{"client_secret": "..."}` | status, 204 | Write-only. |
 | GET, PUT | `/api/proxy-auth/client-secret` | user, admin | PUT: `{"client_secret": "..."}` | status, 204 | Write-only. |
 
-### Redirects, static routes and WireGuard
+### Redirects and static routes
 
 | Method | Path | Auth | Body | Success | Notes |
 |---|---|---|---|---|---|
@@ -257,9 +257,6 @@ curl -N -H "Authorization: Bearer $KEY" \
 | PUT, DELETE | `/api/redirects/{id}` | admin | PUT: RedirectRule | rule, 204 | |
 | GET, POST | `/api/static-routes` | user, admin | POST: StaticRoute | list, route | Optional `cloudflare_proxy` (bool, public networks only; 400 otherwise). |
 | PUT, DELETE | `/api/static-routes/{id}` | admin | PUT: StaticRoute | route, 204 | |
-| GET, POST | `/api/wireguard-ingress` | user, admin | POST: ingress rule | list, rule | |
-| PUT, DELETE | `/api/wireguard-ingress/{id}` | admin | PUT: ingress rule | rule, 204 | |
-| PUT, DELETE | `/api/wireguard/{network}/{node}` | admin | PUT: `{"content": "<wg conf>"}` | `{"interface": "..."}`, 204 | The config is sealed like a secret. |
 
 ### Registries
 

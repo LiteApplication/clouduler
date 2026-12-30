@@ -59,7 +59,7 @@ pub struct StackRequirements {
     /// Raw `deploy.placement.constraints` entries (Swarm syntax). Per-service only.
     #[serde(default)]
     pub placement_constraints: Vec<String>,
-    /// `x-clouduler.expose` entries on a port-gated (public or wireguard)
+    /// `x-clouduler.expose` entries on a port-gated (public)
     /// network: a candidate node must have the port open. Per-service only.
     #[serde(default)]
     pub bound_ports: Vec<BoundPort>,

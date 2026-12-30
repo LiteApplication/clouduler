@@ -183,7 +183,7 @@ The admin grant is a lot of power, not unlimited power. Deploys through the admi
 
 - Read a secret value. Secrets are redacted from every output, `inspect_secret` returns facts only, and reserved (cluster-internal) secrets and configs are hidden from `list_secrets`, `inspect_secret`, `list_configs` and `get_config`.
 - Deploy a stack with `x-clouduler.docker_socket` in `local` mode (root on the host), any `cap_add`, or any `devices` entry. The error says a human must deploy it through the UI or CLI. `docker_socket` with `mode: clouduler` is allowed.
-- Deploy a stack that references a reserved secret (git deploy key, registry logins, Cloudflare token, webhook secrets, self-update key, alert and WireGuard secrets). No stack can do this through any route, not only MCP.
+- Deploy a stack that references a reserved secret (git deploy key, registry logins, Cloudflare token, webhook secrets, self-update key, alert secrets). No stack can do this through any route, not only MCP.
 - Run a tool outside the focused stack, or without a focus.
 
 **Can:**

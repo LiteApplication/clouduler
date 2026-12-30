@@ -5,9 +5,9 @@ import { Disclosure, Tag } from '../../../ds';
 import { Icon } from '../../../components/Icon';
 import { CheckboxField, DurationField, IpField, KeyValueList, PortField, SelectField, TextField } from '../../../components/FormFields';
 import { isManaged, managedNodeAddressError, nodeAddressOn } from '../../../lib/managedNetwork';
-import { OpenPortsEditor, EgressInterfaceField, WireguardAddressField } from './NetworkFields';
+import { OpenPortsEditor, EgressInterfaceField } from './NetworkFields';
 
-const NET_KIND_LABEL: Record<string, string> = { public: 'public', egress: 'egress', wireguard: 'wireguard', private: 'private' };
+const NET_KIND_LABEL: Record<string, string> = { public: 'public', egress: 'egress', private: 'private' };
 
 function netKind(net: NetworkConfig): string {
   return isManaged(net) ? 'managed' : (NET_KIND_LABEL[net.type] ?? net.type);
@@ -68,28 +68,18 @@ export function NodeCard({
   // Every other network is opt-in per node: only render its editor once explicitly added,
   // and offer the rest through "Add network" below.
   const networkEntries = Object.entries(networks);
-  // A wireguard network has no value to write into the draft until its
-  // config is imported (the interface name comes back from that call), so
-  // "adding" one just reveals its import form (tracked here rather than
-  // in node.network) until the operator actually imports something.
-  const [pendingWireguard, setPendingWireguard] = useState<string[]>([]);
   const joinableNetworks = networkEntries.filter(
     ([netName, net]) =>
       netName !== clusterNetwork &&
       net.type !== 'nat' &&
       net.type !== 'container' &&
-      !(netName in node.network) &&
-      !pendingWireguard.includes(netName),
+      !(netName in node.network),
   );
   const [addingNetwork, setAddingNetwork] = useState('');
 
   const addNetworkDefault = (netName: string) => {
     const net = networks[netName];
     if (!net) return;
-    if (net.type === 'wireguard') {
-      setPendingWireguard((prev) => (prev.includes(netName) ? prev : [...prev, netName]));
-      return;
-    }
     // A managed network starts with an automatic node address (null); an
     // explicit one is optional.
     const value: NodeAddress | null =
@@ -101,12 +91,12 @@ export function NodeCard({
     onChange({ network: { ...node.network, [netName]: value } });
   };
 
-  // Networks this node has an editor for: the cluster one always, wireguard once
-  // added or pending, every other addressable kind only when listed.
+  // Networks this node has an editor for: the cluster one always, every other
+  // addressable kind only when listed.
   const shownNetworks = networkEntries.filter(([netName, net]) => {
     if (net.type === 'nat' || net.type === 'container') return false;
     if (netName === clusterNetwork) return true;
-    return netName in node.network || (net.type === 'wireguard' && pendingWireguard.includes(netName));
+    return netName in node.network;
   });
   const [openNets, setOpenNets] = useState<string[]>([]);
 
@@ -117,35 +107,8 @@ export function NodeCard({
         return null;
       } else if (netName === clusterNetwork) {
         // always shown, falls through below
-      } else if (net.type === 'wireguard') {
-        if (!(netName in node.network) && !pendingWireguard.includes(netName)) return null;
       } else if (!(netName in node.network)) {
         return null;
-      }
-      if (net.type === 'wireguard') {
-        const wg: InterfaceAddress | null =
-          typeof addr === 'string'
-            ? { interface: addr, open_ports: [] }
-            : addr && 'interface' in addr
-              ? {
-                  interface: addr.interface,
-                  open_ports: addr.open_ports ?? [],
-                  ...(addr.open_all ? { open_all: true } : {}),
-                }
-              : null;
-        return (
-          <WireguardAddressField
-            key={netName}
-            nodeName={name}
-            netName={netName}
-            addr={wg}
-            onChange={(v) => setAddress(netName, v ? { interface: v.interface, open_ports: v.open_ports, ...(v.open_all ? { open_all: true } : {}) } : null)}
-            onCancel={
-              wg === null ? () => setPendingWireguard((prev) => prev.filter((n) => n !== netName)) : undefined
-            }
-            disabled={disabled}
-          />
-        );
       }
       if (net.type === 'public') {
         const pub = (addr !== null && typeof addr === 'object' ? addr : {}) as Partial<PublicAddress>;
@@ -360,7 +323,6 @@ export function NodeCard({
         const addr = node.network[netName];
         const sum = netSummary(addr);
         const addrErr = isManaged(net) ? managedNodeAddressError(fullDraft, name, netName) : null;
-        const pendingWg = net.type === 'wireguard' && !(netName in node.network);
         return (
           <Disclosure
             key={netName}
@@ -372,7 +334,7 @@ export function NodeCard({
               </>
             }
             summary={[sum.address, sum.ports].filter(Boolean).join(' · ') || (netName === clusterNetwork ? 'address required' : 'not configured')}
-            open={pendingWg || openNets.includes(netName)}
+            open={openNets.includes(netName)}
             onOpenChange={(o) => setOpenNets((prev) => (o ? [...prev, netName] : prev.filter((n) => n !== netName)))}
           >
             {body}

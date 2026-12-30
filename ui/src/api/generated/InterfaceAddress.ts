@@ -3,7 +3,7 @@ import type { EgressFallback } from "./EgressFallback";
 import type { OpenPort } from "./OpenPort";
 
 /**
- * A node's address on an egress or wireguard network: the local host
+ * A node's address on an egress network: the local host
  * interface (a VPN tunnel, usually) a service egresses through.
  * `open_ports` names ports the tunnel's far end forwards back to this node,
  * so the scheduler only places a service exposing one where it will arrive.

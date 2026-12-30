@@ -21,9 +21,6 @@ pub enum NetworkKind {
     /// interface (a VPN tunnel, usually) that a service attached to it
     /// egresses through, instead of the node's normal route out.
     Egress,
-    /// Like `Egress`, but the tunnel is a WireGuard interface clouduler brings up
-    /// from an imported config. The node address is the derived interface name.
-    Wireguard,
     /// Like `Egress`, but outbound traffic leaves through the node's normal route
     /// (masqueraded). No node address is declared. For services that must reach
     /// addresses only the host routing table knows (a VPN peer, say).
@@ -457,7 +454,6 @@ str_enum!(pub NetworkKind {
     Private => "private",
     Public => "public",
     Egress => "egress",
-    Wireguard => "wireguard",
     Nat => "nat",
     Container => "container",
 });
@@ -483,17 +479,12 @@ impl ClusterConfig {
             || self.access_of(from).iter().any(|n| n == to)
     }
 
-    /// Names of every `Egress`, `Wireguard` or `Nat` network, the kinds a
+    /// Names of every `Egress` or `Nat` network, the kinds a
     /// service's `networks:` entry can join for outbound NAT.
     pub fn egress_networks(&self) -> std::collections::BTreeSet<String> {
         self.networks
             .iter()
-            .filter(|(_, net)| {
-                matches!(
-                    net.kind,
-                    NetworkKind::Egress | NetworkKind::Wireguard | NetworkKind::Nat
-                )
-            })
+            .filter(|(_, net)| matches!(net.kind, NetworkKind::Egress | NetworkKind::Nat))
             .map(|(name, _)| name.clone())
             .collect()
     }
@@ -648,7 +639,7 @@ impl ClusterConfig {
             .collect()
     }
 
-    /// Names of every public or wireguard network, and of every unmanaged
+    /// Names of every public network, and of every unmanaged
     /// private network on which some node declares `open_ports`: their
     /// reachability depends on a specific node, so a raw `x-clouduler.expose`
     /// port only schedules onto a node that has it open. A private network
@@ -657,7 +648,7 @@ impl ClusterConfig {
         self.networks
             .iter()
             .filter(|(name, net)| {
-                matches!(net.kind, NetworkKind::Public | NetworkKind::Wireguard)
+                net.kind == NetworkKind::Public
                     || (net.kind == NetworkKind::Private
                         && !net.is_managed()
                         && self.nodes.values().any(|node| {

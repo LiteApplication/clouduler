@@ -38,8 +38,8 @@
 .cl-ng__node--cluster .cl-ng__box { stroke: var(--brand); }
 .cl-ng__node--public .cl-ng__box { stroke: var(--ok); }
 .cl-ng__node--container .cl-ng__box { stroke: var(--warn); }
-.cl-ng__node--egress, .cl-ng__node--wireguard, .cl-ng__node--nat { opacity: 0.65; }
-.cl-ng__node--egress .cl-ng__box, .cl-ng__node--wireguard .cl-ng__box, .cl-ng__node--nat .cl-ng__box { stroke-dasharray: 4 3; stroke: var(--line-strong); }
+.cl-ng__node--egress, .cl-ng__node--nat { opacity: 0.65; }
+.cl-ng__node--egress .cl-ng__box, .cl-ng__node--nat .cl-ng__box { stroke-dasharray: 4 3; stroke: var(--line-strong); }
 
 .cl-ng__badge rect { fill: var(--warn-bg); stroke: var(--warn); stroke-width: 1; }
 .cl-ng__badge text { fill: var(--warn); font: 600 9px var(--font-mono, monospace); pointer-events: none; }

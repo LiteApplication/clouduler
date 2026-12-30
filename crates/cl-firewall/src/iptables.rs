@@ -1,5 +1,5 @@
-//! The iptables plumbing shared by the egress kill-switch, the container
-//! input filter and the wireguard ingress rules.
+//! The iptables plumbing shared by the egress kill-switch and the container
+//! input filter.
 //!
 //! Every rule set here is described as data first ([`IptablesPlan`]) and only
 //! then applied, so the exact rules are unit tested without root. Applying has

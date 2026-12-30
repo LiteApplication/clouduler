@@ -79,7 +79,6 @@ export function usePlacementContext(): PlacementContext {
               .filter(
                 ([name, net]) =>
                   net.type === 'public' ||
-                  net.type === 'wireguard' ||
                   (net.type === 'private' &&
                     !net.managed &&
                     Object.values(config?.nodes ?? {}).some((node) => {

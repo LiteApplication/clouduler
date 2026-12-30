@@ -635,7 +635,7 @@ impl Docker {
     /// with a pool-overlap error.
     ///
     /// `exclude_stacks` are `LABEL_STACK` values owned by another reconciler
-    /// (egress, wireguard), whose networks must not be mistaken for orphans.
+    /// (egress), whose networks must not be mistaken for orphans.
     pub async fn list_managed_networks(&self, exclude_stacks: &[&str]) -> Result<Vec<String>> {
         let mut filters = HashMap::new();
         filters.insert(

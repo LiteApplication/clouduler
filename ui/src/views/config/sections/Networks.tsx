@@ -361,7 +361,6 @@ function NetworkForm({
               { value: 'private', label: 'Private' },
               { value: 'public', label: 'Public' },
               { value: 'egress', label: 'Egress' },
-              { value: 'wireguard', label: 'WireGuard' },
               { value: 'nat', label: 'NAT' },
               { value: 'container', label: 'Container' },
             ]}
@@ -384,7 +383,7 @@ function NetworkForm({
               disabled={disabled}
             />
           )}
-          {net.type !== 'public' && net.type !== 'wireguard' && net.type !== 'egress' && net.type !== 'nat' && net.type !== 'container' && (
+          {net.type !== 'public' && net.type !== 'egress' && net.type !== 'nat' && net.type !== 'container' && (
             <CidrField
               id={`net-${name}-subnet`}
               label="Address range"
@@ -435,7 +434,7 @@ function NetworkForm({
               )}
             </>
           )}
-          {net.type !== 'wireguard' && net.type !== 'egress' && net.type !== 'nat' && (
+          {net.type !== 'egress' && net.type !== 'nat' && (
             <TextField
               id={`net-${name}-domain`}
               label={net.type === 'container' ? 'Hostname domain' : 'DNS domain'}

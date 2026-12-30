@@ -62,10 +62,7 @@ impl StackFile {
                         // competes with an egress network for the default route.
                         n.routed_subnets().iter().any(|s| s.prefix_len() == 0)
                     }
-                    Some(n) => matches!(
-                        n.kind,
-                        NetworkKind::Egress | NetworkKind::Wireguard | NetworkKind::Nat
-                    ),
+                    Some(n) => matches!(n.kind, NetworkKind::Egress | NetworkKind::Nat),
                     None => false,
                 };
                 if !counts {
@@ -87,7 +84,7 @@ impl StackFile {
     /// on, if any: a non managed private one wins (its domain is what
     /// containers resolve on), else public. Managed networks never get a
     /// per-stack overlay (see [`StackFile::managed_attachments`]); egress,
-    /// wireguard or nat need none either.
+    /// or nat need none either.
     pub fn overlay_network<'a>(&'a self, cluster: &ClusterConfig) -> Option<&'a str> {
         use crate::cluster::NetworkKind;
 
@@ -201,7 +198,7 @@ impl StackFile {
     ///   sit on the network the containers live on. Hostname-only entries are
     ///   enforced by the proxy on the routes published on that network, and
     ///   can sit on any usable network. A wildcard cannot take a port there.
-    /// * On a wan (egress, wireguard or nat) network every entry is enforced
+    /// * On a wan (egress or nat) network every entry is enforced
     ///   by the firewall on the stack's own containers: hostnames are allowed
     ///   on whatever the stack's DNS lookups of them return, which needs the
     ///   stack's resolver, so the stack must also have an overlay network.
@@ -249,10 +246,7 @@ impl StackFile {
                 ),
             ));
         }
-        if matches!(
-            kind,
-            Some(NetworkKind::Egress | NetworkKind::Wireguard | NetworkKind::Nat)
-        ) {
+        if matches!(kind, Some(NetworkKind::Egress | NetworkKind::Nat)) {
             if overlay.is_none() {
                 return Err(ConfigError::invalid(
                     at,
@@ -267,7 +261,7 @@ impl StackFile {
             return Err(ConfigError::invalid(
                 at,
                 format!(
-                    "{entry}: a wildcard host is checked by the proxy here and cannot take a port (a port on a wildcard is only supported on egress, wireguard and nat networks)"
+                    "{entry}: a wildcard host is checked by the proxy here and cannot take a port (a port on a wildcard is only supported on egress and nat networks)"
                 ),
             ));
         }
@@ -493,7 +487,7 @@ fn check_expose(cluster: &ClusterConfig, at: &str, expose: &ExposePort) -> Resul
             ),
         ));
     }
-    // A public network's router, a wireguard tunnel's far end and a private
+    // A public network's router, a tunnel's far end and a private
     // network where some node lists open ports gate a raw port: at least one
     // node must have it open.
     if cluster.port_gated_networks().contains(&expose.network) {

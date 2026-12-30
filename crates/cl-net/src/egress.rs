@@ -151,19 +151,12 @@ fn argv(parts: &[&str]) -> Vec<String> {
     parts.iter().map(|s| s.to_string()).collect()
 }
 
-/// `ifalias` clouduler stamps on every wireguard link it creates, so a sweep
-/// can tell its tunnels from one the operator made by hand: an egress network
-/// may legitimately point at an admin-managed interface that happens to be
-/// called `wg-something`.
-pub const WIREGUARD_LINK_ALIAS: &str = "clouduler:wireguard";
-
 #[derive(Debug, Clone, Default)]
 pub struct Wanted {
     /// Bridge names (`egress_bridge_name`) of every network this node
     /// implements, plus any whose docker network could not be removed yet and
     /// whose kill-switch must therefore stay up.
     pub bridges: BTreeSet<String>,
-    pub wg_ifaces: BTreeSet<String>,
     pub container_networks: BTreeSet<String>,
     /// Their routing tables (`container_net::container_tables`, both of each).
     pub container_tables: BTreeSet<u32>,
@@ -187,7 +180,6 @@ pub struct HostObjects {
     /// The `ip -6 rule` ones; empty on a host without `ip6tables`.
     pub policy_rules_v6: Vec<PolicyRule>,
     pub bridges: Vec<String>,
-    pub wg_links: Vec<String>,
     pub mangle_chains: Vec<String>,
     pub raw_chains: Vec<String>,
     pub container_rules: Vec<crate::container_net::IpRule>,
@@ -223,7 +215,6 @@ fn is_swept_chain(name: &str) -> bool {
     [
         NAT_CHAIN_PREFIX,
         FWD_CHAIN_PREFIX,
-        cl_firewall::wireguard::INGRESS_CHAIN_PREFIX,
         crate::container_net::CHAIN_PREFIX,
     ]
     .iter()
@@ -233,7 +224,7 @@ fn is_swept_chain(name: &str) -> bool {
 /// Decide what to remove. Pure, so it is tested without root.
 ///
 /// Conservative on purpose: only objects with clouduler's own naming prefixes
-/// (and, for wireguard links, its alias) are ever considered, and only those
+/// are ever considered, and only those
 /// whose network is not in `wanted`. Removal is ordered chains, ip rules,
 /// routing tables, then links, so nothing is deleted while something still
 /// refers to it.
@@ -243,16 +234,13 @@ pub fn plan_sweep(host: &HostObjects, wanted: &Wanted) -> Vec<SweepAction> {
         wanted_chains.insert(egress_nat_chain(bridge));
         wanted_chains.insert(egress_fwd_chain(bridge));
     }
-    for iface in &wanted.wg_ifaces {
-        wanted_chains.insert(cl_firewall::wireguard::wireguard_ingress_chain(iface));
-    }
 
     for network in &wanted.container_networks {
         for (_, chain) in crate::container_net::all_chains(network) {
             wanted_chains.insert(chain);
         }
     }
-    // The v6 chains share the names of the v4 egress and wireguard ones, plus
+    // The v6 chains share the names of the v4 egress ones, plus
     // NAT66's own for nat bridges.
     let mut wanted_chains_v6 = wanted_chains.clone();
     for bridge in &wanted.nat_bridges {
@@ -344,11 +332,6 @@ pub fn plan_sweep(host: &HostObjects, wanted: &Wanted) -> Vec<SweepAction> {
     for bridge in &host.bridges {
         if bridge.starts_with("clex-") && !wanted.bridges.contains(bridge) {
             actions.push(SweepAction::DelLink(bridge.clone()));
-        }
-    }
-    for link in &host.wg_links {
-        if !wanted.wg_ifaces.contains(link) {
-            actions.push(SweepAction::DelLink(link.clone()));
         }
     }
     let wanted_veths: BTreeSet<String> = wanted
@@ -464,10 +447,6 @@ pub fn scan_host() -> Result<HostObjects> {
             }
             if name.starts_with(crate::container_net::VETH_PREFIX) {
                 host.container_links.push(name.clone());
-            }
-            let alias = std::fs::read_to_string(path.join("ifalias")).unwrap_or_default();
-            if alias.trim() == WIREGUARD_LINK_ALIAS {
-                host.wg_links.push(name);
             }
         }
     }
@@ -704,7 +683,6 @@ mod tests {
             filter_chains: vec![
                 egress_fwd_chain(&live_bridge),
                 egress_fwd_chain(&dead_bridge),
-                cl_firewall::wireguard::wireguard_ingress_chain("wg-dead"),
                 "DOCKER-USER".into(),
                 CONTAINER_INPUT_CHAIN.into(),
                 "CLDR-IN-OTHER".into(),
@@ -724,7 +702,6 @@ mod tests {
                  32766:\tfrom all lookup main\n",
             ),
             bridges: vec![live_bridge, dead_bridge],
-            wg_links: vec!["wg-live".into(), "wg-dead".into()],
             ..HostObjects::default()
         }
     }
@@ -732,7 +709,6 @@ mod tests {
     fn wanted() -> Wanted {
         Wanted {
             bridges: [egress_bridge_name("live")].into(),
-            wg_ifaces: ["wg-live".to_string()].into(),
             ..Wanted::default()
         }
     }
@@ -858,10 +834,6 @@ mod tests {
                     chain: egress_fwd_chain(&dead_bridge)
                 },
                 SweepAction::RemoveChain {
-                    table: "filter",
-                    chain: cl_firewall::wireguard::wireguard_ingress_chain("wg-dead")
-                },
-                SweepAction::RemoveChain {
                     table: "nat",
                     chain: egress_nat_chain(&dead_bridge)
                 },
@@ -872,7 +844,6 @@ mod tests {
                 }),
                 SweepAction::FlushTable(5002),
                 SweepAction::DelLink(dead_bridge),
-                SweepAction::DelLink("wg-dead".into()),
             ]
         );
     }
@@ -893,7 +864,6 @@ mod tests {
     fn a_sweep_with_everything_wanted_does_nothing() {
         let mut wanted = wanted();
         wanted.bridges.insert(egress_bridge_name("dead"));
-        wanted.wg_ifaces.insert("wg-dead".into());
         assert!(plan_sweep(&host(), &wanted).is_empty());
     }
 

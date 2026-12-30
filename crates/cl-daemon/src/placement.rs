@@ -146,7 +146,7 @@ pub fn service_placements(state: &ClusterState, cfg: &ClusterConfig) -> Vec<Serv
 /// scheduler picks one (`cl_sched::run::overlay_network_name`: the declared
 /// network of subnet-addressed kind, not just whichever sorts first), so the
 /// addresses looked up here are the addresses the containers actually got.
-/// A stack with no such network (public/egress/wireguard only) contributes
+/// A stack with no such network (public/egress only) contributes
 /// nothing here, same as it gets no overlay built for it at all.
 fn networks_by_stack(state: &ClusterState, cfg: &ClusterConfig) -> Vec<(String, String)> {
     state

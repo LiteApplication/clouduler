@@ -1,7 +1,7 @@
 //! Container-kind networks: traffic to a routed subnet is sent through a
 //! router container that sits on a cluster-wide L2 segment.
 //!
-//! Like `egress` and `wireguard`, everything here is pure: names, the policy
+//! Like `egress`, everything here is pure: names, the policy
 //! routing plan as data, the iptables chains and the routes pushed into
 //! container network namespaces. The daemon's reconcile loop owns applying
 //! them. The two applying helpers at the bottom ([`apply_routing`],

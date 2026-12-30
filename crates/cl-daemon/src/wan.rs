@@ -1,4 +1,4 @@
-//! `allowed` lists on wan (egress, wireguard and nat) networks.
+//! `allowed` lists on wan (egress and nat) networks.
 //!
 //! The bridge of such a network is shared by every stack on it, so a stack is
 //! recognised by the addresses its containers hold there ([`start`] reads them

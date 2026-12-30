@@ -150,10 +150,10 @@ fn check_node_address(
             at,
             "a public network takes an ipv4, ipv6 and/or domain block",
         )),
-        (NetworkKind::Egress | NetworkKind::Wireguard, NodeAddress::Interface(addr)) => {
+        (NetworkKind::Egress, NodeAddress::Interface(addr)) => {
             check_interface_address(at, addr)
         }
-        (NetworkKind::Egress | NetworkKind::Wireguard, _) => Err(ConfigError::invalid(
+        (NetworkKind::Egress, _) => Err(ConfigError::invalid(
             at,
             format!("a {} network takes a bare host interface name", net.kind),
         )),

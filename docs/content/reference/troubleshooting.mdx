@@ -136,11 +136,11 @@ Details: [Placement](/docs/features/placement), [Stacks](/docs/features/stacks),
 |---|---|
 | Changed a secret or config, the container still sees the old value | The file is rewritten within about 10 seconds but the container is not recreated. Redeploy the stack or restart the instance. Rotating a database password this way locks the service out until both sides match. |
 | A password is rejected | A bundled `file:` secret keeps its trailing newline; `secret set --file` strips one. Use `printf '%s'` or a generated secret. |
-| Container cannot reach the internet | Overlay Docker networks have masquerade off. Add an `egress`, `wireguard` or `nat` network (`nat` is simplest). |
-| Service on an `egress` network stays down | The interface (for example `wg0`) must already exist on the node; Clouduler never creates an `egress` interface. `wireguard` networks are created by Clouduler. |
+| Container cannot reach the internet | Overlay Docker networks have masquerade off. Add an `egress` or `nat` network (`nat` is simplest). |
+| Service on an `egress` network stays down | The interface (for example `wg0`) must already exist on the node; Clouduler never creates an `egress` interface. |
 | Containers on the stack overlay silently drop traffic | `ethtool` is not installed on the node. `clouduler init` warns about it. |
 | A `ports:` entry is open on one node only | It binds on the node running the container. For a port open on every node use `x-clouduler.expose`, and firewall it yourself: it binds `0.0.0.0` on every node regardless of network. |
-| Network collision refused (`rename one of them`) | Two egress or wireguard networks hash to the same bridge subnet or routing table. Rename one. |
+| Network collision refused (`rename one of them`) | Two egress networks hash to the same bridge subnet or routing table. Rename one. |
 | Config keys like `deploy.restart_policy` do nothing | They are accepted but not acted on. Use the service-level `restart:` key. |
 | `auto_update` does not update a service | It acts only at a registry check (`updates.check_interval`, default 6h, or **Refresh**), waits out its `delay`, and skips stopped instances, instances mid-update, stacks in emergency mode, and a digest whose automatic update already failed. The Updates page shows what it is waiting for. |
 | Stack rejected: `per-volume replication cannot be turned off` | `x-clouduler.volume_sync.VOL.enabled` is no longer accepted. Remove it; see the [stack spec](/docs/reference/stack-spec). |

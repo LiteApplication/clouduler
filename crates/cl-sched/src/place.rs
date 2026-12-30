@@ -1339,7 +1339,7 @@ mod tests {
     }
 
     /// A nat network takes no per-node config at all, so it never narrows
-    /// candidates the way an ordinary network (or an egress/wireguard
+    /// candidates the way an ordinary network (or an egress
     /// interface) does: every node implements it identically.
     #[test]
     fn a_nat_network_does_not_narrow_the_candidates() {

@@ -30,7 +30,6 @@ pub mod stacks;
 pub mod static_routes;
 pub mod terraform;
 pub mod updates;
-pub mod wireguard;
 
 use axum::Router;
 
@@ -106,7 +105,6 @@ pub fn router() -> Router<AppState> {
         .merge(registries::router())
         .merge(restic::router())
         .merge(updates::router())
-        .merge(wireguard::router())
 }
 
 #[cfg(test)]

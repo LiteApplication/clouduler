@@ -32,7 +32,6 @@ import type {
   SnapshotInfo,
   StaticRouteRule,
   UpdateRow,
-  WireguardIngressRule,
 } from '../api/types';
 
 /** Fields the server puts in the state body that the ui does not read, so
@@ -78,7 +77,6 @@ export interface MockDb {
   proxyRoutes: ProxyRoute[];
   redirects: RedirectRule[];
   staticRoutes: StaticRouteRule[];
-  wireguardIngress: WireguardIngressRule[];
   registries: RegistryAccount[];
   apiKeys: ApiKey[];
   mcpClients: McpClient[];

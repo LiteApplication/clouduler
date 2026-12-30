@@ -28,7 +28,6 @@ pub mod stream;
 pub mod ui;
 pub mod volume_ops;
 pub mod webhook_guard;
-pub mod wireguard;
 
 pub use error::ApiError;
 pub use nudges::Nudges;

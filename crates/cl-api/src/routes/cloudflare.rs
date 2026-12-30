@@ -1,8 +1,7 @@
 //! `/api/cloudflare/token`: setting the Cloudflare API token from the web ui.
 //!
-//! Write-only: sealed and stored as a cluster secret (`cl_api::cloudflare::CLOUDFLARE_TOKEN_SECRET`), like the wireguard
-//! config import (`crate::routes::wireguard::put_config`); only its presence is reported back. Replicated through raft so
-//! certificate issuance and DNS publishing survive a leader failover.
+//! Write-only: sealed and stored as a cluster secret (`cl_api::cloudflare::CLOUDFLARE_TOKEN_SECRET`) Only its presence is
+//! reported back. Replicated through raft so certificate issuance and DNS publishing survive a leader failover.
 
 use axum::extract::State;
 use axum::http::StatusCode;

@@ -87,7 +87,6 @@ import type { UpdatePhase } from './generated/UpdatePhase';
 import type { VolumeIdStr } from './generated/VolumeIdStr';
 import type { VolumeState } from './generated/VolumeState';
 import type { WebConfig } from './generated/WebConfig';
-import type { WireguardIngressRule } from './generated/WireguardIngressRule';
 import type { UserRole } from './generated/UserRole';
 import type { WrappedKeyEntry } from './generated/WrappedKeyEntry';
 export type {
@@ -168,7 +167,6 @@ export type {
   VolumeIdStr,
   VolumeState,
   WebConfig,
-  WireguardIngressRule,
   UserRole,
   WrappedKeyEntry,
 };
@@ -188,7 +186,7 @@ export interface NodeState {
   /** Every network this node has any address on. */
   networks: string[];
   /** network name -> ports this node has open on it (public router
-   *  forwarding, or a wireguard tunnel's far end forwarding a port back). */
+   *  forwarding, or a tunnel's far end forwarding a port back). */
   open_ports: Record<string, [PortProtocol, number][]>;
   /** Networks on which this node declares every port open (`open_all`); the
    *  server always sends it, optional here for older fixtures. */
@@ -445,8 +443,8 @@ export interface StackRequirements {
    *  same reasoning as `pinned_node`. */
   placement_constraints: string[];
   /** `x-clouduler.expose` entries. A node needs the port marked open in its
-   *  `open_ports` to be a candidate, but only when the network is public or
-   *  wireguard kind, or an unmanaged private network where some node lists
+   *  `open_ports` to be a candidate, but only when the network is public, or
+   *   an unmanaged private network where some node lists
    *  open ports (a nat/egress network's expose entry, if any, needs
    *  no such check). Per-service only, same reasoning as `pinned_node`. */
   bound_ports: { network: string; protocol: PortProtocol; published: number }[];
@@ -904,7 +902,7 @@ export interface PrivateAddress {
   open_all?: boolean;
 }
 
-/** An egress or wireguard network's host interface address. Serializes as a
+/** An egress network's host interface address. Serializes as a
  *  bare string when `open_ports` is empty and `fallback` is unset. */
 export interface InterfaceAddress {
   interface: string;

@@ -369,7 +369,7 @@ pub struct HostServices {
     /// their containers are held to the same rules as the overlay's, with DNS
     /// answered on the network's own gateway.
     pub managed: Vec<(Ipv4Net, Ipv4Addr)>,
-    /// Container bridges by interface name (egress, wireguard and nat). Each
+    /// Container bridges by interface name (egress and nat). Each
     /// gets a final `-i <bridge> -j DROP` behind the accepts and the pool
     /// drops, so a spoofed source address cannot slip past the pool match.
     pub bridges: Vec<String>,
@@ -581,7 +581,7 @@ pub fn container_input_plan_v6(pools: &[Ipv6Net], bridges: &[String]) -> Iptable
     }
 }
 
-/// Chain-name prefixes this module and `wireguard` create. The orphan sweep
+/// Chain-name prefixes this module creates. The orphan sweep
 /// touches chains with these prefixes and nothing else.
 pub const NAT_CHAIN_PREFIX: &str = "CLDR-NAT-";
 

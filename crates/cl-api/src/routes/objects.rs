@@ -19,7 +19,6 @@ use crate::redirects::REDIRECTS_CONFIG;
 use crate::secrets::{self, Charset};
 use crate::server::AppState;
 use crate::static_routes::STATIC_ROUTES_CONFIG;
-use crate::wireguard::{is_reserved_wireguard_secret, WIREGUARD_INGRESS_CONFIG};
 
 /// Reserved configs the ui reads live from `/api/state` (update and backup status); every other reserved one stays out of it.
 pub(crate) fn is_state_visible(name: &str) -> bool {
@@ -43,7 +42,6 @@ pub(crate) fn is_reserved(name: &str) -> bool {
         || name == crate::auth::oauth::MCP_CLIENTS_CONFIG
         || name == REDIRECTS_CONFIG
         || name == STATIC_ROUTES_CONFIG
-        || name == WIREGUARD_INGRESS_CONFIG
         || name == cl_alert::settings::SETTINGS_CONFIG
         || super::self_update::is_reserved_config(name)
         || super::git_backup::is_reserved_config(name)
@@ -53,7 +51,6 @@ pub(crate) fn is_reserved_secret(name: &str) -> bool {
     name.starts_with("_clouduler_alert_")
         || super::self_update::is_reserved_secret(name)
         || cl_sched::registries::is_registry_secret(name)
-        || is_reserved_wireguard_secret(name)
         || is_reserved_cloudflare_secret(name)
         || is_reserved_dns_secret(name)
         || is_reserved_oidc_secret(name)

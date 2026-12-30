@@ -9,7 +9,7 @@
 
 use std::hash::{Hash, Hasher};
 
-/// Second octet of the pool reserved for egress (and wireguard) bridges.
+/// Second octet of the pool reserved for egress bridges.
 pub const EGRESS_POOL_BASE: u8 = 245;
 
 /// Second octet of the pool reserved for nat-kind bridges. Its own base so a
@@ -48,7 +48,7 @@ pub fn stable_hasher() -> siphasher::sip::SipHasher13 {
     siphasher::sip::SipHasher13::new_with_keys(0, 0)
 }
 
-/// The policy routing table an egress or wireguard network's bridge looks up.
+/// The policy routing table an egress network's bridge looks up.
 ///
 /// Deliberately the SipHash the daemon always used for this, not FNV: the
 /// ids of networks that already exist on live nodes must not change.

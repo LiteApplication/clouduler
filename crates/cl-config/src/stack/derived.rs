@@ -154,7 +154,7 @@ impl StackFile {
             .or_else(|| self.stack_node().map(str::to_string))
     }
 
-    /// The egress, wireguard or nat network this service attaches to, if any (at
+    /// The egress or nat network this service attaches to, if any (at
     /// most one), so the scheduler can pin it to a node implementing it.
     pub fn egress_network(&self, service: &str, cluster: &ClusterConfig) -> Option<String> {
         let svc = self.services.get(service)?;
@@ -163,7 +163,7 @@ impl StackFile {
             .find(|net| {
                 matches!(
                     cluster.networks.get(net.as_str()).map(|n| n.kind),
-                    Some(NetworkKind::Egress | NetworkKind::Wireguard | NetworkKind::Nat)
+                    Some(NetworkKind::Egress | NetworkKind::Nat)
                 )
             })
             .cloned()

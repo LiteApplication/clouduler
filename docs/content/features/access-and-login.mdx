@@ -294,7 +294,7 @@ A route with `allow_internal: false` asks for a login in both cases. Only privat
 
 A node's proxy sees a container on another node as that node. To tell them apart, a node sends the connections of containers that must log in from a reserved source port range (20000 to 29999, one block of 1000 per network), so at most 10 networks can set `containers: false`. Limits:
 
-- A container that reaches the proxy through a nat, egress or wireguard network is not recognised, and skips the login.
+- A container that reaches the proxy through a nat or egress network is not recognised, and skips the login.
 - After the setting changes or a stack is first deployed, it takes a few seconds to apply on every node. Connections already open keep what they had.
 
 **Cloudflare proxy.** On the **Service login** settings page, **Proxy the portal through Cloudflare** (`proxy.auth.cloudflare_proxy`, off by default) publishes the portal's DNS records with Cloudflare's proxy on. It only affects the public networks you listed, and the checkbox appears only when one is listed. It follows the same rule as route hostnames: see `cloudflare_proxy` in [Proxy and TLS](/docs/features/proxy-and-tls).

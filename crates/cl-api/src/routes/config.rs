@@ -12,7 +12,6 @@ use crate::error::ApiError;
 use crate::redirects::{RedirectStore, REDIRECTS_CONFIG};
 use crate::server::AppState;
 use crate::static_routes::{StaticRouteStore, STATIC_ROUTES_CONFIG};
-use crate::wireguard::{WireguardIngressStore, WIREGUARD_INGRESS_CONFIG};
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -284,7 +283,7 @@ struct RenameNetworkRequest {
 
 /// Rename a network everywhere: the config (`networks` key, address maps, `web.network`,
 /// `cluster.network`), every stack naming it, and the stores holding a plain `network: String`
-/// (redirects, static routes, wireguard ingress). Not atomic (one raft entry per piece), but a partial failure is surfaced.
+/// (redirects, static routes). Not atomic (one raft entry per piece), but a partial failure is surfaced.
 async fn rename_network(
     _admin: RequireAdmin,
     State(state): State<AppState>,
@@ -309,10 +308,8 @@ async fn rename_network(
         )));
     }
 
-    let is_wireguard = net.kind == cl_config::NetworkKind::Wireguard;
     let is_managed = net.is_managed();
     config.networks.insert(new_name.clone(), net);
-    let node_names: Vec<String> = config.nodes.keys().cloned().collect();
     for node in config.nodes.values_mut() {
         if let Some(addr) = node.network.remove(&old_name) {
             node.network.insert(new_name.clone(), addr);
@@ -365,11 +362,6 @@ async fn rename_network(
         move_managed_allocations(&state, &old_name, &new_name).await?;
     }
 
-    // The sealed wireguard config is keyed by network name, so it must move too.
-    if is_wireguard {
-        rename_wireguard_secrets(&state, &old_name, &new_name, &node_names).await?;
-    }
-
     let cluster_state = state.cluster.snapshot().await;
     for (stack_name, stack) in &cluster_state.stacks {
         let Ok(mut file) = StackFile::parse(&stack.spec) else {
@@ -397,7 +389,6 @@ async fn rename_network(
 
     rename_in_redirects(&state, &old_name, &new_name).await?;
     rename_in_static_routes(&state, &old_name, &new_name).await?;
-    rename_in_wireguard_ingress(&state, &old_name, &new_name).await?;
 
     Ok(StatusCode::OK)
 }
@@ -560,52 +551,6 @@ fn rename_drive_in_stack(file: &mut StackFile, old: &str, new: &str) -> bool {
     changed
 }
 
-/// Submitted still sealed (no key needed) as put-then-remove per node, since there is no rename request.
-async fn rename_wireguard_secrets(
-    state: &AppState,
-    old: &str,
-    new: &str,
-    nodes: &[String],
-) -> Result<(), ApiError> {
-    for node in nodes {
-        let old_name = crate::wireguard::wireguard_secret_name(old, node);
-        let cluster_state = state.cluster.snapshot().await;
-        let Some(entry) = cluster_state.secrets.get(&old_name).cloned() else {
-            continue;
-        };
-        drop(cluster_state);
-
-        let new_name = crate::wireguard::wireguard_secret_name(new, node);
-        let response = state
-            .cluster
-            .submit(cl_raft::Request::PutSecret {
-                name: new_name,
-                sealed: entry.sealed,
-                key_fingerprint: entry.key_fingerprint,
-                owner: entry.owner,
-            })
-            .await
-            .map_err(ApiError::not_leader)?;
-        if let Some(msg) = response.error {
-            return Err(ApiError::Internal(format!(
-                "moving wireguard config for {node}: {msg}"
-            )));
-        }
-
-        let response = state
-            .cluster
-            .submit(cl_raft::Request::RemoveSecret { name: old_name })
-            .await
-            .map_err(ApiError::not_leader)?;
-        if let Some(msg) = response.error {
-            return Err(ApiError::Internal(format!(
-                "removing old wireguard config for {node}: {msg}"
-            )));
-        }
-    }
-    Ok(())
-}
-
 async fn rename_in_redirects(state: &AppState, old: &str, new: &str) -> Result<(), ApiError> {
     let cluster_state = state.cluster.snapshot().await;
     let mut store = RedirectStore::load(&cluster_state);
@@ -651,38 +596,6 @@ async fn rename_in_static_routes(state: &AppState, old: &str, new: &str) -> Resu
         .cluster
         .submit(cl_raft::Request::PutConfig {
             name: STATIC_ROUTES_CONFIG.to_string(),
-            content: store.encode(),
-            owner: None,
-        })
-        .await
-        .map_err(ApiError::not_leader)?;
-    if let Some(msg) = response.error {
-        return Err(ApiError::Internal(msg));
-    }
-    Ok(())
-}
-
-async fn rename_in_wireguard_ingress(
-    state: &AppState,
-    old: &str,
-    new: &str,
-) -> Result<(), ApiError> {
-    let cluster_state = state.cluster.snapshot().await;
-    let mut store = WireguardIngressStore::load(&cluster_state);
-    let mut changed = false;
-    for rule in store.rules.iter_mut() {
-        if rule.network == old {
-            rule.network = new.to_string();
-            changed = true;
-        }
-    }
-    if !changed {
-        return Ok(());
-    }
-    let response = state
-        .cluster
-        .submit(cl_raft::Request::PutConfig {
-            name: WIREGUARD_INGRESS_CONFIG.to_string(),
             content: store.encode(),
             owner: None,
         })

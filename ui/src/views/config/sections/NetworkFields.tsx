@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from 'react';
 import { parseDocument } from 'yaml';
 import { useClusterState } from '../../../state/store';
-import { api, ApiError, encodeText } from '../../../api/client';
+import { api } from '../../../api/client';
 import type { ClusterConfig, ContainerDns, ContainerNetwork, ContainerOpenPort, ManagedOpenPort, EgressFallback, InterfaceAddress, OpenPort, PortProtocol } from '../../../api/types';
-import { CheckOption, HelpTip, useConfirm } from '../../../ds';
+import { CheckOption, HelpTip } from '../../../ds';
 import { Icon } from '../../../components/Icon';
 import { CheckboxField, IpField, PortField, SelectField, TextField } from '../../../components/FormFields';
 
@@ -344,7 +344,7 @@ export function ManagedOpenPortsEditor({
 }
 
 /** Ports a node has open on one network's address: a router forwarding them
- *  in (public) or a VPN tunnel's far end forwarding them back (wireguard). */
+ *  in (public) or a VPN tunnel's far end forwarding them back (egress). */
 export function OpenPortsEditor({
   idPrefix,
   ports,
@@ -598,168 +598,6 @@ export function EgressInterfaceField({
             disabled={disabled}
           />
         </>
-      )}
-    </div>
-  );
-}
-
-/**
- * A wireguard-kind network is not addressable by an IP or interface name the
- * admin picks: importing a config seals it as a secret and clouduler derives
- * the tunnel interface name itself, returned by the import call and stored
- * as this node's address on the network. Applies immediately, like
- * `SecretForm`, rather than waiting on the draft's own Save.
- */
-export function WireguardAddressField({
-  nodeName,
-  netName,
-  addr,
-  onChange,
-  onCancel,
-  disabled,
-}: {
-  nodeName: string;
-  netName: string;
-  addr: InterfaceAddress | null;
-  onChange: (addr: InterfaceAddress | null) => void;
-  /** Drops this network from the node before any config has been imported
-   *  for it (i.e. undoes \"Add network\" rather than removing a live one). */
-  onCancel?: () => void;
-  disabled: boolean;
-}) {
-  const confirm = useConfirm();
-  const [mode, setMode] = useState<'paste' | 'file'>('paste');
-  const [text, setText] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const onFile = async (file: File) => setText(await file.text());
-
-  const importConfig = async () => {
-    setError(null);
-    setBusy(true);
-    try {
-      const result = await api.putWireguardConfig(netName, nodeName, encodeText(text));
-      onChange({ interface: result.interface, open_ports: [] });
-      setText('');
-    } catch (err) {
-      console.error(`[wireguard] failed to import config for ${nodeName}/${netName}:`, err);
-      setError(err instanceof ApiError ? err.message : 'failed to import wireguard config');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const remove = async () => {
-    const ok = await confirm({
-      title: `Remove the WireGuard config for ${nodeName}?`,
-      body: `${nodeName} stops using its imported tunnel config on ${netName}.`,
-      confirmLabel: 'Remove config',
-      confirmVariant: 'danger',
-    });
-    if (!ok) return;
-    setError(null);
-    setBusy(true);
-    try {
-      await api.removeWireguardConfig(netName, nodeName);
-      onChange(null);
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'failed to remove wireguard config');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  if (addr) {
-    return (
-      <div className="card" style={{ marginBottom: 8 }}>
-        <strong>{netName}</strong> <span className="faint">(wireguard)</span>
-        <p className="field-hint">
-          Imported. Tunnel interface: <span className="mono">{addr.interface}</span>
-        </p>
-        {error && (
-          <p className="field-error">
-            <Icon name="alert-circle" /> {error}
-          </p>
-        )}
-        <OpenPortsEditor
-          idPrefix={`node-${nodeName}-${netName}`}
-          ports={addr.open_ports}
-          onChange={(open_ports) => onChange({ ...addr, open_ports })}
-          openAll={!!addr.open_all}
-          onOpenAllChange={(open_all) => onChange({ ...addr, open_all })}
-          disabled={disabled}
-        />
-        {!disabled && (
-          <button className="danger" onClick={remove} disabled={busy}>
-            <Icon name="trash" /> Remove
-          </button>
-        )}
-      </div>
-    );
-  }
-
-  return (
-    <div className="card" style={{ marginBottom: 8 }}>
-      <div className="section-head">
-        <span>
-          <strong>{netName}</strong> <span className="faint">(wireguard)</span>
-        </span>
-        {!disabled && onCancel && (
-          <button
-            className="ghost"
-            onClick={onCancel}
-            aria-label={`remove ${netName} from ${nodeName}`}
-            title={`Remove ${netName} from this node`}
-          >
-            <Icon name="close" />
-          </button>
-        )}
-      </div>
-      <div className="field">
-        <label>Config source</label>
-        <div className="segmented" role="tablist">
-          <button type="button" role="tab" aria-selected={mode === 'paste'} onClick={() => setMode('paste')}>
-            <Icon name="edit" /> Paste
-          </button>
-          <button type="button" role="tab" aria-selected={mode === 'file'} onClick={() => setMode('file')}>
-            <Icon name="file" /> File
-          </button>
-        </div>
-      </div>
-      {mode === 'file' && (
-        <div className="field">
-          <label htmlFor={`node-${nodeName}-${netName}-wg-file`}>File</label>
-          <input
-            id={`node-${nodeName}-${netName}-wg-file`}
-            type="file"
-            onChange={(e) => e.target.files?.[0] && onFile(e.target.files[0])}
-            disabled={disabled}
-          />
-        </div>
-      )}
-      <div className="field">
-        <label htmlFor={`node-${nodeName}-${netName}-wg-text`}>wg-quick config</label>
-        <textarea
-          id={`node-${nodeName}-${netName}-wg-text`}
-          rows={8}
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          placeholder={
-            '[Interface]\nPrivateKey = ...\nAddress = ...\n\n[Peer]\nPublicKey = ...\nEndpoint = ...\nAllowedIPs = 0.0.0.0/0'
-          }
-          disabled={disabled}
-        />
-      </div>
-      {error && (
-        <p className="field-error">
-          <Icon name="alert-circle" /> {error}
-        </p>
-      )}
-      {!disabled && (
-        <button type="button" onClick={importConfig} disabled={busy || !text.trim()}>
-          <Icon name="check" /> Import
-        </button>
       )}
     </div>
   );

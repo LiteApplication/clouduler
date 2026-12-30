@@ -1,4 +1,4 @@
-//! Wiring egress and wireguard networks into the daemon: for every such network
+//! Wiring egress networks into the daemon: for every such network
 //! this node has a host interface address for, keep its bridge, its kill-switch
 //! iptables rules and its docker network up.
 //!
@@ -13,17 +13,9 @@
 //! (`RECONCILE_INTERVAL`) rather than using the boot snapshot, so a newly added
 //! egress network comes up on the next tick without a restart. See
 //! `docs/live-config.md` for what applies live.
-//!
-//! A wireguard-kind network is an egress network whose interface clouduler itself
-//! creates and configures, from a config imported through the api and stored as a
-//! sealed secret (`cl_api::wireguard::wireguard_secret_name`). Once up, it is
-//! indistinguishable from a plain egress interface to everything below (same
-//! bridge, kill-switch and docker network). It additionally gets an ingress
-//! ruleset for ports let in through the tunnel and forwarded to this node's own
-//! address, where an already-published docker port bind picks them up.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::net::{IpAddr, Ipv6Addr};
+use std::net::IpAddr;
 use std::ops::RangeInclusive;
 use std::sync::Arc;
 use std::time::Duration;
@@ -31,7 +23,6 @@ use std::time::Duration;
 use crate::host_v6::{self, route_plan, RoutePlan};
 use crate::restrict::{names_to_resolve, restricted_stacks, restrictions, HostResolver};
 use anyhow::{Context, Result};
-use cl_api::wireguard::{wireguard_secret_name, WireguardIngressStore};
 use cl_config::{ClusterConfig, InterfaceAddress, NetworkKind, NodeAddress, Protocol};
 use cl_docker::{Docker, NetworkSpec};
 use cl_firewall::egress::{
@@ -44,17 +35,12 @@ use cl_firewall::restrict::{
     forward_plan_wan_v6, forward_plan_with_wan, redirect_plan, Restriction, WanRestriction,
     FORWARD_CHAIN, REDIRECT_CHAIN,
 };
-use cl_firewall::wireguard::{
-    wireguard_ingress_iptables_plan, wireguard_ingress_iptables_plan_v6, IngressRule,
-};
 use cl_net::egress::{
     egress_bridge_name, egress_docker_name, egress_gateway, egress_subnet, egress_subnet_v6,
     ensure_egress_bridge, nat_docker_name, nat_subnet, nat_subnet_v6, Wanted,
 };
 use cl_net::vxlan::Overlay;
-use cl_net::wireguard::{ensure_wireguard_interface, parse_wg_quick, WireguardConfig};
 use cl_raft::node::ClusterNode;
-use cl_secret::{ClusterKey, Sealed};
 use tracing::{debug, info, warn};
 
 const RECONCILE_INTERVAL: Duration = Duration::from_secs(10);
@@ -63,34 +49,25 @@ const RECONCILE_INTERVAL: Duration = Duration::from_secs(10);
 /// one stack, so a future per-stack sweep never mistakes it for orphaned.
 pub const OWNER: &str = "_cluster";
 
-/// Every egress or wireguard network this node implements, network name -> (kind,
-/// address). For wireguard the interface name in the address is still the one in
-/// `node.network`, but names a tunnel clouduler manages.
-pub fn interfaces_of(
-    cfg: &ClusterConfig,
-    node_name: &str,
-) -> BTreeMap<String, (NetworkKind, InterfaceAddress)> {
+/// Every egress network this node implements, network name -> address.
+pub fn interfaces_of(cfg: &ClusterConfig, node_name: &str) -> BTreeMap<String, InterfaceAddress> {
     let Some(node) = cfg.nodes.get(node_name) else {
         return BTreeMap::new();
     };
     cfg.networks
         .iter()
-        .filter(|(_, net)| matches!(net.kind, NetworkKind::Egress | NetworkKind::Wireguard))
-        .filter_map(|(name, net)| match node.network.get(name) {
-            Some(NodeAddress::Interface(addr)) => Some((name.clone(), (net.kind, addr.clone()))),
+        .filter(|(_, net)| net.kind == NetworkKind::Egress)
+        .filter_map(|(name, _)| match node.network.get(name) {
+            Some(NodeAddress::Interface(addr)) => Some((name.clone(), addr.clone())),
             _ => None,
         })
         .collect()
 }
 
 /// The interface a network's traffic should leave through right now. Only an
-/// `egress`-kind address with a `fallback` ever probes anything; everything else
-/// uses its configured interface unconditionally, so a cluster that never opted
+/// address with a `fallback` ever probes anything, so a cluster that never opted
 /// in pays nothing per tick.
-async fn effective_interface(kind: NetworkKind, addr: &InterfaceAddress, network: &str) -> String {
-    if kind != NetworkKind::Egress {
-        return addr.interface.clone();
-    }
+async fn effective_interface(addr: &InterfaceAddress, network: &str) -> String {
     let Some(fallback) = &addr.fallback else {
         return addr.interface.clone();
     };
@@ -136,7 +113,6 @@ pub fn start(
     node_name: &str,
     cluster: &Arc<ClusterNode>,
     docker: cl_docker::DockerHandle,
-    key_rx: tokio::sync::watch::Receiver<Option<Arc<ClusterKey>>>,
     wan: Arc<crate::wan::WanFirewall>,
 ) -> tokio::task::JoinHandle<()> {
     let cluster = cluster.clone();
@@ -221,7 +197,7 @@ pub fn start(
 
             let interfaces = interfaces_of(&cfg, &node_name);
 
-            // v6 on every nat, egress and wireguard bridge, or on none when the
+            // v6 on every nat and egress bridge, or on none when the
             // host cannot filter it. The host prepares for forwarding first,
             // so enabling it never costs the node its own default route.
             let wants_v6 =
@@ -240,7 +216,7 @@ pub fn start(
 
             // Nat networks need no per-node interface at all: every node
             // implements them the same way, so this runs regardless of
-            // whether the node has any egress/wireguard interfaces below.
+            // whether the node has any egress interfaces below.
             for (network, net) in &cfg.networks {
                 if net.kind != NetworkKind::Nat {
                     continue;
@@ -293,60 +269,15 @@ pub fn start(
             if interfaces.is_empty() {
                 continue;
             }
-            // Read fresh every pass rather than cached: a node started with
-            // no key still brings wireguard tunnels up once one is delivered
-            // to it, without a restart.
-            let key = key_rx.borrow().clone();
-            let internal_addr = cfg
-                .nodes
-                .get(&node_name)
-                .zip(cfg.cluster_network())
-                .and_then(|(node, (internal, _))| node.ip_on(internal));
-
-            // The v6 address each wireguard tunnel carries, for its route and
-            // for the ingress DNAT target.
-            let mut tunnel_v6: BTreeMap<String, Option<Ipv6Addr>> = BTreeMap::new();
-            let ingress_store = WireguardIngressStore::load(&*cluster.snapshot().await);
-            for (network, (kind, addr)) in &interfaces {
-                let iface = &addr.interface;
-                if *kind == NetworkKind::Wireguard {
-                    let ingress = TunnelIngress {
-                        internal_addr,
-                        iface_addr: addr,
-                        store: &ingress_store,
-                    };
-                    match ensure_tunnel(
-                        &cluster,
-                        key.as_deref(),
-                        &node_name,
-                        network,
-                        iface,
-                        v6,
-                        ingress,
-                    )
-                    .await
-                    {
-                        Ok(v6_addr) => {
-                            tunnel_v6.insert(network.clone(), v6_addr);
-                        }
-                        Err(e) => {
-                            warn!(network = %network, iface = %iface, error = %e, "cannot bring up the wireguard tunnel");
-                            continue;
-                        }
-                    }
-                }
-                let effective = effective_interface(*kind, addr, network).await;
-                let v6_mode = v6.then(|| V6Mode {
-                    tunnel_has_v6: tunnel_v6.get(network).is_some_and(Option::is_some),
-                });
+            for (network, addr) in &interfaces {
+                let effective = effective_interface(addr, network).await;
                 let peer_ports = crate::expose::bridge_peer_ports(&state, &node_name, network);
                 if let Err(e) = ensure_one(
                     netlink.as_ref(),
                     &docker,
                     network,
                     &effective,
-                    *kind,
-                    v6_mode,
+                    v6,
                     &peer_ports,
                 )
                 .await
@@ -354,34 +285,12 @@ pub fn start(
                     warn!(network = %network, iface = %effective, error = %e, "cannot bring up the egress network");
                 }
             }
-
-            // Applied whether or not the node has an internal address yet: the
-            // default deny must not depend on it, only the DNAT target does.
-            for (network, (kind, iface_addr)) in &interfaces {
-                if *kind != NetworkKind::Wireguard {
-                    continue;
-                }
-                let iface = &iface_addr.interface;
-                let v6_target = v6.then(|| tunnel_v6.get(network).copied().flatten());
-                if let Err(e) = apply_ingress(
-                    iface,
-                    internal_addr,
-                    v6_target,
-                    network,
-                    iface_addr,
-                    &ingress_store,
-                )
-                .await
-                {
-                    warn!(network = %network, iface = %iface, error = %e, "cannot apply wireguard ingress rules");
-                }
-            }
         }
     })
 }
 
 /// Every container bridge that can carry v6, by interface name: the `clex-`
-/// bridge of each egress and wireguard network this node implements, plus the
+/// bridge of each egress network this node implements, plus the
 /// docker bridges of the nat networks already brought up. Sorted and unique so
 /// the filter is stable between passes. Listed whether or not v6 ends up on
 /// (an unused `-i` rule is harmless); a missing one would leave a link-local
@@ -659,9 +568,8 @@ fn wanted_container_networks(cfg: &ClusterConfig) -> Wanted {
 }
 
 /// Remove what a network that is gone from this node left behind: its docker
-/// network, kill-switch and ingress chains with their jumps, policy route and
-/// bridge, and a wireguard tunnel (which would otherwise stay up holding its
-/// key, with its ingress ports open).
+/// network, kill-switch chains with their jumps, policy route and
+/// bridge.
 ///
 /// The docker network goes first and gates the rest. One that still has
 /// containers attached refuses removal, and then its bridge and kill-switch
@@ -670,15 +578,12 @@ fn wanted_container_networks(cfg: &ClusterConfig) -> Wanted {
 async fn sweep_orphans(
     cfg: &ClusterConfig,
     docker: &Docker,
-    interfaces: &BTreeMap<String, (NetworkKind, InterfaceAddress)>,
+    interfaces: &BTreeMap<String, InterfaceAddress>,
 ) {
     let mut wanted = wanted_container_networks(cfg);
-    for (network, (kind, addr)) in interfaces {
-        wanted.bridges.insert(egress_bridge_name(network));
-        if *kind == NetworkKind::Wireguard {
-            wanted.wg_ifaces.insert(addr.interface.clone());
-        }
-    }
+    wanted
+        .bridges
+        .extend(interfaces.keys().map(|network| egress_bridge_name(network)));
 
     // NAT66 chains are named after the docker bridge of their nat network, so
     // the ones of every nat network still configured stay (see `Wanted`).
@@ -756,123 +661,6 @@ async fn sweep_orphans(
     }
 }
 
-/// What `ensure_tunnel` needs to apply a tunnel's ingress plan before the
-/// interface is addressed.
-#[derive(Clone, Copy)]
-struct TunnelIngress<'a> {
-    internal_addr: Option<IpAddr>,
-    iface_addr: &'a InterfaceAddress,
-    store: &'a WireguardIngressStore,
-}
-
-/// Open this node's sealed config for `network` and bring the tunnel
-/// interface up from it. A missing secret (nothing imported yet) or missing
-/// key both fail closed: no interface, so `ensure_one` below has nothing to
-/// route the bridge out of and its kill-switch keeps everything in.
-async fn ensure_tunnel(
-    cluster: &Arc<ClusterNode>,
-    key: Option<&ClusterKey>,
-    node_name: &str,
-    network: &str,
-    iface: &str,
-    v6: bool,
-    ingress: TunnelIngress<'_>,
-) -> Result<Option<Ipv6Addr>> {
-    let secret_name = wireguard_secret_name(network, node_name);
-    let state = cluster.snapshot().await;
-    let entry = state
-        .secrets
-        .get(&secret_name)
-        .with_context(|| format!("no wireguard config imported yet for {network}"))?;
-    let key = key.with_context(|| {
-        format!("this node holds no cluster key, cannot open the {network} config")
-    })?;
-    let plaintext = Sealed::from_blob(entry.sealed.clone())
-        .open(key, &secret_name)
-        .with_context(|| format!("cannot open the {network} wireguard config"))?;
-    let text = String::from_utf8(plaintext)
-        .with_context(|| format!("{network} wireguard config is not utf8"))?;
-    let wg_cfg: WireguardConfig =
-        parse_wg_quick(&text).with_context(|| format!("invalid wireguard config for {network}"))?;
-
-    // The tunnel's own v6 address: it is what gets a v6 default route and what
-    // the v6 ingress DNATs to. A v4-only tunnel has none.
-    let tunnel_v6 = wg_cfg.address_v6().and_then(|net| match net.addr() {
-        IpAddr::V6(addr) => Some(addr),
-        IpAddr::V4(_) => None,
-    });
-    // The ingress rules (above all the v6 default deny) go in before the
-    // interface carries a v6 address, so peers never get an unfiltered window
-    // on first bring-up. Rules naming a not-yet-existing interface are fine.
-    apply_ingress(
-        iface,
-        ingress.internal_addr,
-        v6.then_some(tunnel_v6),
-        network,
-        ingress.iface_addr,
-        ingress.store,
-    )
-    .await
-    .with_context(|| format!("applying the {network} ingress rules before bring-up"))?;
-    let iface = iface.to_string();
-    tokio::task::spawn_blocking(move || ensure_wireguard_interface(&iface, &wg_cfg, v6))
-        .await
-        .context("wireguard interface task panicked")?
-        .with_context(|| format!("bringing up the {network} tunnel"))?;
-    Ok(tunnel_v6)
-}
-
-/// `v6_target` is `None` when v6 is off on this node, else the node's v6 tunnel
-/// address (itself `None` for a v4-only tunnel, which still gets the v6 default
-/// deny so nothing arrives unfiltered over v6).
-async fn apply_ingress(
-    iface: &str,
-    addr: Option<IpAddr>,
-    v6_target: Option<Option<Ipv6Addr>>,
-    network: &str,
-    iface_addr: &InterfaceAddress,
-    store: &WireguardIngressStore,
-) -> Result<()> {
-    let mut rules: Vec<IngressRule> = store
-        .rules
-        .iter()
-        .filter(|r| r.network == network)
-        .map(|r| IngressRule {
-            port: r.port,
-            protocol: r.protocol,
-            target_port: r.target_port,
-        })
-        .collect();
-    // Ports the node's config marks open on this tunnel (a VPN provider's port
-    // forwarding, say) arrive unrewritten at a published port; they are as
-    // open as an explicit ingress rule, or the default deny would eat them.
-    rules.extend(iface_addr.open_ports.iter().map(|open| IngressRule {
-        port: open.port,
-        protocol: open.protocol,
-        target_port: open.port,
-    }));
-    let plan = wireguard_ingress_iptables_plan(iface, addr, &rules);
-    let plan_v6 = v6_target.map(|target| wireguard_ingress_iptables_plan_v6(iface, target, &rules));
-    tokio::task::spawn_blocking(move || -> Result<(), cl_net::NetError> {
-        apply_plan(&plan)?;
-        if let Some(plan_v6) = plan_v6 {
-            apply_plan(&plan_v6)?;
-        }
-        Ok(())
-    })
-    .await
-    .context("iptables task panicked")??;
-    Ok(())
-}
-
-/// What an egress or wireguard bridge needs on top of v4 when v6 is on.
-#[derive(Debug, Clone, Copy)]
-struct V6Mode {
-    /// A wireguard tunnel with a v6 address of its own; unused for egress,
-    /// whose route comes from the interface's default route.
-    tunnel_has_v6: bool,
-}
-
 /// The v6 half of an egress bridge: the bridge allowed to carry v6, its policy
 /// route and the kill-switch. Returns whether traffic is routed out `iface`.
 ///
@@ -883,8 +671,6 @@ async fn ensure_v6_egress(
     network: &str,
     bridge: &str,
     iface: &str,
-    kind: NetworkKind,
-    mode: V6Mode,
     peer_ports: &[(Protocol, u16)],
 ) -> Result<()> {
     let table_id = cl_config::egress_table_id(network);
@@ -893,14 +679,7 @@ async fn ensure_v6_egress(
         (bridge.to_string(), iface.to_string(), network.to_string());
     let routed = tokio::task::spawn_blocking(move || -> Result<bool> {
         host_v6::enable_on_bridge(&bridge_owned).ok();
-        ensure_policy_route_v6(
-            &network_owned,
-            &bridge_owned,
-            &iface_owned,
-            table_id,
-            kind == NetworkKind::Wireguard,
-            mode.tunnel_has_v6,
-        )
+        ensure_policy_route_v6(&network_owned, &bridge_owned, &iface_owned, table_id)
     })
     .await
     .context("v6 policy routing task panicked")??;
@@ -921,14 +700,7 @@ async fn ensure_v6_egress(
 /// and with stale rules of an older table id removed after. `Ok(false)` means
 /// there is no usable route (the rule is dropped, so the bridge cannot fall
 /// back to the main table).
-fn ensure_policy_route_v6(
-    network: &str,
-    bridge: &str,
-    iface: &str,
-    table_id: u32,
-    wireguard: bool,
-    tunnel_has_v6: bool,
-) -> Result<bool> {
+fn ensure_policy_route_v6(network: &str, bridge: &str, iface: &str, table_id: u32) -> Result<bool> {
     let table = table_id.to_string();
     let ip = |args: &[&str]| std::process::Command::new("ip").args(args).output();
     let existing_rules = String::from_utf8_lossy(&ip(&["-6", "rule", "show"])?.stdout).into_owned();
@@ -943,13 +715,10 @@ fn ensure_policy_route_v6(
         }
     };
     let rule_present = existing_rules.contains(&format!("iif {bridge} lookup {table}"));
-    let route_show = if wireguard {
-        String::new()
-    } else {
+    let route_show =
         String::from_utf8_lossy(&ip(&["-6", "route", "show", "default", "dev", iface])?.stdout)
-            .into_owned()
-    };
-    match route_plan(wireguard, tunnel_has_v6, &route_show) {
+            .into_owned();
+    match route_plan(&route_show) {
         RoutePlan::Blocked => {
             if rule_present {
                 ip(&[
@@ -997,8 +766,7 @@ async fn ensure_one(
     docker: &Docker,
     network: &str,
     iface: &str,
-    kind: NetworkKind,
-    v6: Option<V6Mode>,
+    v6: bool,
     peer_ports: &[(Protocol, u16)],
 ) -> Result<()> {
     let Some(netlink) = netlink else {
@@ -1034,8 +802,8 @@ async fn ensure_one(
     .context("rp_filter task panicked")?
     .context("writing rp_filter sysctls")?;
 
-    if let Some(mode) = v6 {
-        ensure_v6_egress(network, &bridge, iface, kind, mode, peer_ports).await?;
+    if v6 {
+        ensure_v6_egress(network, &bridge, iface, peer_ports).await?;
     }
 
     // Shared with config validation, which refuses two networks that land on
@@ -1069,99 +837,78 @@ async fn ensure_one(
             }
         };
 
-        if kind == NetworkKind::Wireguard {
-            // A wireguard tunnel does cryptokey routing: there is no next-hop
-            // gateway, so the table-scoped default route is a bare device route,
-            // not `via`. The interface is clouduler's own (brought up this tick
-            // by `ensure_tunnel`), so no up-check is needed.
-            let status = std::process::Command::new("ip")
-                .args([
-                    "route",
-                    "replace",
-                    "default",
-                    "dev",
-                    &iface_for_route,
-                    "table",
-                    &table_str,
-                ])
-                .status()?;
-            if !status.success() {
-                anyhow::bail!("ip route replace failed");
-            }
-        } else {
-            // `iface`'s own default route, if any: it must come from a route
-            // naming `iface` as its device, never the host's overall default
-            // route, since on a multi-homed node the pinned interface may not be
-            // the one the host prefers.
-            let route_out = std::process::Command::new("ip")
-                .args(["route", "show", "default", "dev", &iface_for_route])
-                .output()?;
-            let route_str = String::from_utf8_lossy(&route_out.stdout);
-            let parts: Vec<&str> = route_str.split_whitespace().collect();
-            let via = parts
-                .iter()
-                .position(|&x| x == "via")
-                .and_then(|i| parts.get(i + 1))
-                .copied();
-            // A gateway outside the connected prefix needs `onlink`, or the
-            // per-network table (which has no covering route) rejects it.
-            let onlink = parts.contains(&"onlink");
+        // `iface`'s own default route, if any: it must come from a route
+        // naming `iface` as its device, never the host's overall default
+        // route, since on a multi-homed node the pinned interface may not be
+        // the one the host prefers.
+        let route_out = std::process::Command::new("ip")
+            .args(["route", "show", "default", "dev", &iface_for_route])
+            .output()?;
+        let route_str = String::from_utf8_lossy(&route_out.stdout);
+        let parts: Vec<&str> = route_str.split_whitespace().collect();
+        let via = parts
+            .iter()
+            .position(|&x| x == "via")
+            .and_then(|i| parts.get(i + 1))
+            .copied();
+        // A gateway outside the connected prefix needs `onlink`, or the
+        // per-network table (which has no covering route) rejects it.
+        let onlink = parts.contains(&"onlink");
 
-            // No gateway found for `iface` (down, no DHCP lease, unplugged): a
-            // `dev`-only default route would blackhole every packet from this
-            // bridge instead of hitting the kill-switch's DROP, and look healthy.
-            // So install no policy route and let the kill-switch's plain `-o
-            // iface` FORWARD rule fail to match.
-            let Some(via) = via else {
-                if existing_rules.contains(&rule_pattern) {
-                    std::process::Command::new("ip")
-                        .args([
-                            "rule",
-                            "del",
-                            "iif",
-                            &bridge_for_rule,
-                            "lookup",
-                            &table_str,
-                            "priority",
-                            "5100",
-                        ])
-                        .status()
-                        .ok();
-                }
-                remove_stale(&stale_rules);
-                warn!(
-                    network = %network_owned, iface = %iface_for_route,
-                    "no default route found on this interface, egress is blocked until it has one",
-                );
-                // Not an error, but not routed either: the caller locks the
-                // bridge down with a plain drop. Without the policy rule the
-                // bridge's traffic would take the main routing table out some
-                // other interface.
-                return Ok(false);
-            };
+        // No gateway found for `iface` (down, no DHCP lease, unplugged): a
+        // `dev`-only default route would blackhole every packet from this
+        // bridge instead of hitting the kill-switch's DROP, and look healthy.
+        // So install no policy route and let the kill-switch's plain `-o
+        // iface` FORWARD rule fail to match.
+        let Some(via) = via else {
+            if existing_rules.contains(&rule_pattern) {
+                std::process::Command::new("ip")
+                    .args([
+                        "rule",
+                        "del",
+                        "iif",
+                        &bridge_for_rule,
+                        "lookup",
+                        &table_str,
+                        "priority",
+                        "5100",
+                    ])
+                    .status()
+                    .ok();
+            }
+            remove_stale(&stale_rules);
+            warn!(
+                network = %network_owned, iface = %iface_for_route,
+                "no default route found on this interface, egress is blocked until it has one",
+            );
+            // Not an error, but not routed either: the caller locks the
+            // bridge down with a plain drop. Without the policy rule the
+            // bridge's traffic would take the main routing table out some
+            // other interface.
+            return Ok(false);
+        };
 
-            let mut args = vec![
-                "route",
-                "replace",
-                "default",
-                "via",
-                via,
-                "dev",
-                &iface_for_route,
-                "table",
-                &table_str,
-            ];
-            if onlink {
-                args.push("onlink");
-            }
-            let out = std::process::Command::new("ip").args(&args).output()?;
-            if !out.status.success() {
-                anyhow::bail!(
-                    "ip {} failed: {}",
-                    args.join(" "),
-                    String::from_utf8_lossy(&out.stderr).trim()
-                );
-            }
+        let mut args = vec![
+            "route",
+            "replace",
+            "default",
+            "via",
+            via,
+            "dev",
+            &iface_for_route,
+            "table",
+            &table_str,
+        ];
+        if onlink {
+            args.push("onlink");
+        }
+        let out = std::process::Command::new("ip").args(&args).output()?;
+        if !out.status.success() {
+            anyhow::bail!(
+                "ip {} failed: {}",
+                args.join(" "),
+                String::from_utf8_lossy(&out.stderr).trim()
+            );
         }
 
         if !existing_rules.contains(&rule_pattern) {
@@ -1203,7 +950,7 @@ async fn ensure_one(
         .and_then(|s| s.trim().parse().ok())
         .unwrap_or(1500);
 
-    let subnet_v6 = v6.map(|_| egress_subnet_v6(network));
+    let subnet_v6 = v6.then(|| egress_subnet_v6(network));
     let created = docker
         .ensure_network(&NetworkSpec {
             name: egress_docker_name(network),
@@ -1301,23 +1048,6 @@ mod tests {
                 container: None,
             },
         );
-        cfg.networks.insert(
-            "wg".to_string(),
-            Network {
-                kind: NetworkKind::Wireguard,
-                subnet: None,
-                subnets: Vec::new(),
-                domain: None,
-                publish_dns: true,
-                access: None,
-                managed: false,
-                open_ports: Vec::new(),
-                proxy: false,
-                shortcut: Default::default(),
-                login_bypass: Default::default(),
-                container: None,
-            },
-        );
         cfg
     }
 
@@ -1329,34 +1059,14 @@ mod tests {
             NodeAddress::Interface(cl_config::InterfaceAddress::new("wg0")),
         );
         let interfaces = interfaces_of(&cfg, "n1");
-        let (kind, addr) = interfaces.get("vpn").expect("vpn implemented");
-        assert_eq!(*kind, NetworkKind::Egress);
+        let addr = interfaces.get("vpn").expect("vpn implemented");
         assert_eq!(addr.interface, "wg0");
-    }
-
-    #[test]
-    fn a_node_with_a_wireguard_address_implements_it_as_wireguard_kind() {
-        let mut cfg = cfg();
-        cfg.nodes.get_mut("n1").unwrap().network.insert(
-            "wg".to_string(),
-            NodeAddress::Interface(cl_config::InterfaceAddress::new("wg-wg")),
-        );
-        let interfaces = interfaces_of(&cfg, "n1");
-        let (kind, addr) = interfaces.get("wg").expect("wg implemented");
-        assert_eq!(*kind, NetworkKind::Wireguard);
-        assert_eq!(addr.interface, "wg-wg");
     }
 
     #[test]
     fn a_node_without_an_address_on_the_network_implements_nothing() {
         // n3 only has an address on tailscale in the example.
         assert!(interfaces_of(&cfg(), "n3").is_empty());
-    }
-
-    #[test]
-    fn only_egress_and_wireguard_kind_networks_are_considered() {
-        // n2 has addresses on tailscale/lan/wan in the example, neither kind.
-        assert!(interfaces_of(&cfg(), "n2").is_empty());
     }
 
     #[test]
@@ -1367,23 +1077,7 @@ mod tests {
     #[tokio::test]
     async fn an_egress_address_with_no_fallback_never_probes_and_uses_its_interface() {
         let addr = cl_config::InterfaceAddress::new("wg0");
-        assert_eq!(
-            effective_interface(NetworkKind::Egress, &addr, "vpn").await,
-            "wg0"
-        );
-    }
-
-    #[tokio::test]
-    async fn a_wireguard_address_ignores_any_fallback_and_uses_its_own_interface() {
-        let mut addr = cl_config::InterfaceAddress::new("wg-wg");
-        addr.fallback = Some(cl_config::EgressFallback {
-            interface: "end0".to_string(),
-            health_check_ip: "1.1.1.1".parse().unwrap(),
-        });
-        assert_eq!(
-            effective_interface(NetworkKind::Wireguard, &addr, "wg").await,
-            "wg-wg"
-        );
+        assert_eq!(effective_interface(&addr, "vpn").await, "wg0");
     }
 
     #[tokio::test]
@@ -1396,10 +1090,7 @@ mod tests {
             interface: "end0".to_string(),
             health_check_ip: "1.1.1.1".parse().unwrap(),
         });
-        assert_eq!(
-            effective_interface(NetworkKind::Egress, &addr, "vpn").await,
-            "end0"
-        );
+        assert_eq!(effective_interface(&addr, "vpn").await, "end0");
     }
 
     #[test]

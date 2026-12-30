@@ -15,7 +15,6 @@
 //! * [`netaccess`]: `Network.access` between subnetted networks.
 //! * [`managed`]: managed private networks.
 //! * [`container_net`]: container-kind networks.
-//! * [`wireguard`]: ingress on a WireGuard tunnel.
 
 pub mod container_net;
 pub mod egress;
@@ -25,6 +24,5 @@ pub mod managed;
 pub mod names;
 pub mod netaccess;
 pub mod restrict;
-pub mod wireguard;
 
 pub use error::{FirewallError, Result};

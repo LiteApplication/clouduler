@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import { Navigate, useNavigate, useParams } from 'react-router-dom';
 import { api, ApiError } from '../../api/client';
-import type { ProxyRoute, RedirectRule, StaticRouteRule, WireguardIngressRule } from '../../api/types';
+import type { ProxyRoute, RedirectRule, StaticRouteRule } from '../../api/types';
 import { useAuth } from '../../auth/AuthContext';
 import { Banner, BottomSheet, Button, PageHeader, Panel, Tabs, Tag, TextField, Toggle, useConfirm, useToast } from '../../ds';
 import { daysUntil } from '../../lib/format';
@@ -16,13 +16,11 @@ const TABS = [
   { id: 'routes', label: 'Routes' },
   { id: 'redirects', label: 'Redirects' },
   { id: 'static', label: 'Static backends' },
-  { id: 'ingress', label: 'Ingress rules' },
 ];
 const STATUS_OPTIONS: RedirectRule['status'][] = [301, 302, 307, 308];
 
 function useConfigNames() {
   const [networks, setNetworks] = useState<string[]>([]);
-  const [wireguard, setWireguard] = useState<string[]>([]);
   const [nodes, setNodes] = useState<string[]>([]);
   const [publicNets, setPublicNets] = useState<string[]>([]);
   useEffect(() => {
@@ -30,13 +28,12 @@ function useConfigNames() {
       .getConfiguration()
       .then((c) => {
         setNetworks(Object.keys(c.networks));
-        setWireguard(Object.entries(c.networks).filter(([, n]) => n.type === 'wireguard').map(([k]) => k));
         setNodes(Object.keys(c.nodes));
         setPublicNets(Object.entries(c.networks).filter(([, n]) => n.type === 'public').map(([k]) => k));
       })
       .catch(() => {});
   }, []);
-  return { networks, wireguard, nodes, publicNets };
+  return { networks, nodes, publicNets };
 }
 
 /** `null` means the daemon does not have the route list (older build). */
@@ -59,7 +56,6 @@ export function Proxy() {
   const primary = {
     redirects: 'New redirect',
     static: 'New static backend',
-    ingress: 'New ingress rule',
   }[tab];
 
   return (
@@ -71,7 +67,6 @@ export function Proxy() {
           routes: 'What the reverse proxy serves right now.',
           redirects: 'Rules that apply immediately, without a daemon restart.',
           static: 'Routes for something Clouduler does not run: another box, a third-party endpoint.',
-          ingress: 'Ports let in through a WireGuard tunnel, forwarded to a port on this node.',
         }[tab]}
         actions={isAdmin && primary && <Button variant="primary" icon="plus" onClick={() => setSheetOpen(true)}>{primary}</Button>}
       />
@@ -80,7 +75,6 @@ export function Proxy() {
         {tab === 'routes' && <RoutesTab />}
         {tab === 'redirects' && <RedirectsTab open={sheetOpen} onClose={() => setSheetOpen(false)} onOpen={() => setSheetOpen(true)} />}
         {tab === 'static' && <StaticTab open={sheetOpen} onClose={() => setSheetOpen(false)} onOpen={() => setSheetOpen(true)} />}
-        {tab === 'ingress' && <IngressTab open={sheetOpen} onClose={() => setSheetOpen(false)} onOpen={() => setSheetOpen(true)} />}
       </div>
     </>
   );
@@ -335,39 +329,6 @@ function StaticTab(p: TabProps) {
           )}
           <TextField label="Max body size" mono placeholder="10MB" value={d.max_body_size ?? ''} onChange={(e) => set({ ...d, max_body_size: e.target.value || null })} />
           <TextField label="Response timeout" mono placeholder="30s" value={d.response_timeout ?? ''} onChange={(e) => set({ ...d, response_timeout: e.target.value || null })} />
-        </>
-      )}
-    />
-  );
-}
-
-function IngressTab(p: TabProps) {
-  const { wireguard } = useConfigNames();
-  type D = Omit<WireguardIngressRule, 'id'>;
-  return (
-    <RuleTab<WireguardIngressRule, D>
-      {...p}
-      noun="ingress rule"
-      emptyText="No ingress rules yet."
-      list={api.listWireguardIngress}
-      blank={() => ({ network: wireguard[0] ?? '', port: 0, protocol: 'tcp', target_port: 0 })}
-      toDraft={({ id: _id, ...d }) => d}
-      save={(id, d) => (id ? api.updateWireguardIngress(id, d) : api.createWireguardIngress(d))}
-      remove={api.removeWireguardIngress}
-      describe={(r) => `${r.network} ${r.protocol}/${r.port}`}
-      disabledNote={wireguard.length === 0 ? <Banner tone="warn">No WireGuard networks are configured yet. Add one under Settings, Network.</Banner> : undefined}
-      columns={[
-        { key: 'net', header: 'Network', render: (r) => <strong>{r.network}</strong> },
-        { key: 'port', header: 'Port', mono: true, render: (r) => r.port },
-        { key: 'proto', header: 'Protocol', render: (r) => r.protocol.toUpperCase() },
-        { key: 'target', header: 'Target port', mono: true, render: (r) => r.target_port },
-      ]}
-      form={(d, set) => (
-        <>
-          <SelectField id="wg-network" label="Network" value={d.network} onChange={(network) => set({ ...d, network })} options={wireguard.map((n) => ({ value: n, label: n }))} />
-          <TextField label="Port (on the tunnel)" type="number" inputMode="numeric" mono value={String(d.port)} onChange={(e) => set({ ...d, port: Number(e.target.value) })} />
-          <SelectField id="wg-protocol" label="Protocol" value={d.protocol} onChange={(protocol) => set({ ...d, protocol: protocol as 'tcp' | 'udp' })} options={[{ value: 'tcp', label: 'TCP' }, { value: 'udp', label: 'UDP' }]} />
-          <TextField label="Target port (on this node)" type="number" inputMode="numeric" mono value={String(d.target_port)} onChange={(e) => set({ ...d, target_port: Number(e.target.value) })} />
         </>
       )}
     />

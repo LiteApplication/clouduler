@@ -421,7 +421,6 @@ export class ScenarioBuilder {
       proxyRoutes,
       redirects: [],
       staticRoutes: [],
-      wireguardIngress: [],
       registries: [],
       apiKeys: [{ id: 'key-1', name: 'laptop', created_at: new Date((now - 86400 * 20) * 1000).toISOString() }],
       mcpClients: [],

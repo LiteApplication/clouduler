@@ -75,7 +75,6 @@ import type {
   ValidationResult,
   VolumeState,
   VolumeInspection,
-  WireguardIngressRule,
 } from './types';
 import { getTransport } from './transport';
 
@@ -257,7 +256,7 @@ export const api = {
     get<import('./types').NodeMetricSample[]>(`/api/nodes/${encodeURIComponent(name)}/metrics/history`),
   nodeConnectivity: () => get<import('./types').Connectivity>('/api/nodes/connectivity'),
   getNode: (name: string) => get<import('./types').NodeDetail>(`/api/nodes/${encodeURIComponent(name)}`),
-  // Best-effort autofill for an egress/wireguard network's host interface
+  // Best-effort autofill for an egress network's host interface
   // field — non-docker/non-clouduler-managed interfaces seen on that node.
   getNodeInterfaces: (name: string) => get<string[]>(`/api/nodes/${encodeURIComponent(name)}/interfaces`),
   createJoinCommand: (body: { name: string; role?: 'manager' | 'worker'; address?: string }) =>
@@ -405,7 +404,7 @@ export const api = {
   applyConfiguration: (config: ClusterConfig) => put<void>('/api/config', { config }),
   validateConfiguration: (config: ClusterConfig) => post<ValidationResult>('/api/config/validate', { config }),
   // Renames a network everywhere it is referenced: cluster.yaml, every
-  // deployed stack, and the redirect/static-route/wireguard-ingress stores.
+  // deployed stack, and the redirect/static-route stores.
   // Not part of the generic apply flow above because it fans out to state that
   // flow does not know about.
   renameNetwork: (name: string, newName: string) =>
@@ -453,22 +452,6 @@ export const api = {
   updateStaticRoute: (id: string, body: Omit<StaticRouteRule, 'id'>) =>
     put<StaticRouteRule>(`/api/static-routes/${encodeURIComponent(id)}`, body),
   removeStaticRoute: (id: string) => del<void>(`/api/static-routes/${encodeURIComponent(id)}`),
-
-  // wireguard: config import (sealed like a secret) and the ingress rules
-  // that let ports in through the tunnel, both not part of cluster.yaml
-  putWireguardConfig: (network: string, node: string, content: string) =>
-    put<{ interface: string }>(
-      `/api/wireguard/${encodeURIComponent(network)}/${encodeURIComponent(node)}`,
-      { content },
-    ),
-  removeWireguardConfig: (network: string, node: string) =>
-    del<void>(`/api/wireguard/${encodeURIComponent(network)}/${encodeURIComponent(node)}`),
-  listWireguardIngress: () => get<WireguardIngressRule[]>('/api/wireguard-ingress'),
-  createWireguardIngress: (body: Omit<WireguardIngressRule, 'id'>) =>
-    post<WireguardIngressRule>('/api/wireguard-ingress', body),
-  updateWireguardIngress: (id: string, body: Omit<WireguardIngressRule, 'id'>) =>
-    put<WireguardIngressRule>(`/api/wireguard-ingress/${encodeURIComponent(id)}`, body),
-  removeWireguardIngress: (id: string) => del<void>(`/api/wireguard-ingress/${encodeURIComponent(id)}`),
 
   // certificates & dns
   listCertificates: () => get<CertificateState[]>('/api/certificates'),

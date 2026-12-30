@@ -49,26 +49,6 @@ fn public_networks_reject_a_subnet() {
 }
 
 #[test]
-fn wireguard_network_takes_a_bare_interface_name() {
-    let cfg = parse(&[(
-        "  wan:       { type: public,   domain: example.com }",
-        "  wan:       { type: public,   domain: example.com }\n  vpn:       { type: wireguard }",
-    )])
-    .expect("valid");
-    assert_eq!(cfg.networks["vpn"].kind, NetworkKind::Wireguard);
-
-    let err = parse(&[
-        (
-            "  wan:       { type: public,   domain: example.com }",
-            "  wan:       { type: public,   domain: example.com }\n  vpn:       { type: wireguard }",
-        ),
-        ("      tailscale: 10.10.0.1", "      tailscale: 10.10.0.1\n      vpn: { ipv4: 1.2.3.4 }"),
-    ])
-    .unwrap_err();
-    assert!(err.to_string().contains("takes a bare host interface name"));
-}
-
-#[test]
 fn shortcut_is_a_per_link_map_on_networks_with_clients() {
     let cfg = parse(&[(
         "lan:       { type: private,  subnet: 192.168.1.0/24, domain: lan.example.com }",
@@ -214,9 +194,7 @@ fn two_egress_networks_may_not_share_a_routing_table() {
         }
     }
     let (a, b) = pair.unwrap();
-    let err = with_networks("wireguard", &[&a, &b])
-        .unwrap_err()
-        .to_string();
+    let err = with_networks("egress", &[&a, &b]).unwrap_err().to_string();
     assert!(err.contains(&a) && err.contains(&b), "{err}");
     assert!(err.contains("routing table"), "{err}");
 }
@@ -266,11 +244,11 @@ fn nat_network_takes_no_node_address() {
 }
 
 #[test]
-fn wireguard_interface_open_ports_round_trip_and_stay_bare_when_empty() {
+fn interface_open_ports_round_trip_and_stay_bare_when_empty() {
     let cfg = parse(&[
         (
             "  wan:       { type: public,   domain: example.com }",
-            "  wan:       { type: public,   domain: example.com }\n  vpn:       { type: wireguard }",
+            "  wan:       { type: public,   domain: example.com }\n  vpn:       { type: egress }",
         ),
         (
             "      tailscale: 10.10.0.1",
@@ -301,7 +279,7 @@ fn open_all_round_trips_defaults_off_and_is_skipped_when_off() {
     let cfg = parse(&[
         (
             "  wan:       { type: public,   domain: example.com }",
-            "  wan:       { type: public,   domain: example.com }\n  vpn:       { type: wireguard }",
+            "  wan:       { type: public,   domain: example.com }\n  vpn:       { type: egress }",
         ),
         (
             "      tailscale: 10.10.0.1",
@@ -379,18 +357,6 @@ fn egress_fallback_round_trips_and_is_rejected_when_it_matches_the_primary() {
     assert!(err
         .to_string()
         .contains("different interface than the primary"));
-}
-
-#[test]
-fn wireguard_network_rejects_a_domain() {
-    let err = parse(&[(
-        "  wan:       { type: public,   domain: example.com }",
-        "  wan:       { type: public,   domain: example.com }\n  vpn:       { type: wireguard, domain: vpn.example.com }",
-    )])
-    .unwrap_err();
-    assert!(err
-        .to_string()
-        .contains("wireguard network is not addressable"));
 }
 
 #[test]

@@ -180,7 +180,28 @@ fn upgraded(mut doc: serde_yaml::Value) -> serde_yaml::Value {
     crate::legacy_cleanup!(through = "0.33", {
         upgrade_internal_network(&mut doc);
     });
+    crate::legacy_cleanup!(through = "0.35", {
+        upgrade_wireguard_networks(&mut doc);
+    });
     doc
+}
+
+/// Up to 0.34 a `type: wireguard` network was an egress network whose tunnel
+/// clouduler brought up itself. It becomes a plain egress one: its bridge and
+/// kill-switch stay, so nothing leaves until the interface exists again.
+fn upgrade_wireguard_networks(doc: &mut serde_yaml::Value) {
+    use serde_yaml::Value;
+
+    let Some(networks) = doc.get_mut("networks").and_then(Value::as_mapping_mut) else {
+        return;
+    };
+    for (_, network) in networks.iter_mut() {
+        if let Some(kind) = network.get_mut("type") {
+            if kind.as_str() == Some("wireguard") {
+                *kind = "egress".into();
+            }
+        }
+    }
 }
 
 /// Up to 0.32 the cluster network had its own `type: internal`. Turns it into a

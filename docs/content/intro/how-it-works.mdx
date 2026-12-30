@@ -61,9 +61,9 @@ flowchart LR
   br1 ---|VXLAN tunnel inside<br/>the cluster network| br2
 ```
 
-Containers get addresses from a cluster-wide pool and can find each other as `<service>.<stack>`. By default an overlay container has no route to the internet. A service that must reach the outside also joins an egress-type network (for example one that sends its traffic out a chosen interface, or through a WireGuard tunnel).
+Containers get addresses from a cluster-wide pool and can find each other as `<service>.<stack>`. By default an overlay container has no route to the internet. A service that must reach the outside also joins an egress-type network (for example one that sends its traffic out a chosen interface).
 
-Networks have a *kind*: `private`, `public`, `egress`, `wireguard`. It decides who can reach what, and it also decides who may open a route. See [Networking](/docs/features/networking).
+Networks have a *kind*: `private`, `public`, `egress`, `nat`, `container`. It decides who can reach what, and it also decides who may open a route. See [Networking](/docs/features/networking).
 
 ## Stacks, and the scheduler that places them
 

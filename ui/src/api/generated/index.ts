@@ -163,5 +163,4 @@ export type { UserRole } from './UserRole';
 export type { VolumeIdStr } from './VolumeIdStr';
 export type { VolumeState } from './VolumeState';
 export type { WebConfig } from './WebConfig';
-export type { WireguardIngressRule } from './WireguardIngressRule';
 export type { WrappedKeyEntry } from './WrappedKeyEntry';

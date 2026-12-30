@@ -1239,34 +1239,6 @@ export function buildHttpRoutes(): HttpRoute[] {
       commit(db);
     }),
 
-    // ---- wireguard
-    route('PUT', '/api/wireguard/:network/:node', ({ db, params, body }) => {
-      if (typeof body?.content !== 'string') throw new HttpError(400, 'content required');
-      need(db.config.networks[params.network], `network ${params.network}`);
-      putSecretEntry(db, `_clouduler_wg_${params.network}_${params.node}`);
-      commit(db);
-      return { interface: `wg-${params.network}`.slice(0, 15) };
-    }),
-    route('DELETE', '/api/wireguard/:network/:node', ({ db, params }) => {
-      delete db.state.secrets[`_clouduler_wg_${params.network}_${params.node}`];
-      commit(db);
-    }),
-    route('GET', '/api/wireguard-ingress', ({ db }) => db.wireguardIngress),
-    route('POST', '/api/wireguard-ingress', ({ db, body }) => {
-      const rule = { ...body, id: newId(db, 'wgin') };
-      db.wireguardIngress.push(rule);
-      return rule;
-    }),
-    route('PUT', '/api/wireguard-ingress/:id', ({ db, params, body }) => {
-      const i = db.wireguardIngress.findIndex((r) => r.id === params.id);
-      if (i < 0) throw new HttpError(404, 'rule not found');
-      db.wireguardIngress[i] = { ...body, id: params.id };
-      return db.wireguardIngress[i];
-    }),
-    route('DELETE', '/api/wireguard-ingress/:id', ({ db, params }) => {
-      db.wireguardIngress = db.wireguardIngress.filter((r) => r.id !== params.id);
-    }),
-
     // ---- certificates & dns
     route('GET', '/api/certificates', ({ db }) => certRows(db)),
     route('POST', '/api/certificates/:fqdn/renew', ({ db, params }) => {

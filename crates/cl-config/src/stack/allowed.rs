@@ -13,7 +13,7 @@
 //!   or, with a port, bracketed (`[2001:db8::1]:443/tcp`). A bare literal that
 //!   ends `::X:PORT` (like `::1:80`) is refused as ambiguous: bracket it.
 //!
-//! On a wan (`egress`, `wireguard` or `nat`) network every entry is enforced
+//! On a wan (`egress` or `nat`) network every entry is enforced
 //! by the firewall: a hostname (or `*.suffix`) is allowed on the addresses
 //! the stack's own DNS lookups of it return, an entry without a port meaning
 //! every port and protocol. See `docs/stacks.md`.
@@ -55,7 +55,7 @@ pub struct AllowedTarget {
 }
 
 impl AllowedTarget {
-    /// A wildcard with a port. Only meaningful on a wan (egress, wireguard or
+    /// A wildcard with a port. Only meaningful on a wan (egress or
     /// nat) network, where the firewall enforces it on the addresses the
     /// name resolves to; on any other network a wildcard is a proxy host
     /// pattern and cannot take a port.
