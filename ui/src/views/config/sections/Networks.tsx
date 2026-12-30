@@ -4,12 +4,13 @@ import type { ClusterConfig, NetworkConfig, NetworkKind } from '../../../api/typ
 import { canServeDns, isLastServed, isServingDns, removeDnsNetwork, renameDnsNetwork, toggleDnsNetwork } from '../dnsServerNetworks';
 import { BottomSheet, Tag } from '../../../ds';
 import { NetworkGraph } from '../NetworkGraph';
-import { canHaveAccess, canHaveShortcut, shortcutApplies, shortcutOn, validTargets, withShortcut } from '../networkAccess';
+import { canHaveAccess, withShortcut } from '../networkAccess';
 import { Icon } from '../../../components/Icon';
 import { CheckboxField, CidrField, CidrListField, SelectField, TextField } from '../../../components/FormFields';
 import { managedNetworkError } from '../../../lib/managedNetwork';
 import type { SectionProps } from './types';
-import { emptyContainer, MultiPick, ContainerNetworkForm, ManagedOpenPortsEditor } from './NetworkFields';
+import { LinkSheet } from './LinkSheet';
+import { emptyContainer, ContainerNetworkForm, ManagedOpenPortsEditor } from './NetworkFields';
 
 /** Applies the same key rename the server does, to every place a network
  *  name appears in a `ClusterConfig`, so the draft stays in sync with a
@@ -62,6 +63,7 @@ export function renameNetworkInDraft(draft: ClusterConfig, oldName: string, newN
 
 export function NetworksSection({ draft, setDraft, disabled, original }: SectionProps) {
   const [selected, setSelected] = useState<string | null>(null);
+  const [link, setLink] = useState<[string, string] | null>(null);
 
   const addNetwork = () => {
     let name = 'network';
@@ -125,7 +127,15 @@ export function NetworksSection({ draft, setDraft, disabled, original }: Section
         editable={!disabled}
         onOpen={setSelected}
         onAddEdge={(from, to) => setAccess(from, [...(draft.networks[from].access ?? []), to].sort())}
-        onRemoveEdge={(from, to) => setAccess(from, (draft.networks[from].access ?? []).filter((x) => x !== to))}
+        onOpenEdge={(from, to) => setLink([from, to])}
+      />
+      <LinkSheet
+        // Gone once the link is, whatever removed it (a rename, a reload).
+        link={link && draft.networks[link[0]]?.access?.includes(link[1]) ? link : null}
+        networks={draft.networks}
+        onShortcut={setShortcut}
+        onDelete={(from, to) => setAccess(from, (draft.networks[from].access ?? []).filter((x) => x !== to))}
+        onClose={() => setLink(null)}
       />
       {!disabled && (
         <button onClick={addNetwork}>
@@ -146,57 +156,12 @@ export function NetworksSection({ draft, setDraft, disabled, original }: Section
               onRenamed={setSelected}
               onRemoved={() => setSelected(null)}
             />
-            {canHaveAccess(sheetNet.type) && (
+            {canHaveAccess(sheetNet.type) && sheetNet.access != null && (
               <div className="net-access">
-                <MultiPick
-                  label="Can reach"
-                  help={
-                    sheetNet.type === 'container'
-                      ? 'Networks the router side may reach. Containers of stacks on these networks can also reach the routed ranges through the router.'
-                      : undefined
-                  }
-                  configKey={`networks.${sheetName}.access`}
-                  options={validTargets(draft.networks, sheetName)}
-                  selected={sheetNet.access ?? []}
-                  onChange={(access) => setAccess(sheetName, access)}
-                  disabled={disabled}
-                  empty="No other private, public or container network."
-                />
                 <p className="field-hint">
-                  Public networks are always reachable, listed or not.{' '}
-                  {sheetNet.managed === true && 'This is the source side: it decides what this managed network\'s containers may reach, not who may reach them (that is each client network\'s own list). '}
-                  {sheetNet.access == null
-                    ? 'Unrestricted: no host firewall applies to this network. Ticking a network turns the firewall on.'
-                    : sheetNet.access.length === 0
-                      ? 'Enforced: this network reaches nothing but itself and public networks.'
-                      : 'Enforced: only the networks above (and public ones) are reachable.'}
+                  Host firewall on: this network reaches only itself, public networks and the targets of its links.
                 </p>
-                {!disabled && sheetNet.access != null && (
-                  <button onClick={() => setAccess(sheetName, undefined)}>Unrestricted host firewall</button>
-                )}
-              </div>
-            )}
-            {canHaveShortcut(sheetNet) && (
-              <div className="net-access">
-                <h4>DNS shortcut per target</h4>
-                {validTargets(draft.networks, sheetName)
-                  .filter((t) => draft.networks[t].type !== 'container' && shortcutApplies(draft.networks, sheetName, t))
-                  .map((t) => (
-                    <CheckboxField
-                      key={t}
-                      id={`net-${sheetName}-shortcut-${t}`}
-                      label={`Shortcut to ${t}`}
-                      help={
-                        sheetNet.type === 'container'
-                          ? `On: the cluster DNS answers the router side with a node address for routes on ${t}, so it reaches the proxy directly. Off: with the route's own address.`
-                          : undefined
-                      }
-                      value={shortcutOn(draft.networks, sheetName, t)}
-                      onChange={(v) => setShortcut(sheetName, t, v)}
-                      configKey={`networks.${sheetName}.shortcut`}
-                      disabled={disabled}
-                    />
-                  ))}
+                {!disabled && <button onClick={() => setAccess(sheetName, undefined)}>Unrestricted host firewall</button>}
               </div>
             )}
           </>
@@ -246,6 +211,18 @@ function NetworkForm({
   const removeNetwork = (n: string) => {
     const next = { ...draft.networks };
     delete next[n];
+    // A link to a network that is gone is not drawn, so it cannot be deleted by hand.
+    for (const [other, c] of Object.entries(next)) {
+      if (!c.access?.includes(n) && !(c.shortcut && n in c.shortcut)) continue;
+      const cleaned = { ...c };
+      if (c.access) cleaned.access = c.access.filter((a) => a !== n);
+      if (c.shortcut) {
+        const { [n]: _gone, ...rest } = c.shortcut;
+        if (Object.keys(rest).length > 0) cleaned.shortcut = rest;
+        else delete cleaned.shortcut;
+      }
+      next[other] = cleaned;
+    }
     const dns = draft.proxy?.dns_server;
     const proxy =
       dns && dns.networks.includes(n)

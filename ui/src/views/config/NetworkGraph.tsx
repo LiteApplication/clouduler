@@ -2,7 +2,6 @@
 // networks[A].access.
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent as RPointerEvent } from 'react';
 import type { NetworkConfig } from '../../api/types';
-import { useConfirm } from '../../ds';
 import { canHaveAccess, explicitEdges, isAccessTarget, shortcutApplies, shortcutOn } from './networkAccess';
 import { createLayout, settle, step, syncNodes, reheat, clampToBounds, type LayoutState, type Size } from './networkGraphLayout';
 import './networkGraph.css';
@@ -58,7 +57,8 @@ interface Props {
   editable: boolean;
   onOpen: (name: string) => void;
   onAddEdge: (from: string, to: string) => void;
-  onRemoveEdge: (from: string, to: string) => void;
+  /** A link was clicked; its sheet edits or deletes it. */
+  onOpenEdge: (from: string, to: string) => void;
 }
 
 interface Drag {
@@ -69,8 +69,7 @@ interface Drag {
   moved: boolean;
 }
 
-export function NetworkGraph({ networks, clusterNetwork, editable, onOpen, onAddEdge, onRemoveEdge }: Props) {
-  const confirm = useConfirm();
+export function NetworkGraph({ networks, clusterNetwork, editable, onOpen, onAddEdge, onOpenEdge }: Props) {
   const wrapRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
   const [size, setSize] = useState<Size>(FALLBACK);
@@ -235,17 +234,6 @@ export function NetworkGraph({ networks, clusterNetwork, editable, onOpen, onAdd
     onAddEdge(from, to);
   };
 
-  const removeEdge = async (from: string, to: string) => {
-    if (!editable) return;
-    const ok = await confirm({
-      title: `Remove access from ${from} to ${to}?`,
-      body: `${from} will no longer be able to reach ${to}.`,
-      confirmLabel: 'Remove',
-      confirmVariant: 'danger',
-    });
-    if (ok) onRemoveEdge(from, to);
-  };
-
   const onKey = (e: KeyboardEvent, id: string) => {
     if (e.key === 'Enter' || e.key === ' ') {
       e.preventDefault();
@@ -326,12 +314,12 @@ export function NetworkGraph({ networks, clusterNetwork, editable, onOpen, onAdd
                   role="button"
                   tabIndex={0}
                   data-testid={`edge-${a}-${b}`}
-                  aria-label={`Remove access from ${a} to ${b}`}
-                  onClick={() => removeEdge(a, b)}
+                  aria-label={`Edit link from ${a} to ${b}`}
+                  onClick={() => onOpenEdge(a, b)}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' || e.key === ' ') {
                       e.preventDefault();
-                      void removeEdge(a, b);
+                      onOpenEdge(a, b);
                     }
                   }}
                 />
@@ -415,7 +403,7 @@ export function NetworkGraph({ networks, clusterNetwork, editable, onOpen, onAdd
           No host firewall
         </li>
       </ul>
-      {editable && <p className="cl-ng__hint">Drag a node to move it, drag the dot on its right edge onto another network to allow access, click a line to remove it.</p>}
+      {editable && <p className="cl-ng__hint">Drag a node to move it, drag the dot on its right edge onto another network to allow access, click a line to edit or delete the link.</p>}
     </div>
   );
 }

@@ -52,7 +52,6 @@ describe('NetworksSection container kind', () => {
     fireEvent.change(screen.getByLabelText('Router service'), { target: { value: 'router' } });
     fireEvent.change(screen.getByLabelText('Routed address ranges'), { target: { value: '100.64.0.0/10' } });
     fireEvent.click(screen.getByLabelText('n1'));
-    fireEvent.click(screen.getByLabelText('lan'));
     fireEvent.click(screen.getByLabelText('Let the router reach the reverse proxy (80/443)'));
     fireEvent.click(screen.getByText('Add port'));
     fireEvent.change(screen.getByLabelText('Port'), { target: { value: '2222' } });
@@ -62,33 +61,38 @@ describe('NetworksSection container kind', () => {
       stack: 'netbird', service: 'router', hosts: ['n1'],
       open_ports: [{ port: 2222, protocol: 'tcp', target_port: 22 }], proxy: true,
     });
-    expect(latest.networks.tun.access).toEqual(['lan']);
     expect(latest.networks.tun.subnet).toBe('100.64.0.0/10');
   });
 
-  it('offers the DNS shortcut on a container network whose router reaches the proxy', () => {
+  it('offers the DNS shortcut on the links of a container network whose router reaches the proxy', () => {
     const container = (proxy: boolean) => ({
       networks: {
         ...base.networks,
         vpn: { type: 'private', subnet: '10.8.0.0/24', domain: null, managed: true },
         ctn: {
-          type: 'container', subnet: '100.64.0.0/10', domain: null,
+          type: 'container', subnet: '100.64.0.0/10', domain: null, access: ['lan', 'vpn'],
           container: { stack: 'netbird', service: 'router', hosts: [], open_ports: [], proxy },
         },
       },
       nodes: base.nodes,
       cluster: base.cluster,
     }) as unknown as ClusterConfig;
+    const openLink = (to: string) => fireEvent.click(screen.getByTestId(`edge-ctn-${to}`));
+    const shortcut = () => screen.queryByRole('switch', { name: 'DNS shortcut' });
 
     const { unmount } = render(<Harness initial={container(false)} />);
-    openNet('ctn');
-    expect(screen.queryByRole('switch', { name: 'Shortcut to lan' })).toBeNull();
+    openLink('lan');
+    expect(shortcut()).toBeNull();
     unmount();
 
+    const second = render(<Harness initial={container(true)} />);
+    openLink('vpn');
+    expect(shortcut()).toBeNull();
+    second.unmount();
+
     render(<Harness initial={container(true)} />);
-    openNet('ctn');
-    expect(screen.queryByRole('switch', { name: 'Shortcut to vpn' })).toBeNull();
-    fireEvent.click(screen.getByRole('switch', { name: 'Shortcut to lan' }));
+    openLink('lan');
+    fireEvent.click(shortcut()!);
     expect(latest.networks.ctn.shortcut).toEqual({ lan: false });
   });
 

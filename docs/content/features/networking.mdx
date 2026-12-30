@@ -500,7 +500,7 @@ Replies to allowed connections always flow: established and related packets, loo
 
 ### The settings graph
 
-In **Settings**, tab **Network**, the access lists are edited as a graph. Each network is a floating node you can drag around. Drag from a node's handle, or shift-drag, onto another node to add an edge (the source may now reach the target). Click an edge to remove it. Click a node to open its settings sheet, which has a **Can reach** picker for the same list and an **Unrestricted host firewall** button that clears `access` (absent: no host firewall for that source).
+In **Settings**, tab **Network**, the access lists are edited as a graph. Each network is a floating node you can drag around. Drag from a node's handle, or shift-drag, onto another node to add an edge (the source may now reach the target). What a network may reach is set here only. Click an edge to open the link: a **DNS shortcut** switch (when the setting applies to it, see [DNS publishing](/docs/features/dns-publishing)) and a **Delete link** button. Click a node to open its settings sheet. Once it has links, the sheet has an **Unrestricted host firewall** button that clears `access` (absent: no host firewall for that source).
 
 ## Managed private networks
 
@@ -681,7 +681,7 @@ networks:
 <UiCli>
 <UiCli.Ui>
 
-In **Settings**, tab **Network**, page **Networks**, choose the type **Container**. The card then shows the router stack and service, the routed address ranges, the nodes that route through it, the allowed networks, the open ports, the reverse proxy switch (and, once it is on, a **DNS shortcut** switch per target network) and, instead of the address range, two DNS settings: **Hostname domain** (the network's own `domain`) and **Forwarding DNS servers** with **Forwarded domains** (`container.dns`). The **?** next to each field explains it. A container network shows no field in the node settings. The network detail page (`/networks/NAME`) shows the router and the hosts routed through it.
+In **Settings**, tab **Network**, page **Networks**, choose the type **Container**. The card then shows the router stack and service, the routed address ranges, the nodes that route through it, the open ports, the reverse proxy switch and, instead of the address range, two DNS settings: **Hostname domain** (the network's own `domain`) and **Forwarding DNS servers** with **Forwarded domains** (`container.dns`). The **?** next to each field explains it. A container network shows no field in the node settings. The network detail page (`/networks/NAME`) shows the router and the hosts routed through it.
 
 </UiCli.Ui>
 <UiCli.Cli>

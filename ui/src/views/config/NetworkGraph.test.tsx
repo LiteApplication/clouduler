@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import type { ClusterConfig } from '../../api/types';
@@ -70,43 +70,69 @@ describe('network access graph', () => {
     expect(latest.proxy.dns_server!.networks).toEqual(['tun']);
   });
 
-  it('adds an edge via Can reach and can return to unrestricted', () => {
-    render(<Harness initial={base} />);
+  it('returns a network with links to unrestricted', () => {
+    const initial = {
+      ...base,
+      networks: { ...base.networks, lan: { ...base.networks.lan, access: ['tun'] } },
+    } as unknown as ClusterConfig;
+    render(<Harness initial={initial} />);
     openNet('lan');
-    expect(latest.networks.lan.access).toBeUndefined();
-    fireEvent.click(screen.getByLabelText('tun'));
-    expect(latest.networks.lan.access).toEqual(['tun']);
-    fireEvent.click(screen.getByLabelText('tun'));
-    expect(latest.networks.lan.access).toEqual([]);
     fireEvent.click(screen.getByText('Unrestricted host firewall'));
     expect('access' in latest.networks.lan).toBe(false);
   });
 
-  it('removes an edge when its line is clicked and confirmed', async () => {
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
+  it('drops the links to a removed network', () => {
+    const initial = {
+      ...base,
+      networks: { ...base.networks, lan: { ...base.networks.lan, access: ['tun'], shortcut: { tun: false } } },
+    } as unknown as ClusterConfig;
+    render(<Harness initial={initial} />);
+    openNet('tun');
+    fireEvent.click(screen.getByRole('button', { name: 'Remove' }));
+    expect(latest.networks.lan.access).toEqual([]);
+    expect('shortcut' in latest.networks.lan).toBe(false);
+  });
+
+  it('deletes a link from its sheet', () => {
     const initial = {
       ...base,
       networks: { ...base.networks, lan: { ...base.networks.lan, access: ['tun'] } },
     } as unknown as ClusterConfig;
     render(<Harness initial={initial} />);
     fireEvent.click(screen.getByTestId('edge-lan-tun'));
-    await waitFor(() => expect(latest.networks.lan.access).toEqual([]));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete link' }));
+    expect(latest.networks.lan.access).toEqual([]);
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 
-  it('toggles the per-link shortcut and styles the arrow', () => {
+  it('toggles the DNS shortcut from the link sheet', () => {
     const initial = {
       ...base,
       networks: { ...base.networks, lan: { ...base.networks.lan, access: ['tun'] } },
     } as unknown as ClusterConfig;
     render(<Harness initial={initial} />);
-    expect(screen.getByTestId('edge-lan-tun').parentElement!.querySelector('[data-shortcut="on"]')).toBeTruthy();
-    openNet('lan');
-    const sw = screen.getByRole('switch', { name: 'Shortcut to tun' });
+    fireEvent.keyDown(screen.getByTestId('edge-lan-tun'), { key: 'Enter' });
+    fireEvent.click(screen.getByRole('switch', { name: 'DNS shortcut' }));
+    expect(latest.networks.lan.shortcut).toEqual({ tun: false });
+    expect(latest.networks.lan.access).toEqual(['tun']);
+  });
+
+  it('styles the arrow by the shortcut set in the link sheet', () => {
+    const initial = {
+      ...base,
+      networks: { ...base.networks, lan: { ...base.networks.lan, access: ['tun'] } },
+    } as unknown as ClusterConfig;
+    render(<Harness initial={initial} />);
+    const drawn = (state: string) =>
+      screen.getByTestId('edge-lan-tun').parentElement!.querySelector(`[data-shortcut="${state}"]`);
+    expect(drawn('on')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('edge-lan-tun'));
+    const sw = screen.getByRole('switch', { name: 'DNS shortcut' });
     expect(sw.getAttribute('aria-checked')).toBe('true');
     fireEvent.click(sw);
     expect(latest.networks.lan.shortcut).toEqual({ tun: false });
-    expect(screen.getByTestId('edge-lan-tun').parentElement!.querySelector('[data-shortcut="off"]')).toBeTruthy();
-    fireEvent.click(screen.getByRole('switch', { name: 'Shortcut to tun' }));
+    expect(drawn('off')).toBeTruthy();
+    fireEvent.click(screen.getByRole('switch', { name: 'DNS shortcut' }));
     expect('shortcut' in latest.networks.lan).toBe(false);
   });
 
