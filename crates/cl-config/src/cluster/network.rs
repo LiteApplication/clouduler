@@ -9,11 +9,10 @@ use std::net::{IpAddr, Ipv4Addr};
 #[cfg_attr(feature = "ts", derive(ts_rs::TS), ts(export))]
 #[serde(rename_all = "lowercase")]
 pub enum NetworkKind {
-    /// The one network every node talks to every other node on. Carries raft,
-    /// drive sync and the container overlay. Trusted, so unencrypted.
-    Internal,
-    /// A further non public subnet a node may sit on. Records for its domain
-    /// resolve to the node address on that network.
+    /// A non public subnet a node may sit on. Records for its domain resolve to
+    /// the node address on that network. The one named by `cluster.network`
+    /// also carries raft, drive sync and the container overlay, which are
+    /// trusted and so unencrypted.
     Private,
     /// Reachable from the internet. Records resolve to the node public address.
     Public,
@@ -34,9 +33,9 @@ pub enum NetworkKind {
 }
 
 impl NetworkKind {
-    /// Internal and private networks address nodes by IP inside a subnet.
+    /// Private networks address nodes by IP inside a subnet.
     pub fn is_subnetted(self) -> bool {
-        matches!(self, NetworkKind::Internal | NetworkKind::Private)
+        self == NetworkKind::Private
     }
 }
 
@@ -46,7 +45,7 @@ impl NetworkKind {
 pub struct Network {
     #[serde(rename = "type")]
     pub kind: NetworkKind,
-    /// Required for internal and private networks, where it must contain the
+    /// Required for private networks, where it must contain the
     /// node addresses, and for a container network, where it is the address
     /// space routed through the router (IPv4 only, `0.0.0.0/0` allowed).
     #[cfg_attr(feature = "ts", ts(optional, as = "Option<String>"))]
@@ -72,7 +71,7 @@ pub struct Network {
     /// Required for, and only allowed on, a `container` network.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub container: Option<ContainerNetwork>,
-    /// Networks this one may reach (internal, private and container networks).
+    /// Networks this one may reach (private and container networks).
     /// Absent means no host firewall (unrestricted at L3) and only own network plus
     /// public networks at L7; `[]` or a list turns enforcement on. See
     /// [`ClusterConfig::reaches`].
@@ -94,7 +93,7 @@ pub struct Network {
     /// network instead of following `proxy.dns_publish`.
     #[serde(default, skip_serializing_if = "is_false")]
     pub proxy: bool,
-    /// Internal and private networks only: per link (this network as the
+    /// Private networks only: per link (this network as the
     /// client side, the key as the target network a route lives on), whether
     /// the client DNS server (`proxy.dns_server`) answers clients here with the
     /// node's address on this network (the shortcut) instead of the route's own.
@@ -356,9 +355,7 @@ impl ClusterConfig {
             return false;
         };
         match net.kind {
-            NetworkKind::Internal | NetworkKind::Private => {
-                net.subnet.is_some_and(|s| s.contains(&ip))
-            }
+            NetworkKind::Private => net.subnet.is_some_and(|s| s.contains(&ip)),
             NetworkKind::Public => {
                 !self
                     .networks
@@ -396,7 +393,6 @@ pub fn qualify(name: &str, domain: Option<&str>) -> String {
 }
 
 str_enum!(pub NetworkKind {
-    Internal => "internal",
     Private => "private",
     Public => "public",
     Egress => "egress",
@@ -614,10 +610,9 @@ impl ClusterConfig {
             .collect()
     }
 
-    /// The single internal network; validation rejects a config without one.
-    pub fn internal_network(&self) -> Option<(&String, &Network)> {
-        self.networks
-            .iter()
-            .find(|(_, n)| n.kind == NetworkKind::Internal)
+    /// The network carrying cluster traffic, the one `cluster.network` names;
+    /// validation rejects a config without it.
+    pub fn cluster_network(&self) -> Option<(&String, &Network)> {
+        self.networks.get_key_value(&self.cluster.network)
     }
 }

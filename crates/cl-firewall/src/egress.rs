@@ -247,7 +247,7 @@ pub fn nat66_plan(bridge: &str, subnet: Ipv6Net) -> IptablesPlan {
 pub const OVERLAY_SNAT_CHAIN: &str = "CLDR-OVL-SNAT";
 
 /// Source-NATs a container's overlay address when it talks to another node's
-/// proxy on the internal network.
+/// proxy on the cluster network.
 ///
 /// Overlay networks are created with docker's own masquerade off, so a packet
 /// from an overlay container to a node address (where that node's reverse
@@ -368,7 +368,7 @@ pub struct HostServices {
 ///   resolver is bound on each overlay bridge's gateway and handed to every
 ///   container.
 /// * The reverse proxy's http and https ports: containers reach routes
-///   published on the internal network through a node address, and the
+///   published on the cluster network through a node address, and the
 ///   same-node nat hairpin lands here too.
 /// * Ports clouduler publishes with `x-clouduler.expose`, whose forwarders
 ///   listen on every node's addresses.

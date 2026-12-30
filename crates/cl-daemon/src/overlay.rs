@@ -64,7 +64,7 @@ struct Context_ {
     boot_cfg: ClusterConfig,
 }
 
-/// Every other node's address on the internal network, used to fill in the
+/// Every other node's address on the cluster network, used to fill in the
 /// VXLAN FDB. Recomputed on every reconcile tick from whatever config is
 /// currently live, so a node that joins after this one started still gets an
 /// FDB entry without a restart.
@@ -333,7 +333,7 @@ fn container_node_names(cfg: &ClusterConfig) -> BTreeMap<String, BTreeSet<String
 /// `overlay_network_name`): a node without a per-node address for it is never a
 /// placement candidate (`NodeState::implements_network`), so when at most one node
 /// declares it nothing else can carry traffic, and a tunnel would force every
-/// implementing node to need an internal-network address for no reason.
+/// implementing node to need an cluster network address for no reason.
 fn is_single_node_network(cfg: &ClusterConfig, network: &str) -> bool {
     let Some(net) = cfg.networks.get(network) else {
         return false;
@@ -377,7 +377,7 @@ impl Context_ {
         let cfg = crate::daemon::live_config(&state, &self.boot_cfg);
 
         // Recomputed from the live config every tick, not just once at boot,
-        // so a node that gains an internal-network address, or a peer that
+        // so a node that gains an cluster network address, or a peer that
         // joins, is picked up without a restart. `None` no longer stops the
         // whole pass: a single-node overlay (see `is_single_node_network`)
         // needs no underlay address at all, so it must still be built even
@@ -386,10 +386,10 @@ impl Context_ {
             Some(IpAddr::V4(ip)) => Some(ip),
             Some(IpAddr::V6(_)) => {
                 // The VXLAN device is created with an IPv4 local address. An
-                // IPv6 internal network is a real setup, just not one this
+                // IPv6 cluster network is a real setup, just not one this
                 // supports yet, and saying so beats failing later with a
                 // netlink error.
-                warn!("the internal network is ipv6, the overlay needs an ipv4 underlay");
+                warn!("the cluster network is ipv6, the overlay needs an ipv4 underlay");
                 None
             }
             None => None,
@@ -468,7 +468,7 @@ impl Context_ {
         for overlay in &mine {
             let needs_vxlan = !single_node.contains(overlay);
             if needs_vxlan && internal_ip.is_none() {
-                debug!(network = %overlay, "this node has no address on the internal network yet, skipping this pass");
+                debug!(network = %overlay, "this node has no address on the cluster network yet, skipping this pass");
                 continue;
             }
             if let Err(e) = self
@@ -491,7 +491,7 @@ impl Context_ {
         // whether or not a container runs here yet.
         for local in &managed_local {
             let Some(internal_ip) = internal_ip else {
-                debug!(network = %local.name, "this node has no address on the internal network yet, skipping this pass");
+                debug!(network = %local.name, "this node has no address on the cluster network yet, skipping this pass");
                 continue;
             };
             if let Err(e) = self

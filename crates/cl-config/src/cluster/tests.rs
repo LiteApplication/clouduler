@@ -40,9 +40,9 @@ fn a_nodes_proxy_retry_timing_is_optional_and_bounded() {
     let parse = |extra: &str| {
         ClusterConfig::parse(&format!(
             r#"
-cluster: {{ name: home }}
+cluster: {{ name: home, network: internal }}
 networks:
-  internal: {{ type: internal, subnet: 10.10.0.0/24, domain: int.example.com }}
+  internal: {{ type: private, subnet: 10.10.0.0/24, domain: int.example.com }}
 nodes:
   n1:
     id: 3b0f6c4a-3d3f-4a8e-9b8b-2c1e6a2a9f01

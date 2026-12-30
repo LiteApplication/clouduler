@@ -40,11 +40,11 @@ async fn prepare(
     Ok((instances, key, http))
 }
 
-/// Internal-network base url of the node running `assignment`.
+/// Cluster network base url of the node running `assignment`.
 pub fn node_base_url(cfg: &ClusterConfig, assignment: &Assignment) -> Result<String> {
     cl_update::peers::base_url(cfg, &assignment.node).ok_or_else(|| {
         anyhow!(
-            "node {} has no address on the internal network",
+            "node {} has no address on the cluster network",
             assignment.node
         )
     })

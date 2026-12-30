@@ -17,7 +17,7 @@ Stalwart is a full mail server in one binary: SMTP for inbound mail and submissi
 
 ## Prerequisites
 
-**Cluster.** Networks `tailscale` (internal), `public` and `wan` (egress). Drive `fast` for the datastore. See the [cluster prerequisites](/docs/examples#cluster-prerequisites).
+**Cluster.** Networks `tailscale` (the cluster network), `public` and `wan` (egress). Drive `fast` for the datastore. See the [cluster prerequisites](/docs/examples#cluster-prerequisites).
 
 **Node open ports.** Each node that may run Stalwart must list TCP 25, 143, 465, 587, 993 and 4190 under `open_ports` of its `public` network, as `atlas` does in the cluster snippet. Clouduler places a raw `expose` only on a node that lists the port, and your router or firewall must forward those ports to the node. See [Ports and firewall](/docs/reference/ports-and-firewall).
 

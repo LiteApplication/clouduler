@@ -24,7 +24,7 @@
 #   4. An x-clouduler.expose port is reachable from the external host on
 #      [node-v6]:port.
 #   5. The proxy answers over v6, and gates per network as it does for v4: a
-#      route on the public network answers, a route on the subnetted internal
+#      route on the public network answers, a route on the subnetted cluster
 #      network is refused (403) for a peer outside that subnet.
 #   6. Turning forwarding on leaves the host its v6 default route (accept_ra
 #      raised to 2 first), and AAAA queries to the internal resolver do not

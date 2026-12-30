@@ -32,7 +32,7 @@ pub fn client_for(cfg: &ClusterConfig, via: Option<&str>) -> AnyResult<Client> {
 
     let addr = cfg
         .rpc_addr(node)
-        .ok_or_else(|| anyhow!("node {name} has no address on the internal network"))?;
+        .ok_or_else(|| anyhow!("node {name} has no address on the cluster network"))?;
     debug!(node = name, %addr, "submitting through");
 
     // The rpc channel is gated on the cluster key.

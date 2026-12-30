@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { api, ApiError } from '../../../api/client';
 import type { ClusterConfig, NetworkConfig, NetworkKind } from '../../../api/types';
 import { canServeDns, isLastServed, isServingDns, removeDnsNetwork, renameDnsNetwork, toggleDnsNetwork } from '../dnsServerNetworks';
-import { BottomSheet } from '../../../ds';
+import { BottomSheet, Tag } from '../../../ds';
 import { NetworkGraph } from '../NetworkGraph';
 import { canHaveAccess, canHaveShortcut, shortcutApplies, shortcutOn, validTargets, withShortcut } from '../networkAccess';
 import { Icon } from '../../../components/Icon';
@@ -52,6 +52,7 @@ export function renameNetworkInDraft(draft: ClusterConfig, oldName: string, newN
 
   return {
     ...draft,
+    cluster: draft.cluster.network === oldName ? { ...draft.cluster, network: newName } : draft.cluster,
     networks,
     nodes,
     proxy,
@@ -94,9 +95,32 @@ export function NetworksSection({ draft, setDraft, disabled, original }: Section
   const sheetName = selected && selected in draft.networks ? selected : null;
   const sheetNet = sheetName ? draft.networks[sheetName] : null;
 
+  const clusterNetwork = draft.cluster.network;
+  const clusterCandidates = Object.entries(draft.networks)
+    .filter(([, n]) => n.type === 'private' && !n.managed)
+    .map(([name]) => name);
+
   return (
     <>
+      <SelectField
+        id="cluster-network"
+        label="Cluster network"
+        help="The network that carries cluster traffic: raft, drive sync and the container overlay. Every node needs an address on it. Switching is refused while a node is unreachable, or if the nodes cannot all reach each other on the new network."
+        configKey="cluster.network"
+        value={clusterNetwork}
+        onChange={(network) => setDraft({ ...draft, cluster: { ...draft.cluster, network } })}
+        options={[
+          // A missing or ineligible choice stays visible instead of the select
+          // silently showing another network.
+          ...(clusterCandidates.includes(clusterNetwork)
+            ? []
+            : [{ value: clusterNetwork, label: clusterNetwork || '(choose a network)' }]),
+          ...clusterCandidates.map((name) => ({ value: name, label: name })),
+        ]}
+        disabled={disabled}
+      />
       <NetworkGraph
+        clusterNetwork={clusterNetwork}
         networks={draft.networks}
         editable={!disabled}
         onOpen={setSelected}
@@ -136,7 +160,7 @@ export function NetworksSection({ draft, setDraft, disabled, original }: Section
                   selected={sheetNet.access ?? []}
                   onChange={(access) => setAccess(sheetName, access)}
                   disabled={disabled}
-                  empty="No other internal, private, public or container network."
+                  empty="No other private, public or container network."
                 />
                 <p className="field-hint">
                   Public networks are always reachable, listed or not.{' '}
@@ -206,6 +230,8 @@ function NetworkForm({
   const [renameValue, setRenameValue] = useState('');
   const [renameError, setRenameError] = useState<string | null>(null);
   const [renameBusy, setRenameBusy] = useState(false);
+
+  const isCluster = draft.cluster.network === name;
 
   const updateNetwork = (n: string, patch: Partial<NetworkConfig>) => {
     setDraft({
@@ -292,6 +318,7 @@ function NetworkForm({
             ) : (
               <h3 className="flex-row">
                 <Icon name="network" /> {name}
+                {isCluster && <Tag>cluster</Tag>}
                 {!disabled && (
                   <button className="ghost" onClick={() => startRename(name)} aria-label={`rename ${name}`}>
                     <Icon name="edit" />
@@ -299,7 +326,7 @@ function NetworkForm({
                 )}
               </h3>
             )}
-            {!disabled && net.type !== 'internal' && (
+            {!disabled && !isCluster && (
               <button className="danger" onClick={() => removeNetwork(name)}>
                 <Icon name="trash" /> Remove
               </button>
@@ -329,7 +356,6 @@ function NetworkForm({
               setDraft({ ...draft, networks: { ...draft.networks, [name]: next } });
             }}
             options={[
-              { value: 'internal', label: 'Internal' },
               { value: 'private', label: 'Private' },
               { value: 'public', label: 'Public' },
               { value: 'egress', label: 'Egress' },
@@ -338,7 +364,8 @@ function NetworkForm({
               { value: 'container', label: 'Container' },
             ]}
             configKey={`networks.${name}.type`}
-            disabled={disabled}
+            hint={isCluster ? 'The cluster network is always private.' : undefined}
+            disabled={disabled || (isCluster && net.type === 'private')}
           />
           {net.type === 'container' && (
             <CidrListField
@@ -374,7 +401,8 @@ function NetworkForm({
                 value={net.managed === true}
                 onChange={(v) => updateNetwork(name, { managed: v ? true : undefined })}
                 configKey={`networks.${name}.managed`}
-                disabled={disabled}
+                hint={isCluster ? 'The cluster network cannot be managed.' : undefined}
+                disabled={disabled || (isCluster && !net.managed)}
               />
               {net.managed === true && (() => {
                 const err = managedNetworkError(draft, name);
@@ -420,7 +448,7 @@ function NetworkForm({
               disabled={disabled}
             />
           )}
-          {(net.type === 'internal' || net.type === 'private') && (
+          {net.type === 'private' && (
             <CheckboxField
               id={`net-${name}-publish-dns`}
               label="Publish to DNS"

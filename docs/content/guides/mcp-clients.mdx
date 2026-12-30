@@ -15,7 +15,7 @@ An AI assistant that can inspect your cluster (and, if you allow it, deploy stac
 
 - MCP switched on. Clusters created by `clouduler init` start with it **off**, and then `/mcp` answers `404 {"error":"mcp access is disabled"}`.
 - A dashboard address with a **real certificate**, not a node IP. Clients that check TLS refuse the self-signed fallback.
-- The dashboard route must be reachable from where the client runs. On a private or internal network the proxy answers `403 "this route is only reachable from its own network"` to outside peers; use a public network for the web route or connect from inside the network.
+- The dashboard route must be reachable from where the client runs. On a private network the proxy answers `403 "this route is only reachable from its own network"` to outside peers; use a public network for the web route or connect from inside the network.
 - A Clouduler sign-in that can approve the connection. Admins can grant **Read-only** or **Admin**; viewers can grant only **Read-only**.
 
 ## 1. Turn MCP on

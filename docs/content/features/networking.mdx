@@ -22,7 +22,7 @@ flowchart LR
     subgraph boreas
       B[Container B]
     end
-    A <-->|overlay on internal or private| B
+    A <-->|overlay on a private network| B
   end
   I((Internet)) -->|proxy routes and expose on a public network| A
   A -->|egress, wireguard or nat network| O((Outside world))
@@ -32,8 +32,7 @@ flowchart LR
 
 | Kind | In one sentence | Subnet | Domain | Per-node setting |
 |---|---|---|---|---|
-| `internal` | The one trusted network nodes use for raft, drive sync and the container overlay. Exactly one is required. | required | optional | an IP, on every node |
-| `private` | An extra trusted LAN-style network with a subnet. With `managed: true` Clouduler builds its own overlay over the subnet, see [Managed private networks](#managed-private-networks). | required | optional | an IP (map form `{ ip, open_ports }` to declare open ports, or `open_all`), or empty for access only, on nodes that use it |
+| `private` | A trusted LAN-style network with a subnet. One of them is the [cluster network](#the-cluster-network). With `managed: true` Clouduler builds its own overlay over the subnet, see [Managed private networks](#managed-private-networks). | required | optional | an IP (map form `{ ip, open_ports }` to declare open ports, or `open_all`), or empty for access only, on nodes that use it. Every node needs an IP on the cluster network |
 | `public` | Reachable from the internet. No subnet. Hostnames resolve to each node's public address. | none | needed for web routes and DNS | an `ipv4` / `ipv6` / `domain` block and optional `open_ports` or `open_all` |
 | `egress` | Forces a service's outbound traffic out of one named host interface (for example a VPN), with a kill-switch. | none | not allowed | the host interface name |
 | `wireguard` | Like egress, but Clouduler creates the WireGuard tunnel from a config you import. **Pending deprecation**, see [WireGuard networks](#wireguard-networks). | none | not allowed | set by importing a config |
@@ -41,6 +40,25 @@ flowchart LR
 | `container` | Sends traffic for an address range (a tailnet, say) through a router container that you run as a stack. See [Container networks](#container-networks). | none (the network's `subnet` is the routed range) | optional, only names for the router side's DNS | nothing |
 
 On an unmanaged `private` network every node runs the reverse proxy as on any other network, and a hostname on it resolves to the address of each node that holds an IP there; a node without one is skipped. The proxy only answers clients whose address is inside the network's subnet.
+
+### The cluster network
+
+One private network carries the cluster's own traffic: the **cluster network**, named by `cluster.network` in the cluster config. It carries raft and the node RPC, drive sync, the VXLAN underlay, the image relay and the NFS exports of served drives. The proxy trusts the node addresses on it, and its `domain` (or `cluster.local` when it has none) is the zone of the container DNS.
+
+```yaml title="cluster.yaml (excerpt)"
+cluster:
+  name: home
+  network: lan        # must name a private network that is not managed
+```
+
+- `cluster.network` is required. It must name an existing `private` network, and that network cannot be `managed`.
+- Every node needs an IP address on it, either a bare IP or the `{ ip, open_ports, open_all }` block. It cannot be listed for access only.
+- Two nodes cannot share an address on it.
+- In every other way it is an ordinary private network: `open_ports` and `open_all` gate placement, `access` applies to it, and a container network may route a range inside its subnet.
+- Renaming the network updates `cluster.network` too. It cannot be removed while `cluster.network` names it.
+- You can point `cluster.network` at another network on a running cluster, from the web UI or the API. It is refused while any node is unreachable. Before saving, every node starts listening on its new address next to the old one, then checks that it reaches every other node there; if one does not, nothing is changed and the error names it. `clouduler config reload` refuses this change.
+
+`clouduler init` creates a private network named `cluster` and sets `cluster.network: cluster`. In **Settings**, pick the network from the **Cluster network** dropdown.
 
 ### The container overlay
 
@@ -63,14 +81,14 @@ Containers find each other by name. The cluster DNS answers on the overlay gatew
 |---|---|
 | `SERVICE.STACK` | every running instance, round robin |
 | `tasks.SERVICE.STACK` | the same set (Swarm style) |
-| `NODE` | that node's internal IP |
-| a proxy hostname on a public network | this node's internal IP, so containers see the same service the outside sees (not for stacks that use a `nat` network, which get the real public answer) |
-| a name under the internal domain the cluster has no record for | NXDOMAIN (never forwarded: a host resolver may send the domain straight back to the cluster) |
+| `NODE` | that node's IP on the cluster network |
+| a proxy hostname on a public network | this node's IP on the cluster network, so containers see the same service the outside sees (not for stacks that use a `nat` network, which get the real public answer) |
+| a name under the cluster's zone (the cluster network's `domain`, or `cluster.local`) with no record | NXDOMAIN (never forwarded: a host resolver may send the domain straight back to the cluster) |
 | anything else | forwarded to the host's upstream resolvers |
 
 Inside a stack, the bare service name also works (`db`), because each container gets a search list of `STACK.DOMAIN` and `DOMAIN`. Answers have a 5 second TTL.
 
-The overlay MTU is the underlay MTU minus 50 bytes, so `1500` becomes `1450`. This is derived automatically from the link that holds the node's internal IP. Egress bridges always use 1500.
+The overlay MTU is the underlay MTU minus 50 bytes, so `1500` becomes `1450`. This is derived automatically from the link that holds the node's IP on the cluster network. Egress bridges always use 1500.
 
 <Quirk title="Containers on the overlay have no route to the internet" severity="info">
 Overlay Docker networks are created with masquerade off. A service that must call out to the internet also needs an `egress`, `wireguard` or `nat` network. The simplest choice is `nat`.
@@ -96,9 +114,9 @@ Networks live in the cluster config, not in a stack. Each node says how it is at
 <UiCli>
 <UiCli.Ui>
 
-Open **Settings**, tab **Network**, page **Networks**, and click **Add network**. Rename the card with the pencil button, then choose **Network type**: Internal, Private, Public, Egress, WireGuard, NAT or Container. Depending on the type you also fill in **Address range** (CIDR), a **Managed (VXLAN)** toggle for a private network, **DNS domain**, and **Publish to DNS**. Save the page; risky changes ask for confirmation.
+Open **Settings**, tab **Network**, page **Networks**, and click **Add network**. Rename the card with the pencil button, then choose **Network type**: Private, Public, Egress, WireGuard, NAT or Container. Depending on the type you also fill in **Address range** (CIDR), a **Managed (VXLAN)** toggle for a private network, **DNS domain**, and **Publish to DNS**. Save the page; risky changes ask for confirmation.
 
-Then, in the node settings, a **Network addresses** section has a field for each network the node is on: **Address on NETWORK** for internal and private (an unmanaged private network also shows an **Open ports** editor, enabled once the address is set), **Public IPv4**, **Public IPv6**, **Alias hostname** and **Open ports** for public, and **Interface**, **Use a backup interface**, **Fallback interface**, **Health check address** and **Open ports** for egress. A nat or container network shows no field at all.
+Then, in the node settings, a **Network addresses** section has a field for each network the node is on: **Address on NETWORK** for private (an unmanaged private network also shows an **Open ports** editor with an **All ports open** toggle, enabled once the address is set), **Public IPv4**, **Public IPv6**, **Alias hostname** and **Open ports** for public, and **Interface**, **Use a backup interface**, **Fallback interface**, **Health check address** and **Open ports** for egress. A nat or container network shows no field at all.
 
 <UiScreen scenario="lan-3-nodes" route="/settings/network" caption="Settings, Network tab." alt="Settings Network tab" />
 
@@ -112,9 +130,12 @@ A read-only overview of each network is at `/networks/NAME`, listing the nodes o
 Edit `/etc/clouduler/cluster.yaml`, then push it:
 
 ```yaml title="cluster.yaml (excerpt)"
+cluster:
+  name: home
+  network: tailscale      # node-to-node traffic goes over this one
 networks:
-  tailscale:              # internal: node-to-node and the overlay
-    type: internal
+  tailscale:              # private: the cluster network
+    type: private
     subnet: 10.10.0.0/24
     domain: int.example.com
   lan:                    # private: an extra trusted network
@@ -176,11 +197,11 @@ There is no CLI command for networks themselves.
 ### Network options
 
 <OptionTable rows={[
-  {"key": "networks.NAME.type", "type": "enum", "reload": "live", "required": true, "description": "One of internal, private, public, egress, wireguard, nat, container.", "quirks": "Exactly one internal network is required."},
-  {"key": "networks.NAME.subnet", "type": "CIDR", "reload": "live", "description": "Address range for node IPs. Required for internal and private, forbidden for egress, wireguard, nat and public. On a container network it is the address space routed through the router, not a range nodes have addresses in.", "quirks": "Every node IP on the network must be inside it (internal and private). The container overlay skips this range. A container network's range never reserves overlay space."},
+  {"key": "networks.NAME.type", "type": "enum", "reload": "live", "required": true, "description": "One of private, public, egress, wireguard, nat, container."},
+  {"key": "networks.NAME.subnet", "type": "CIDR", "reload": "live", "description": "Address range for node IPs. Required for private, forbidden for egress, wireguard, nat and public. On a container network it is the address space routed through the router, not a range nodes have addresses in.", "quirks": "Every node IP on a private network must be inside it. The container overlay skips this range. A container network's range never reserves overlay space."},
   {"key": "networks.NAME.domain", "type": "DNS name", "reload": "live", "description": "Names under it resolve to node addresses on this network. Required for proxy routes and DNS on a public network. Forbidden for egress, wireguard, nat and container.", "quirks": "No leading or trailing dot, unique across networks. When a DNS provider is configured the domain must be inside a configured zone: DOMAIN is not covered by any configured dns zone."},
-  {"key": "networks.NAME.publish_dns", "type": "bool", "default": "true", "reload": "live", "description": "false keeps the network's hostnames out of DNS; only the cluster DNS server answers them.", "quirks": "Only internal and private networks may set false. A public network always publishes."},
-  {"key": "networks.NAME.access", "type": "list of network names", "reload": "live", "description": "Networks this one may reach. Only on internal, private and container networks. See [Network access](#network-access).", "quirks": "A network always reaches itself and every public network. Absent means no host firewall for this source; `[]` or a list turns enforcement on."},
+  {"key": "networks.NAME.publish_dns", "type": "bool", "default": "true", "reload": "live", "description": "false keeps the network's hostnames out of DNS; only the cluster DNS server answers them.", "quirks": "Only private networks may set false. A public network always publishes."},
+  {"key": "networks.NAME.access", "type": "list of network names", "reload": "live", "description": "Networks this one may reach. Only on private and container networks. See [Network access](#network-access).", "quirks": "A network always reaches itself and every public network. Absent means no host firewall for this source; `[]` or a list turns enforcement on."},
   {"key": "networks.NAME.managed", "type": "bool", "default": "false", "reload": "live", "description": "Private networks only: Clouduler builds a cluster-wide VXLAN overlay over the subnet and allocates container addresses. See [Managed private networks](#managed-private-networks).", "quirks": "Needs an IPv4 subnet of /16 to /29 that overlaps nothing else. Flipping it, or changing the subnet, is refused while a deployed stack lists the network."},
   {"key": "networks.NAME.container", "type": "map", "reload": "live", "description": "The router, the routed range and what the router side may reach. Required for, and only allowed on, a container network. Options in [Container networks](#container-networks).", "quirks": "A container network takes the routed range in its own `subnet`, plus any further ranges in `subnets`, and may not declare a node address."}
 ]} />
@@ -188,8 +209,8 @@ There is no CLI command for networks themselves.
 ### Node address options
 
 <OptionTable rows={[
-  {"key": "nodes.N.network.NET (internal, private)", "type": "IP", "reload": "live", "description": "The node's address on the network: raft, drive sync and the overlay underlay.", "quirks": "Must be inside the subnet. Internal addresses are unique per node. Every node needs one on the internal network."},
-  {"key": "nodes.N.network.NET.ip (private, map form)", "type": "IP", "reload": "live", "required": true, "description": "Same as the bare form, when you also need open_ports. Unmanaged private networks only.", "quirks": "Rejected on the internal network and on a managed network (a managed network declares its open ports on the network). Without open_ports it serializes back to the bare IP."},
+  {"key": "nodes.N.network.NET (private)", "type": "IP", "reload": "live", "description": "The node's address on the network. On the cluster network it carries raft, drive sync and the overlay underlay.", "quirks": "Must be inside the subnet. Every node needs one on the cluster network, where addresses are unique per node."},
+  {"key": "nodes.N.network.NET.ip (private, map form)", "type": "IP", "reload": "live", "required": true, "description": "Same as the bare form, when you also need open_ports or open_all. Unmanaged private networks only.", "quirks": "Rejected on a managed network (a managed network declares its open ports on the network). Without open_ports it serializes back to the bare IP."},
   {"key": "nodes.N.network.NET.ipv4 (public)", "type": "IPv4", "reload": "live", "description": "A record for the public name. Set at least one of ipv4, ipv6, domain.", "quirks": "A bare IP on a public network is an error."},
   {"key": "nodes.N.network.NET.ipv6 (public)", "type": "IPv6", "reload": "live", "description": "AAAA record."},
   {"key": "nodes.N.network.NET.domain (public)", "type": "DNS name", "reload": "live", "description": "CNAME record instead of an IP."},
@@ -221,7 +242,7 @@ services:
     # a container network can be listed as well (see Container networks)
 ```
 
-Clouduler picks the stack's **overlay network** (the one that provides DNS and an overlay address) as the first `internal` or non-managed `private` network **in alphabetical order of network name** (not declaration order), otherwise the first `public` network, otherwise none. [Managed private networks](#managed-private-networks) are never picked: each one is a cluster-wide overlay of its own, and a service that lists it is attached to it in addition. A stack that only uses egress, wireguard, nat and container networks has no overlay: no internal DNS, no proxy gating, and Docker's default resolver. If it lists a managed network, the alphabetically first one is the service's primary network and provides the resolver.
+Clouduler picks the stack's **overlay network** (the one that provides DNS and an overlay address) as the first non-managed `private` network **in alphabetical order of network name** (not declaration order), otherwise the first `public` network, otherwise none. [Managed private networks](#managed-private-networks) are never picked: each one is a cluster-wide overlay of its own, and a service that lists it is attached to it in addition. A stack that only uses egress, wireguard, nat and container networks has no overlay: no cluster DNS, no proxy gating, and Docker's default resolver. If it lists a managed network, the alphabetically first one is the service's primary network and provides the resolver.
 
 <OptionTable rows={[
   {"key": "networks.NAME", "type": "map or empty", "reload": "n/a", "description": "Declares a cluster network the stack's services may use.", "quirks": "Must exist in the cluster."},
@@ -267,7 +288,7 @@ services:
 
 For HTTP details (middlewares, TLS, authentication) see [Proxy and TLS](/docs/features/proxy-and-tls) and for public DNS records see [DNS publishing](/docs/features/dns-publishing).
 
-**Who can use a route.** A route on a subnetted network (`internal`, `private`) only accepts a client whose connection comes from inside that network's subnet (or a trusted overlay). Anyone else gets `403 this route is only reachable from its own network`. A route on a `public` network has no such gate. To publish externally, use a public network.
+**Who can use a route.** A route on a subnetted (`private`) network only accepts a client whose connection comes from inside that network's subnet (or a trusted overlay). Anyone else gets `403 this route is only reachable from its own network`. A route on a `public` network has no such gate. To publish externally, use a public network.
 
 **Raw ports with `expose`** are for things like SSH:
 
@@ -293,7 +314,7 @@ A daemon from before this behaviour cannot bind a port systemd is still holding 
 </Quirk>
 
 <Quirk title="expose opens the port on every node, whatever the network" severity="warn">
-`expose` binds `0.0.0.0:PUBLISHED` on every node (set `all_nodes: false` to bind it only on the nodes running the container). The `network:` only controls placement and validation. Even for an `internal` or `egress` network the port is open on all of each node's host addresses. Firewall it yourself if it should not be reachable. On a node that has a public `ipv6` address on a public network, the port is also bound on `[::]` (IPv6 only, alongside the `0.0.0.0` listener), so IPv6 clients reach it too. The listener starts and stops when the node gains or loses that address.
+`expose` binds `0.0.0.0:PUBLISHED` on every node (set `all_nodes: false` to bind it only on the nodes running the container). The `network:` only controls placement and validation. Even for a `private` or `egress` network the port is open on all of each node's host addresses. Firewall it yourself if it should not be reachable. On a node that has a public `ipv6` address on a public network, the port is also bound on `[::]` (IPv6 only, alongside the `0.0.0.0` listener), so IPv6 clients reach it too. The listener starts and stops when the node gains or loses that address.
 {/* TODO verify: code confirms `expose` binds 0.0.0.0 on every node regardless of network; ask the owner whether that is intended. */}
 </Quirk>
 
@@ -331,8 +352,8 @@ services:
 ```
 
 - Entries are `host`, `*.suffix`, `host:port`, `host:lo-hi`, `host:port/udp`, an IPv4 literal, or an IPv6 literal (`2001:db8::1`, and `[2001:db8::1]:443` or `[2001:db8::1]:443/udp` with a port: the brackets are required there). A bare literal with `::` followed by two or more groups, the last a number from 1 to 65535 (such as `::1:80`), is refused as ambiguous: write `[addr]:port` for a port or `[addr]` for the address alone). `allowed: []` denies everything. A bare `allowed:` with no value is an error.
-- **On an overlay network** (internal, private or public), hostname-only entries are enforced by the proxy: a blocked request gets `403 stack STACK may not reach HOST through network NET: it is not in the network's allowed list`. Entries with ports are enforced by the host firewall (`CLDR-ALLOW`).
-- **On an egress, wireguard or nat network**, every entry is enforced by the firewall, with hostnames resolved through the stack's DNS. The stack must also declare an internal, private or public network, otherwise you get `network NET has an allowed list ... the stack needs an internal, private or public network as well`.
+- **On an overlay network** (private or public), hostname-only entries are enforced by the proxy: a blocked request gets `403 stack STACK may not reach HOST through network NET: it is not in the network's allowed list`. Entries with ports are enforced by the host firewall (`CLDR-ALLOW`).
+- **On an egress, wireguard or nat network**, every entry is enforced by the firewall, with hostnames resolved through the stack's DNS. The stack must also declare a private or public network, otherwise you get `network NET has an allowed list ... the stack needs a private or public network as well`.
 - An IPv6 literal only matters on an egress, wireguard or nat network: the overlay has no IPv6 route, so there is nothing for it to allow. On those networks, hostnames are granted both their A and AAAA answers.
 - A wildcard host cannot take a port on an overlay network: `a wildcard host is checked by the proxy here and cannot take a port`.
 - An allowed entry can only narrow what routing already carries. It cannot open a host port the firewall keeps closed.
@@ -411,23 +432,26 @@ See the [HTTP API reference](/docs/reference/http-api).
   {"key": "Ingress rule: network", "type": "name", "reload": "live", "required": true, "description": "Which wireguard network the port comes in on."},
   {"key": "Ingress rule: port", "type": "u16", "reload": "live", "required": true, "description": "Port on the tunnel.", "quirks": "Not checked against open_ports, so a rule can open a port nothing forwards."},
   {"key": "Ingress rule: protocol", "type": "tcp or udp", "default": "tcp", "reload": "live", "description": "Protocol."},
-  {"key": "Ingress rule: target_port", "type": "u16", "reload": "live", "required": true, "description": "The host port a container publishes with ports:. A DNAT to this node's internal address is added when it differs from port."}
+  {"key": "Ingress rule: target_port", "type": "u16", "reload": "live", "required": true, "description": "The host port a container publishes with ports:. A DNAT to this node's cluster network address is added when it differs from port."}
 ]} />
 
 Import errors you may see (wrapped as `parsing wireguard config: ...`): `missing PrivateKey in [Interface]`, `missing Address in [Interface]`, `no [Peer] section found`, `a [Peer] section is missing PublicKey`, `invalid AllowedIPs entry ...`, `invalid Address ...`, `malformed line: ...`. Other errors: `NETWORK is not a wireguard network`, `wireguard config must be utf8`.
 
 <Quirk title="WireGuard ingress opens the tunnel only" severity="info">
-A rule opens the port on the tunnel interface only, not on the internal network or any other interface. Packets from the tunnel are dropped unless a rule or `open_ports` entry allows them. That holds for IPv6 too: the ingress chain has an `ip6tables` twin, and an IPv6 DNAT goes to the node's IPv6 tunnel address (a tunnel with no IPv6 `Address` gets the default deny and the port accepts, but no DNAT).
+A rule opens the port on the tunnel interface only, not on the cluster network or any other interface. Packets from the tunnel are dropped unless a rule or `open_ports` entry allows them. That holds for IPv6 too: the ingress chain has an `ip6tables` twin, and an IPv6 DNAT goes to the node's IPv6 tunnel address (a tunnel with no IPv6 `Address` gets the default deny and the port accepts, but no DNAT).
 </Quirk>
 
 ## Network access
 
-Networks are islands. A client on one network cannot use another network's routes unless you say so, and the host firewall can enforce it at layer 3. The `access` list on a network says which other networks its clients may reach. It is allowed on `internal`, `private` and `container` networks only (a public, egress, wireguard or nat network has no clients of its own).
+Networks are islands. A client on one network cannot use another network's routes unless you say so, and the host firewall can enforce it at layer 3. The `access` list on a network says which other networks its clients may reach. It is allowed on `private` and `container` networks only (a public, egress, wireguard or nat network has no clients of its own).
 
 ```yaml title="cluster.yaml (excerpt)"
+cluster:
+  name: home
+  network: tailscale
 networks:
-  tailscale:
-    type: internal
+  tailscale:               # the cluster network
+    type: private
     subnet: 10.10.0.0/24
     domain: int.example.com
     access: [lan]            # tailscale clients may reach lan; nothing else private
@@ -443,18 +467,18 @@ networks:
 
 The rule: network `a` reaches `b` when `a` is `b`, when `b` is public (public networks are reachable by everyone), or when `b` is in `a`'s `access`. Access is directed: `tailscale` listing `lan` says nothing about `lan` reaching `tailscale`.
 
-Targets may be internal, private, public or container networks. The config is refused when the list is on a network kind that cannot have it (`a public network has no clients of its own; access is only allowed on internal, private and container networks`), names an unknown network (`no network named X`), lists the network itself (`a network always reaches itself; remove it from its own access list`), lists one twice (`X is listed more than once`), or names an egress, wireguard or nat network (`X is a egress network, only internal, private, public and container networks can be reached`).
+Targets may be private, public or container networks. The config is refused when the list is on a network kind that cannot have it (`a public network has no clients of its own; access is only allowed on private and container networks`), names an unknown network (`no network named X`), lists the network itself (`a network always reaches itself; remove it from its own access list`), lists one twice (`X is listed more than once`), or names an egress, wireguard or nat network (`X is a egress network, only private, public and container networks can be reached`).
 
 An absent `access` and `access: []` differ in one place, the host firewall:
 
 | Where | `access` absent | `access: [..]` or `[]` |
 |---|---|---|
 | Proxy gate and client DNS (layer 7) | Own network and public networks | The same, plus the listed networks |
-| Host firewall (layer 3) | Nothing is dropped for this source | Traffic to every internal or private network not listed is dropped |
+| Host firewall (layer 3) | Nothing is dropped for this source | Traffic to every private network not listed is dropped |
 
 ### What it controls
 
-- **The proxy.** A route on network B is served to a client when the client's network reaches B. The gate admits the client's own subnet plus the subnet of every internal or private network whose `access` lists B. Anyone else gets `403 this route is only reachable from its own network`. See [Proxy and TLS](/docs/features/proxy-and-tls#network-gating-why-you-get-a-403).
+- **The proxy.** A route on network B is served to a client when the client's network reaches B. The gate admits the client's own subnet plus the subnet of every private network whose `access` lists B. Anyone else gets `403 this route is only reachable from its own network`. See [Proxy and TLS](/docs/features/proxy-and-tls#network-gating-why-you-get-a-403).
 - **Client DNS** (`proxy.dns_server`). A client on network A is answered for a hostname on network B only when A reaches B, with the node's address on A (the [private-network shortcut](/docs/features/dns-publishing)) or, failing that, on B. An address inside a subnetted network that A's `access` list does not grant (the host firewall would drop it) is never handed out: the answer falls back to the node's address on a network A's `access` lists. Otherwise the name is `REFUSED`, never forwarded, so a name the cluster owns is not answered by public DNS either.
 - **Container networks.** The router side reaches what the container network's `access` lists. A stack on a listed network is still routed into the container network, but the listed network's own `access` is not changed.
 - **Saved logins.** A remembered IP address (`proxy.auth.remember_ip`) is saved under the client's own network, not the route's network, so that network must be the one listed.
@@ -462,7 +486,7 @@ An absent `access` and `access: []` differ in one place, the host firewall:
 
 ### Host firewall
 
-Every node enforces `access` for each internal or private network that has an `access` list, against every internal or private network it may not reach. Two chains are used, reconciled every 10 seconds (see [The firewall chains](#the-firewall-chains)):
+Every node enforces `access` for each private network that has an `access` list, against every private network it may not reach. Two chains are used, reconciled every 10 seconds (see [The firewall chains](#the-firewall-chains)):
 
 - `CLDR-NET` (filter, `INPUT`, before `CLDR-IN`) drops traffic from the source's subnet to this node's own address on a denied network.
 - `CLDR-NETF` (filter, `DOCKER-USER`, else `FORWARD`) drops traffic routed from the source's subnet to a denied subnet.
@@ -483,6 +507,9 @@ In **Settings**, tab **Network**, the access lists are edited as a graph. Each n
 A normal `private` network is only an address range: the LAN already exists and Clouduler just records which address each node has on it. Set `managed: true` on a private network and Clouduler builds the network itself. It creates **one cluster-wide VXLAN overlay over the subnet** and hands out container addresses from it, so containers get a stable address on your own range (for example `192.168.32.0/24`) and talk to each other over it. The subnet is **not routed to the outside**: clients never reach a container address, and container addresses are never published in DNS. Each implementing node instead holds its own **node address** on the network, and clients reach a service through the node that runs it, on the ports the network opens (`open_ports`) or through the reverse proxy (`proxy`).
 
 ```yaml title="cluster.yaml (excerpt)"
+cluster:
+  name: home
+  network: tailscale
 networks:
   media:
     type: private
@@ -492,8 +519,8 @@ networks:
     open_ports:            # raw ports, answered by the node running the container
       - { port: 8096, stack: jellyfin, service: jellyfin }
       - { port: 2222, target_port: 22, stack: git, service: gitea }
-  tailscale:
-    type: internal
+  tailscale:               # the cluster network
+    type: private
     subnet: 100.64.0.0/10
     access: [media]        # tailscale clients may reach media
 
@@ -512,7 +539,7 @@ nodes:
 
 <OptionTable rows={[
   {"key": "networks.NAME.managed", "type": "bool", "default": "false", "reload": "live", "description": "Clouduler builds a cluster-wide VXLAN overlay over the subnet and allocates container addresses from it.", "quirks": "Only on a private network with an IPv4 subnet. Errors: only a private network can be managed, this one is KIND; a managed network needs an IPv4 subnet. Prefix length /16 to /29. No host bits. The subnet may not overlap any other network's subnet, the overlay pool 10.244.0.0/16, the egress pool 10.245.0.0/16 or the nat pool 10.246.0.0/16."},
-  {"key": "nodes.N.network.NET (managed)", "type": "IPv4 or empty", "reload": "live", "description": "The node's address on the managed network. Listing the network, with or without an address, makes the node implement it: only these nodes build the overlay and may run services that list it. Leave the value empty (`NET:` or `NET: null`, the default) and Clouduler picks the address: from the top of the subnet downward, by a stable hash of the node name, skipping the gateway and every other node address, so adding or removing a node moves an address only on a hash collision. The node address is where clients outside the overlay reach the node: the open ports of the network answer on it, and DNS points at it (see [Reaching it from other networks](#reaching-it-from-other-networks)).", "quirks": "Errors: ADDRESS is outside the NET subnet SUBNET; ADDRESS is the network or broadcast address of SUBNET; ADDRESS is the gateway of the managed network NET, pick another address; ADDRESS is used by another node on NET; node N has no IPv4 address on the internal network NET, which a managed network needs for the VXLAN underlay. The gateway is the first host address."},
+  {"key": "nodes.N.network.NET (managed)", "type": "IPv4 or empty", "reload": "live", "description": "The node's address on the managed network. Listing the network, with or without an address, makes the node implement it: only these nodes build the overlay and may run services that list it. Leave the value empty (`NET:` or `NET: null`, the default) and Clouduler picks the address: from the top of the subnet downward, by a stable hash of the node name, skipping the gateway and every other node address, so adding or removing a node moves an address only on a hash collision. The node address is where clients outside the overlay reach the node: the open ports of the network answer on it, and DNS points at it (see [Reaching it from other networks](#reaching-it-from-other-networks)).", "quirks": "Errors: ADDRESS is outside the NET subnet SUBNET; ADDRESS is the network or broadcast address of SUBNET; ADDRESS is the gateway of the managed network NET, pick another address; ADDRESS is used by another node on NET; a node with no IPv4 address on the cluster network is refused, since the VXLAN underlay needs one. The gateway is the first host address."},
   {"key": "networks.NAME.open_ports", "type": "list", "default": "[]", "reload": "live", "description": "Managed networks only: the allowlist of ports reachable from outside on a node address. Each entry is `port`, `protocol` (`tcp` or `udp`, default `tcp`), optional `target_port` (the port in the container, default `port`) and the `stack` and `service` whose container receives the traffic. The port answers only on the node that runs the container.", "quirks": "Not allowed on a network that is not managed. Other ports on the node address are dropped."},
   {"key": "networks.NAME.proxy", "type": "bool", "default": "false", "reload": "live", "description": "Managed networks only: the reverse proxy serves ports 80 and 443 for the network's hostnames on any node (relaying to the node that runs the container, preferring it), and their DNS records are published for the network instead of following `proxy.dns_publish`.", "quirks": "Not allowed on a network that is not managed."}
 ]} />
@@ -532,7 +559,7 @@ Every node address (explicit or automatic) is reserved, so a container never get
 
 ### Overlay, gateway and MTU
 
-- The overlay exists only on the nodes that list the network. Its VXLAN peers are the internal addresses of those nodes, not of every node, over the internal network as underlay.
+- The overlay exists only on the nodes that list the network. Its VXLAN peers are the cluster network addresses of those nodes, not of every node, with the cluster network as underlay.
 - It belongs to the network, not to a stack, so it is not removed when stacks are. It is torn down on a node when that node stops implementing the network, and everywhere when the network is deleted.
 - The MTU is the underlay MTU minus 50, like every overlay.
 - The peer list is rebuilt from the live config every 10 seconds, so removing a node's address (or the node) takes it out of the overlay.
@@ -557,9 +584,9 @@ services:
     networks: [media, home]
 ```
 
-If a stack lists no non-managed overlay candidate (no internal or private network that is not managed, and no public network), the service's **primary** network is the alphabetically first managed network it lists: its gateway is the resolver and the container gets DNS from it. Otherwise the stack overlay stays primary.
+If a stack lists no non-managed overlay candidate (no private network that is not managed, and no public network), the service's **primary** network is the alphabetically first managed network it lists: its gateway is the resolver and the container gets DNS from it. Otherwise the stack overlay stays primary.
 
-A service on a managed network can only be placed on nodes that list the network (`does not implement network NET` otherwise), like any other private network. The internal DNS answers `SERVICE.STACK` and the bare service name on a managed network too, with the address on a network the asking container shares (its primary network first); when it shares none, the target's primary address.
+A service on a managed network can only be placed on nodes that list the network (`does not implement network NET` otherwise), like any other private network. The cluster DNS answers `SERVICE.STACK` and the bare service name on a managed network too, with the address on a network the asking container shares (its primary network first); when it shares none, the target's primary address.
 
 ### Reaching it from other networks
 
@@ -580,7 +607,7 @@ Access is decided on the **source side**, with the normal [`access`](#network-ac
 `CLDR-MNG-IN` (on `INPUT`) enforces this for what is sent to a node address on a managed network:
 
 - traffic from the host and from the managed bridge itself is left to the other chains, and replies to connections already open pass;
-- sources inside an internal or private cluster network that reaches the managed network, and sources in a `container` network through its routed range under the same rule (no `access` list, or one that names the managed network), may use the open ports (and 80/443 with `proxy: true`) and ping the address. A range such as `0.0.0.0/0` therefore admits everything, so give such a network an `access` list;
+- sources inside a private cluster network that reaches the managed network, and sources in a `container` network through its routed range under the same rule (no `access` list, or one that names the managed network), may use the open ports (and 80/443 with `proxy: true`) and ping the address. A range such as `0.0.0.0/0` therefore admits everything, so give such a network an `access` list;
 - everything else is **dropped**, including sources that belong to no cluster network, such as the public internet or an unlisted LAN.
 
 `CLDR-MNG` (first in `DOCKER-USER`, else `FORWARD`) refuses to route anything into the managed subnet from outside its bridge, apart from replies to connections a container opened and one case: a packet that entered this node for **another node's address** is accepted when it is ICMP echo or an open port (80/443 with `proxy: true`) and its source network may reach the managed network (the same `access` rule as `CLDR-MNG-IN`). Container addresses are never routed. `CLDR-MNG-SNAT` (nat `POSTROUTING`) rewrites the source of that forwarded traffic to this node's own address, so replies come back to this node and conntrack restores the client. On the owner, `CLDR-MNG-IN` accepts the entry node's address only for the open ports and ping.
@@ -598,7 +625,7 @@ A config update (UI or `clouduler config reload`) is refused when:
 
 If the subnet or the node addresses of a managed network change, each node recreates its Docker network `MNG_NET` to match, but only while no container is attached to it; with containers attached it is left as it is and a warning is logged (the config update itself is refused while a deployed stack lists the network).
 
-A node that lists a managed network also needs an IPv4 address on the internal network (the VXLAN underlay uses it), otherwise the config is refused: `node N has no IPv4 address on the internal network NET, which a managed network needs for the VXLAN underlay`.
+A node that lists a managed network needs an IPv4 address on the cluster network (the VXLAN underlay uses it), otherwise the config is refused.
 
 Renaming a managed network works live: the overlay is rebuilt under the new name, its containers are recreated on it, and **they keep their addresses**. Expect a short outage for those containers. The same checks as for a config update run first.
 
@@ -641,14 +668,14 @@ networks:
 <OptionTable rows={[
   {"key": "networks.NAME.container.stack", "type": "str", "reload": "live", "required": true, "description": "Stack that holds the router service.", "quirks": "Not checked against the deployed stacks when the config is saved, because stacks live in the cluster state. A router that is not deployed is reported as the problem container_router_missing."},
   {"key": "networks.NAME.container.service", "type": "str", "reload": "live", "required": true, "description": "Router service. It must run exactly one replica (no global mode, replicas at most 1).", "quirks": "Checked when the router stack is deployed. The router service must not list the container network itself: it is attached automatically."},
-  {"key": "networks.NAME.subnet (container)", "type": "IPv4 CIDR", "reload": "live", "required": true, "description": "The address space behind the router, set on the network itself like any other subnet. 0.0.0.0/0 is allowed and makes the network a default route.", "quirks": "IPv4 only. A subnet that lies inside the internal network's subnet, a managed private network's subnet or inside 10.244.0.0/16, 10.245.0.0/16 or 10.246.0.0/16 is refused. A subnet that contains them (0.0.0.0/0, 10.0.0.0/8) is fine, because the more specific routes win. A range inside an unmanaged private network's subnet is allowed (192.168.1.100/32 inside 192.168.1.0/24) unless it equals that subnet or contains a node's address on it. The longest prefix wins everywhere an address is mapped to a network: 192.168.1.100 is the container network's, 192.168.1.99 the private one's."},
+  {"key": "networks.NAME.subnet (container)", "type": "IPv4 CIDR", "reload": "live", "required": true, "description": "The address space behind the router, set on the network itself like any other subnet. 0.0.0.0/0 is allowed and makes the network a default route.", "quirks": "IPv4 only. A subnet that lies inside a managed private network's subnet or inside 10.244.0.0/16, 10.245.0.0/16 or 10.246.0.0/16 is refused. A subnet that contains them (0.0.0.0/0, 10.0.0.0/8) is fine, because the more specific routes win. A range inside an unmanaged private network's subnet is allowed (192.168.1.100/32 inside 192.168.1.0/24) unless it equals that subnet or contains a node's address on it. The longest prefix wins everywhere an address is mapped to a network: 192.168.1.100 is the container network's, 192.168.1.99 the private one's."},
   {"key": "networks.NAME.container.hosts", "type": "list of node names", "default": "[]", "reload": "live", "description": "Nodes whose own traffic to subnet, and the traffic of all containers on them, goes through the router.", "quirks": "Each name must be a node. Hosts fail open: while the router is not running, their rules are removed and they use their normal routes."},
   {"key": "networks.NAME.access (container)", "type": "list of network names", "default": "[]", "reload": "live", "description": "Networks the router side may reach: on each node, its address on the network, and for subnetted networks the whole subnet. Containers of stacks on these networks also reach subnet through the router. It is the network-level `access` list described in [Network access](#network-access)."},
   {"key": "networks.NAME.container.open_ports", "type": "list of {port, protocol, target_port}", "default": "[]", "reload": "live", "description": "Host ports the router side may reach. protocol defaults to tcp. target_port is the host port the traffic lands on, default port.", "quirks": "No duplicate port and protocol pair, and no port 0."},
   {"key": "networks.NAME.container.proxy", "type": "bool", "default": "false", "reload": "live", "description": "Let the router side reach the reverse proxy on ports 80 and 443 of every node."},
   {"key": "networks.NAME.shortcut (container)", "type": "map of network name to bool", "default": "{} (every link on)", "reload": "live", "description": "false for a target network makes the client DNS server answer the router side with the route's own address for routes on it, instead of a node address on a network in access (the DNS shortcut).", "quirks": "Only has an effect with container.proxy: true. See [DNS publishing](/docs/features/dns-publishing)."},
   {"key": "networks.NAME.container.dns.servers", "type": "list of IPs", "reload": "live", "description": "DNS servers behind the router that answer for `dns.domains`, asked in order.", "quirks": "At least one, no repeats. They are queried from the node that serves the container's DNS, so a node whose traffic to them goes through the router (one of `hosts`) must be able to reach them."},
-  {"key": "networks.NAME.container.dns.domains", "type": "list of domains", "reload": "live", "description": "Names under these domains are resolved through `dns.servers` instead of the host resolvers, for every container of the cluster. The most specific domain wins.", "quirks": "Lowercase, no trailing dot. A domain belongs to one container network only. The internal zone is still answered from the zone."}
+  {"key": "networks.NAME.container.dns.domains", "type": "list of domains", "reload": "live", "description": "Names under these domains are resolved through `dns.servers` instead of the host resolvers, for every container of the cluster. The most specific domain wins.", "quirks": "Lowercase, no trailing dot. A domain belongs to one container network only. The cluster zone is still answered from the zone."}
 ]} />
 
 <UiCli>
@@ -691,7 +718,7 @@ Stack rules, all checked when you validate or deploy:
 - A container network with subnet `0.0.0.0/0` takes the default route, so it counts toward the limit of one egress, wireguard or nat network per service: `only one egress network is allowed per service`. A narrower subnet does not count.
 - The router service must not list its own network: `SERVICE is the router of container network NET and is attached to it automatically, remove it from networks`. The router service must run one replica: `SERVICE is the router of container network NET and must run exactly one replica (no global mode, replicas at most 1)`.
 - An `allowed` list on a container network is refused (see above), since the router decides what is reachable.
-- A service may list only a container network. It then has no overlay (no cluster DNS, no proxy gating, Docker's default resolver) and is created directly on the network's segment at its pinned address, not on Docker's default bridge. Docker's default route through the segment gateway is removed, so its only routes out are the one through the router (or `prohibit` while the router is missing) and, with `0.0.0.0/0`, the default route through it. Add an internal, private or public network for names and the proxy. A router keeps Docker's default bridge unless it also lists an egress, wireguard or nat network, so it has its own way out.
+- A service may list only a container network. It then has no overlay (no cluster DNS, no proxy gating, Docker's default resolver) and is created directly on the network's segment at its pinned address, not on Docker's default bridge. Docker's default route through the segment gateway is removed, so its only routes out are the one through the router (or `prohibit` while the router is missing) and, with `0.0.0.0/0`, the default route through it. Add a private or public network for names and the proxy. A router keeps Docker's default bridge unless it also lists an egress, wireguard or nat network, so it has its own way out.
 
 ### Listed hosts
 
@@ -714,7 +741,7 @@ Clients are isolated from each other on the segment: a frame whose source and de
 
 **What the router side can reach.** Inside the router container Clouduler maintains routes, re-applied every pass and after a restart:
 
-- for each allowed network and each node, `NODE_ADDRESS/32 via NODE_SEGMENT_ADDRESS`, where the node address is the node's address on an internal or private network, or its public IPv4 on a public one. The packet travels over VXLAN straight to that node, **with its source address kept**, and arrives as a packet *to* the node, filtered by the rules below.
+- for each allowed network and each node, `NODE_ADDRESS/32 via NODE_SEGMENT_ADDRESS`, where the node address is the node's address on a private network, or its public IPv4 on a public one. The packet travels over VXLAN straight to that node, **with its source address kept**, and arrives as a packet *to* the node, filtered by the rules below.
 - for each allowed network with a subnet, `SUBNET via LOCAL_NODE_SEGMENT_ADDRESS`, for hosts that are not nodes (a NAS on the LAN, say). Those packets leave through the node the router runs on and are masqueraded there.
 
 **Replies.** A connection that starts at the router side is answered the way it came. On each node, a new connection that arrives from the router (on the bridge from the router's address, or on `clch-NAME`) gets a connection mark; every later packet of it, including the replies a local process sends, is restored to that mark, and a policy rule (priority 5050) sends marked packets through a table whose only route is the router, over the segment. It does not matter what `subnet` is, nor what the host's main table says about the router's peers, so a reply to a tailnet address never leaves through the node's default route. A connection that arrived another way, such as through the private-network DNS shortcut or a host-level VPN interface, is **not marked** and is answered by the main table, on its own path.
@@ -722,7 +749,7 @@ Clients are isolated from each other on the segment: a frame whose source and de
 **Which ports are open.** Packets from the router side are default deny. On each node:
 
 - established and related traffic is accepted;
-- every `open_ports` entry is accepted, matched on the original destination port. When `target_port` differs, a DNAT sends the traffic to the node's internal address and the target port, the same mechanism as WireGuard ingress rules. A container publishing the target with `ports:` is reached this way;
+- every `open_ports` entry is accepted, matched on the original destination port. When `target_port` differs, a DNAT sends the traffic to the node's cluster network address and the target port, the same mechanism as WireGuard ingress rules. A container publishing the target with `ports:` is reached this way;
 - with `proxy: true` (and the proxy enabled), TCP to the proxy's HTTP and HTTPS ports (80 and 443 unless you changed them) is accepted and DNATed to the node's own segment address, so the [proxy gate](/docs/features/proxy-and-tls) recognises the client by its local address (see the quirks below);
 - forwarding to the allowed subnets is accepted;
 - everything else is dropped.
@@ -784,7 +811,7 @@ Clouduler manages host firewall rules with iptables, and with `ip6tables` for IP
 | `CLDR-IN` (`ip6tables`, `INPUT`) | The IPv6 twin, installed whenever `ip6tables` exists: from `fd63:6c64:7200::/48` it accepts only replies and neighbour/router solicitation and neighbour advertisement. A container reaches nothing on the host over IPv6. |
 | `CLDR-NAT-BRIDGE` (nat) | Masquerades an egress bridge out of its interface. In `ip6tables` the same chain name masquerades the bridge's ULA range (NAT66); a nat network gets `CLDR-NAT-v6-BRIDGE` and `CLDR-FWD-v6-BRIDGE` there. |
 | `CLDR-FWD-BRIDGE` (filter) | The egress kill-switch: allow bridge to interface, allow container to container on the same bridge for the container ports the services on that network `expose` (so a container that resolves a sibling's `hostname`, which Docker answers for everything on a shared bridge, can reach it), drop everything else from the bridge. If the interface has no route, the bridge is locked down. Also in `ip6tables`: with no IPv6 route through the interface, container IPv6 is dropped. |
-| `CLDR-WGIN-IFACE` (filter, nat) | Default deny from a WireGuard tunnel, then each ingress rule. Adds a DNAT to the node's internal IP when the target port differs. Repeated in `ip6tables`, where the DNAT goes to the node's IPv6 tunnel address. |
+| `CLDR-WGIN-IFACE` (filter, nat) | Default deny from a WireGuard tunnel, then each ingress rule. Adds a DNAT to the node's cluster network IP when the target port differs. Repeated in `ip6tables`, where the DNAT goes to the node's IPv6 tunnel address. |
 | `CLDR-ALLOW` (filter, `DOCKER-USER`) | Enforces `allowed` entries with ports. Exists only when some stack has an `allowed` list. On egress, wireguard and nat networks the same chain also exists in `ip6tables`: per restricted container IPv6 address, replies, then IPv6 grants (literals and AAAA answers), then a drop, so a stack with no IPv6 grant sends no IPv6 at all. |
 | `CLDR-ALLOW-NAT` (nat, `PREROUTING`) | Sends a restricted stack's proxy traffic to this node's own proxy so the proxy can tell stacks apart. |
 | `CLDR-NET` (filter, `INPUT`, before `CLDR-IN`) | [Network access](#network-access): drops traffic from a restricted network's subnet to this node's own address on a network it may not reach. Replies, loopback and the dashboard port are exempt. |
@@ -804,11 +831,11 @@ Long network names are shortened with a hash so the chain and interface names fi
 
 In plain words: a container can reach the proxy on any node, the DNS on its gateway, and any `expose` port on any node. It cannot reach anything else on the host, and it cannot reach the internet unless it is on an egress, wireguard or nat network.
 
-For a host process to reach a container on another node, Clouduler uses a relay on the node's `rpc_port + 2` (7375 by default), authenticated with the cluster key. This port must be open between nodes on the internal network.
+For a host process to reach a container on another node, Clouduler uses a relay on the node's `rpc_port + 2` (7375 by default), authenticated with the cluster key. This port must be open between nodes on the cluster network.
 
 ## Rename a network
 
-Renaming rewrites the network everywhere: the cluster config, node address maps, `web.network`, every deployed stack, redirects, static routes, WireGuard ingress rules, sealed WireGuard secrets and the `access` lists of every network. Use the pencil button on the network card in Settings (it calls `POST /api/config/networks/NAME/rename` with `{"new_name": "..."}`). There is no CLI command.
+Renaming rewrites the network everywhere: the cluster config (including `cluster.network`), node address maps, `web.network`, every deployed stack, redirects, static routes, WireGuard ingress rules, sealed WireGuard secrets and the `access` lists of every network. Use the pencil button on the network card in Settings (it calls `POST /api/config/networks/NAME/rename` with `{"new_name": "..."}`). There is no CLI command.
 
 <Quirk title="Rename is not atomic" severity="warn">
 The config changes first, then each stack is redeployed, then redirects, routes and ingress rules. If a later step fails, earlier ones are already committed. The error says which stack failed (`renaming network in stack STACK: ...`). Fix it and retry. A managed network is renamed live: its overlay is rebuilt under the new name and its containers are recreated on it, keeping their addresses (see [Managed private networks](#managed-private-networks)). A rename is refused if the new name exists, if the result does not validate, or if two stacks would end up sharing an overlay name.
@@ -833,8 +860,7 @@ Two egress or wireguard networks whose names hash to the same bridge subnet or r
 </Quirk>
 
 <Quirk title="Public addresses">
-A bare IP on a public network is an error (`a public network takes an ipv4, ipv6 and/or domain block`), and a map with only `open_ports` is too (`set at least one of ipv4, ipv6 or domain`). Only a second internal network is refused with `only one internal network is allowed`.
-</Quirk>
+A bare IP on a public network is an error (`a public network takes an ipv4, ipv6 and/or domain block`), and a map with only `open_ports` is too (`set at least one of ipv4, ipv6 or domain`).</Quirk>
 
 <Quirk title="Fixed ranges" severity="info">
 The overlay pool (`10.244.0.0/16`, which also holds the segments of container networks), egress bridges (`10.245.x.0/24`), nat bridges (`10.246.x.0/24`), the IPv6 container range (`fd63:6c64:7200::/48`) and the VXLAN port (4789) are fixed in the code. Keep them free on your LAN. They cannot be configured.

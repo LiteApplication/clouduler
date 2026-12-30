@@ -180,7 +180,7 @@ fn zone_for(
         .iter()
         .map(|(name, ip)| (name.as_str(), *ip))
         .collect();
-    let Some((internal_name, _)) = cfg.internal_network() else {
+    let Some((internal_name, _)) = cfg.cluster_network() else {
         return records;
     };
     for ((host, network), node_names) in crate::proxy::desired_dns_hosts(cfg, state) {
@@ -329,7 +329,7 @@ fn proxy_overrides(state: &ClusterState, cfg: &ClusterConfig, node_name: &str) -
         return Vec::new();
     };
     let internal_domain = cfg
-        .internal_network()
+        .cluster_network()
         .and_then(|(_, net)| net.domain.as_deref())
         .unwrap_or("");
 
@@ -425,7 +425,7 @@ services:
         );
     }
 
-    /// SPEC's route is on `wan`, not the internal network, so it must not leak into this zone.
+    /// SPEC's route is on `wan`, not the cluster network, so it must not leak into this zone.
     #[test]
     fn a_proxy_host_on_a_different_network_is_absent() {
         let state = state_with(SPEC, 1);
@@ -524,9 +524,9 @@ services:
     fn public_cfg(proxy_ports: &str) -> ClusterConfig {
         ClusterConfig::parse(&format!(
             "\
-cluster: {{ name: test }}
+cluster: {{ name: test, network: default }}
 networks:
-  default: {{ type: internal, subnet: 10.10.0.0/24, domain: int.example.com }}
+  default: {{ type: private, subnet: 10.10.0.0/24, domain: int.example.com }}
   pub: {{ type: public, domain: example.org }}
 nodes:
   n1:
@@ -591,9 +591,9 @@ services:
     fn only_stacks_with_a_nat_network_skip_the_overrides() {
         let cfg = ClusterConfig::parse(
             "\
-cluster: { name: test }
+cluster: { name: test, network: default }
 networks:
-  default: { type: internal, subnet: 10.10.0.0/24, domain: int.example.com }
+  default: { type: private, subnet: 10.10.0.0/24, domain: int.example.com }
   pub: { type: public, domain: example.org }
   home: { type: nat }
 nodes:

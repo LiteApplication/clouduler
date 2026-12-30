@@ -767,9 +767,10 @@ mod tests {
     const CLUSTER: &str = "\
 cluster:
   name: t
+  network: cluster
 networks:
   cluster:
-    type: internal
+    type: private
     subnet: 10.10.0.0/24
     domain: cl.test
 nodes:

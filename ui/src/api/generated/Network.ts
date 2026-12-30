@@ -5,7 +5,7 @@ import type { NetworkKind } from "./NetworkKind";
 
 export type Network = { type: NetworkKind, 
 /**
- * Required for internal and private networks, where it must contain the
+ * Required for private networks, where it must contain the
  * node addresses, and for a container network, where it is the address
  * space routed through the router (IPv4 only, `0.0.0.0/0` allowed).
  */
@@ -34,7 +34,7 @@ publish_dns?: boolean,
  */
 container?: ContainerNetwork | null, 
 /**
- * Networks this one may reach (internal, private and container networks).
+ * Networks this one may reach (private and container networks).
  * Absent means no host firewall (unrestricted at L3) and only own network plus
  * public networks at L7; `[]` or a list turns enforcement on. See
  * [`ClusterConfig::reaches`].
@@ -60,7 +60,7 @@ open_ports?: Array<ManagedOpenPort>,
  */
 proxy?: boolean, 
 /**
- * Internal and private networks only: per link (this network as the
+ * Private networks only: per link (this network as the
  * client side, the key as the target network a route lives on), whether
  * the client DNS server (`proxy.dns_server`) answers clients here with the
  * node's address on this network (the shortcut) instead of the route's own.

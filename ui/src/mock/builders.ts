@@ -384,7 +384,7 @@ export class ScenarioBuilder {
     // The wire omits nulls and defaults from cluster.yaml (serde skips them),
     // which the typed interface does not model; hence the one cast.
     const config = {
-      cluster: { name: this.info.cluster },
+      cluster: { name: this.info.cluster, network: netNames[0] },
       networks: this.networks,
       drives: this.drives,
       nodes: nodeCfg,

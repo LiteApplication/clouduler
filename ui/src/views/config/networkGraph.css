@@ -34,8 +34,8 @@
 .cl-ng__node:focus-visible .cl-ng__box { stroke: var(--pop); }
 .cl-ng__name { fill: var(--ink); font: 600 13px var(--font-sans, inherit); pointer-events: none; }
 .cl-ng__kind { fill: var(--ink-muted); font: 500 10px var(--font-mono, monospace); text-transform: uppercase; letter-spacing: 0.06em; pointer-events: none; }
-.cl-ng__node--internal .cl-ng__box { stroke: var(--brand); }
 .cl-ng__node--private .cl-ng__box { stroke: var(--pop); }
+.cl-ng__node--cluster .cl-ng__box { stroke: var(--brand); }
 .cl-ng__node--public .cl-ng__box { stroke: var(--ok); }
 .cl-ng__node--container .cl-ng__box { stroke: var(--warn); }
 .cl-ng__node--egress, .cl-ng__node--wireguard, .cl-ng__node--nat { opacity: 0.65; }

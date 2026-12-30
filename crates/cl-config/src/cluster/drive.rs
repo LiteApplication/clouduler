@@ -13,7 +13,7 @@ pub enum DriveMode {
     #[default]
     Replicated,
     /// One node holds the data and serves it to the others, who mount it over
-    /// the internal network. One copy, always consistent, but a container using
+    /// the cluster network. One copy, always consistent, but a container using
     /// it stops working when the serving node goes away.
     Served,
 }

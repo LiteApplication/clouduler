@@ -40,10 +40,10 @@ fn access_is_checked() {
     assert!(!cfg.reaches("tailscale", "lan"));
     assert_eq!(cfg.access_of("lan"), ["tailscale", "wan"]);
     assert!(lan_access("[]").is_ok());
-    // An internal network may carry one too.
+    // The cluster network may carry one too.
     assert!(parse(&[(
         TS_LINE,
-        "  tailscale: { type: internal, subnet: 10.10.0.0/24, domain: int.example.com, access: [lan] }",
+        "  tailscale: { type: private, subnet: 10.10.0.0/24, domain: int.example.com, access: [lan] }",
     )])
     .is_ok());
 
@@ -71,10 +71,7 @@ fn access_is_checked() {
     )])
     .unwrap_err()
     .to_string();
-    assert!(
-        err.contains("only internal, private, public and container"),
-        "{err}"
-    );
+    assert!(err.contains("only private, public and container"), "{err}");
 }
 
 #[test]
@@ -149,10 +146,7 @@ fn container_hosts_and_access_are_checked() {
     )])
     .unwrap_err()
     .to_string();
-    assert!(
-        err.contains("only internal, private, public and container"),
-        "{err}"
-    );
+    assert!(err.contains("only private, public and container"), "{err}");
 }
 
 #[test]
@@ -170,10 +164,8 @@ fn container_router_names_must_not_be_empty() {
 }
 
 #[test]
-fn container_subnet_may_not_sit_inside_the_underlay() {
+fn container_subnet_may_not_sit_inside_an_overlay_pool() {
     for bad in [
-        "10.10.0.0/24",
-        "10.10.0.128/25",
         "10.244.3.0/24",
         "10.244.0.0/16",
         "10.245.1.0/24",
@@ -206,8 +198,11 @@ fn container_subnet_may_sit_inside_a_private_subnet() {
     assert!(err("192.168.1.0/24").contains("same as the subnet of network lan"));
     assert!(err("192.168.1.1/32").contains("contains the address of node n1"));
     assert!(err("192.168.1.0/28").contains("contains the address of node n1"));
-    // The internal network stays off limits.
-    assert!(err("10.10.0.1/32").contains("lies inside"));
+    // So does a range holding a node address on the cluster network.
+    assert!(err("10.10.0.1/32").contains("contains the address of node n1"));
+    // A range free of node addresses is routed like inside any private network.
+    with_container_at("10.10.0.128/25", CTN_OK).expect("free of node addresses");
+    assert!(err("10.10.0.0/24").contains("same as the subnet of network tailscale"));
 }
 
 #[test]
@@ -359,7 +354,7 @@ fn a_container_network_may_route_several_disjoint_ranges() {
 fn every_routed_range_is_checked_and_subnets_are_container_only() {
     let err = parse(&[(
         WAN_ANCHOR,
-        &format!("{WAN_ANCHOR}\n  ctn: {{ type: container, subnets: [100.64.0.0/10, 10.10.0.128/25], container: {{ stack: a, service: b }} }}"),
+        &format!("{WAN_ANCHOR}\n  ctn: {{ type: container, subnets: [100.64.0.0/10, 10.244.3.0/24], container: {{ stack: a, service: b }} }}"),
     )])
     .unwrap_err()
     .to_string();

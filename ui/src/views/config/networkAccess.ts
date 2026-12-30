@@ -7,12 +7,12 @@ type Networks = Record<string, NetworkConfig>;
 
 /** Only these kinds carry an `access` list (the source side of an edge). */
 export function canHaveAccess(kind: NetworkKind): boolean {
-  return kind === 'internal' || kind === 'private' || kind === 'container';
+  return kind === 'private' || kind === 'container';
 }
 
 /** Kinds an edge may point at. */
 export function isAccessTarget(kind: NetworkKind): boolean {
-  return kind === 'internal' || kind === 'private' || kind === 'public' || kind === 'container';
+  return kind === 'private' || kind === 'public' || kind === 'container';
 }
 
 export function validTargets(networks: Networks, from: string): string[] {
@@ -49,7 +49,7 @@ export function implicitPublicEdges(networks: Networks): [string, string][] {
  *  container network only has them when its router may reach the proxy. */
 export function canHaveShortcut(net: NetworkConfig): boolean {
   if (net.type === 'container') return net.container?.proxy === true;
-  return net.type === 'internal' || net.type === 'private';
+  return net.type === 'private';
 }
 
 /** Whether the setting can change what clients on `from` are answered for

@@ -1134,6 +1134,7 @@ export function buildHttpRoutes(): HttpRoute[] {
       const to = String(body?.new_name ?? '');
       if (!to) throw new HttpError(400, 'new_name is required');
       renameKey(db.config.networks, params.name, to);
+      if (db.config.cluster.network === params.name) db.config.cluster.network = to;
       for (const net of Object.values(db.config.networks)) {
         if (net.access) net.access = net.access.map((a) => (a === params.name ? to : a));
       }

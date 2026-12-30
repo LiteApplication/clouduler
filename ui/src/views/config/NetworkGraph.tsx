@@ -53,6 +53,8 @@ function clip(cx: number, cy: number, hw: number, hh: number, tx: number, ty: nu
 
 interface Props {
   networks: Record<string, NetworkConfig>;
+  /** `cluster.network`: badged as the cluster network. */
+  clusterNetwork?: string;
   editable: boolean;
   onOpen: (name: string) => void;
   onAddEdge: (from: string, to: string) => void;
@@ -67,7 +69,7 @@ interface Drag {
   moved: boolean;
 }
 
-export function NetworkGraph({ networks, editable, onOpen, onAddEdge, onRemoveEdge }: Props) {
+export function NetworkGraph({ networks, clusterNetwork, editable, onOpen, onAddEdge, onRemoveEdge }: Props) {
   const confirm = useConfirm();
   const wrapRef = useRef<HTMLDivElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
@@ -350,7 +352,7 @@ export function NetworkGraph({ networks, editable, onOpen, onAddEdge, onRemoveEd
           return (
             <g
               key={n.id}
-              className={`cl-ng__node cl-ng__node--${net.type}`}
+              className={`cl-ng__node cl-ng__node--${net.type}${n.id === clusterNetwork ? ' cl-ng__node--cluster' : ''}`}
               transform={`translate(${n.x.toFixed(1)},${n.y.toFixed(1)})`}
               role="button"
               tabIndex={0}
@@ -363,7 +365,7 @@ export function NetworkGraph({ networks, editable, onOpen, onAddEdge, onRemoveEd
                 {n.id}
               </text>
               <text className="cl-ng__kind" y={13} textAnchor="middle">
-                {net.type === 'private' && net.managed ? 'private · managed' : net.type}
+                {n.id === clusterNetwork ? `${net.type} · cluster` : net.type === 'private' && net.managed ? 'private · managed' : net.type}
               </text>
               {unrestricted && (
                 <g className="cl-ng__badge" transform={`translate(0,${NODE_H / 2 + 13})`}>

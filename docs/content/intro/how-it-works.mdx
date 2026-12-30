@@ -26,7 +26,7 @@ flowchart TB
     end
   end
   user -->|HTTPS, any node| A
-  A <-->|plan replicated by raft<br/>over the internal network| B
+  A <-->|plan replicated by raft<br/>over the cluster network| B
   A <--> C
   A <--> D
 ```
@@ -44,9 +44,9 @@ If three machines each held their own copy of the plan, they could disagree: one
 
 You can talk to any node. A follower relays your changes to the leader and answers reads from its own copy.
 
-## The internal network and the overlay
+## The cluster network and the overlay
 
-Nodes need a private path to talk to each other for raft, storage sync and container traffic. You declare it once in the cluster config as the single `internal` network, and each node says which address it has there. It can be your home LAN, or a VPN such as Tailscale. See [Networking](/docs/features/networking).
+Nodes need a private path to talk to each other for raft, storage sync and container traffic. You declare it once in the cluster config: a private network, named by `cluster.network`, and each node says which address it has there. It can be your home LAN, or a VPN such as Tailscale. See [Networking](/docs/features/networking).
 
 Containers of a stack on different nodes still need to reach each other by name. Clouduler builds an **overlay network** for that, using **VXLAN**, a standard way of wrapping Ethernet frames inside ordinary packets so that two machines look like they share one switch.
 
@@ -58,12 +58,12 @@ flowchart LR
   subgraph boreas
     c2[db container] --- br2[bridge]
   end
-  br1 ---|VXLAN tunnel inside<br/>the internal network| br2
+  br1 ---|VXLAN tunnel inside<br/>the cluster network| br2
 ```
 
 Containers get addresses from a cluster-wide pool and can find each other as `<service>.<stack>`. By default an overlay container has no route to the internet. A service that must reach the outside also joins an egress-type network (for example one that sends its traffic out a chosen interface, or through a WireGuard tunnel).
 
-Networks have a *kind*: `internal`, `private`, `public`, `egress`, `wireguard`. It decides who can reach what, and it also decides who may open a route. See [Networking](/docs/features/networking).
+Networks have a *kind*: `private`, `public`, `egress`, `wireguard`. It decides who can reach what, and it also decides who may open a route. See [Networking](/docs/features/networking).
 
 ## Stacks, and the scheduler that places them
 
@@ -93,7 +93,7 @@ Because replicas lag the primary, a failover can lose changes made since the las
 
 Every node listens on ports 80 and 443. When you give a service an `x-clouduler.proxy` block (a host name, a network, a port), the host name becomes a **route**. Any node can answer for any route, because every node has the routing table; it forwards the request across the overlay to the container, wherever it runs.
 
-The leader gets Let's Encrypt certificates for your hostnames and sends them to every node. Until a certificate exists, nodes serve a self-signed one. Public DNS records can be published through Cloudflare. A route on a private or internal network answers `403` to anyone outside that network, so exposing a service to the internet means putting its route on a *public* network. See [Proxy and TLS](/docs/features/proxy-and-tls) and [DNS publishing](/docs/features/dns-publishing).
+The leader gets Let's Encrypt certificates for your hostnames and sends them to every node. Until a certificate exists, nodes serve a self-signed one. Public DNS records can be published through Cloudflare. A route on a private network answers `403` to anyone outside that network, so exposing a service to the internet means putting its route on a *public* network. See [Proxy and TLS](/docs/features/proxy-and-tls) and [DNS publishing](/docs/features/dns-publishing).
 
 ## When something fails
 

@@ -19,7 +19,7 @@ To connect Authentik to Clouduler itself, as the login for the web UI or as a wa
 
 ## Prerequisites
 
-**Cluster.** Networks `tailscale` (internal), `public` and `wan` (egress). Drives `fast` (Redis and PostgreSQL) and `apps` (server data, certificates, templates). See the [cluster prerequisites](/docs/examples#cluster-prerequisites).
+**Cluster.** Networks `tailscale` (the cluster network), `public` and `wan` (egress). Drives `fast` (Redis and PostgreSQL) and `apps` (server data, certificates, templates). See the [cluster prerequisites](/docs/examples#cluster-prerequisites).
 
 **DNS.** `auth.example.com`, a public route. The name must sit inside a Cloudflare zone if you want Clouduler to publish the record.
 

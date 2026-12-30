@@ -18,7 +18,7 @@ pub struct DesiredRecord {
 /// The records a hostname needs on a given network, for a given node.
 ///
 /// The network's kind decides where the answer comes from:
-/// - internal/private: the node's IP on that network, one A or AAAA record.
+/// - private: the node's IP on that network, one A or AAAA record.
 /// - public: the node's `PublicAddress`, which can yield up to three records
 ///   (ipv4 -> A, ipv6 -> AAAA, domain -> CNAME) since a node can publish
 ///   several ways to reach it at once.

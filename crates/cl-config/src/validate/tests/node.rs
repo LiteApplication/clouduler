@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn rpc_uses_the_internal_address() {
+fn rpc_uses_the_cluster_network_address() {
     let cfg = ClusterConfig::parse(BASE).unwrap();
     let addr = cfg.rpc_addr(&cfg.nodes["n1"]).unwrap();
     assert_eq!(addr.ip().to_string(), "10.10.0.1");
@@ -25,9 +25,9 @@ fn node_addresses_resolve_per_network() {
 }
 
 #[test]
-fn every_node_needs_an_internal_address() {
+fn every_node_needs_a_cluster_network_address() {
     let err = parse(&[("      tailscale: 10.10.0.2\n", "")]).unwrap_err();
-    assert!(err.to_string().contains("address on the internal network"));
+    assert!(err.to_string().contains("address on the cluster network"));
 }
 
 #[test]
@@ -37,7 +37,7 @@ fn node_ip_must_sit_in_the_network_subnet() {
 }
 
 #[test]
-fn the_internal_subnet_and_every_node_address_can_move_in_one_edit() {
+fn the_cluster_subnet_and_every_node_address_can_move_in_one_edit() {
     // The use case: a cluster bootstrapped on LAN addresses and later put
     // on a tailnet. Nothing about the old addresses may be required.
     let cfg = parse(&[
@@ -59,9 +59,40 @@ fn moving_only_the_subnet_leaves_the_old_addresses_inconsistent() {
 }
 
 #[test]
-fn internal_ips_must_be_unique() {
+fn cluster_network_ips_must_be_unique() {
     let err = parse(&[("tailscale: 10.10.0.2", "tailscale: 10.10.0.1")]).unwrap_err();
     assert!(err.to_string().contains("used by another node"));
+}
+
+#[test]
+fn cluster_network_address_may_not_be_empty() {
+    let err = parse(&[("tailscale: 10.10.0.2\n", "tailscale:\n")]).unwrap_err();
+    assert!(err
+        .to_string()
+        .contains("cluster network needs an IP address"));
+}
+
+#[test]
+fn cluster_network_address_may_open_ports() {
+    let cfg = parse(&[(
+        "tailscale: 10.10.0.2\n",
+        "tailscale: { ip: 10.10.0.2, open_all: true }\n",
+    )])
+    .expect("valid");
+    assert_eq!(
+        cfg.internal_ip(&cfg.nodes["n2"]).unwrap().to_string(),
+        "10.10.0.2"
+    );
+    assert!(cfg.port_gated_networks().contains("tailscale"));
+}
+
+#[test]
+fn duplicate_addresses_are_only_rejected_on_the_cluster_network() {
+    parse(&[(
+        "      tailscale: 10.10.0.2\n",
+        "      tailscale: 10.10.0.2\n      lan: 192.168.1.1\n",
+    )])
+    .expect("an unmanaged private network may repeat an address");
 }
 
 #[test]

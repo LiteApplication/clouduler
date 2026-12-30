@@ -350,7 +350,7 @@ const MAX_PENDING_HANDSHAKES: usize = 64;
 /// Accept connections and run the receive side until cancelled.
 ///
 /// The listener can read and overwrite any volume and is reachable from the
-/// internal network, so every connection must prove it holds the cluster key
+/// cluster network, so every connection must prove it holds the cluster key
 /// before a frame is decoded. `keys` is read per connection so rotation applies
 /// without restart; a node with no key refuses everything.
 pub async fn serve(

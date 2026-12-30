@@ -1,6 +1,6 @@
 //! The host L3 firewall behind `Network.access`.
 //!
-//! A subnetted (internal or private) network `A` with an `access` list may
+//! A private network `A` with an `access` list may
 //! only reach the subnetted networks it lists. Everything else is dropped on
 //! this host, in two chains:
 //!

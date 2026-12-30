@@ -1,0 +1,48 @@
+# Moving cluster traffic to another private network on a running cluster. The change is
+# refused while a node is down, or when a node cannot be reached at its new address, and
+# nothing moves. Once every node answers on the new network, raft membership and the
+# container overlay follow, and the old addresses stop being served.
+name: cluster-switch
+description: change cluster.network on a running cluster without losing it.
+
+networks:
+  next: { type: private, subnet: 192.168.50.0/24 }
+
+guest_probe: exec-probe.sh
+
+nodes:
+  - { name: n1, role: manager, ip: 10.10.0.1, addresses: { next: 192.168.50.1 } }
+  - { name: n2, role: manager, ip: 10.10.0.2, addresses: { next: 192.168.50.2 } }
+  - { name: n3, role: manager, ip: 10.10.0.3, addresses: { next: 192.168.50.3 } }
+
+steps:
+  - wait_quorum: { timeout: 40 }
+  - deploy_stack: { file: stacks/switch.yaml, name: switch }
+  - wait_running: { stack: switch, service: web, timeout: 150 }
+  - assert_healthy: { stack: switch, service: client, timeout: 150 }
+
+  - kill_node: n3
+  - assert_unreachable: { node: n3, timeout: 60 }
+  - switch_cluster_network: { to: next, status: 409, contains: "unreachable" }
+  - start_node: n3
+  - assert_reachable: { node: n3, timeout: 90 }
+
+  # n3 is configured with an address it does not have.
+  - switch_cluster_network: { to: next, addresses: { n3: 192.168.50.99 }, status: 409, contains: "does not connect every node" }
+  - wait_quorum: { timeout: 40 }
+  - assert_serial_absent: { node: n1, regex: "moved a member to a new rpc address" }
+
+  - switch_cluster_network: { to: next, status: 200 }
+  - assert_any_serial: { regex: "moved a member to a new rpc address.*to=192\\.168\\.50\\.1:7373", timeout: 90 }
+  - assert_any_serial: { regex: "moved a member to a new rpc address.*to=192\\.168\\.50\\.2:7373", timeout: 90 }
+  - assert_any_serial: { regex: "moved a member to a new rpc address.*to=192\\.168\\.50\\.3:7373", timeout: 90 }
+  - assert_exec: { node: n1, cmd: "ip -d link show type vxlan", matches: "local 192\\.168\\.50\\.1", timeout: 90 }
+  - assert_exec: { node: n2, cmd: "ip -d link show type vxlan", matches: "local 192\\.168\\.50\\.2", timeout: 90 }
+
+  # Past the grace period the old addresses are closed, so raft and the overlay can only
+  # be working over the new network.
+  - sleep: 150
+  - assert_exec: { node: n1, cmd: "netstat -ltn", matches: "192\\.168\\.50\\.1:7373", absent: "10\\.10\\.0\\.1:7373", timeout: 30 }
+  - wait_quorum: { timeout: 40 }
+  - assert_exec: { node: n2, cmd: "cx switch_client_0 wget -q -T 3 -O - http://web.switch/", matches: "nginx", timeout: 60 }
+  - switch_cluster_network: { to: next, status: 200 }

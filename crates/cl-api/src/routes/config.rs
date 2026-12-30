@@ -58,6 +58,7 @@ async fn get_config(_identity: Identity, State(state): State<AppState>) -> Json<
 
 #[derive(Deserialize)]
 struct PutConfigRequest {
+    #[serde(deserialize_with = "cl_config::deserialize_cluster_config")]
     config: ClusterConfig,
 }
 
@@ -244,6 +245,11 @@ fn deployed_overlay_collision(
 pub(super) async fn apply_config(state: &AppState, config: &ClusterConfig) -> Result<(), ApiError> {
     let yaml = serde_yaml::to_string(config).map_err(ApiError::internal)?;
 
+    let current = state.cluster_config.read().await.clone();
+    if current.moves_cluster_network(config) {
+        super::cluster_switch::prepare(state, &current, config).await?;
+    }
+
     let expect_generation = state
         .cluster
         .state()
@@ -276,9 +282,9 @@ struct RenameNetworkRequest {
     new_name: String,
 }
 
-/// Rename a network everywhere: the config (`networks` key, address maps, `web.network`), every
-/// stack naming it, and the stores holding a plain `network: String` (redirects, static routes,
-/// wireguard ingress). Not atomic (one raft entry per piece), but a partial failure is surfaced.
+/// Rename a network everywhere: the config (`networks` key, address maps, `web.network`,
+/// `cluster.network`), every stack naming it, and the stores holding a plain `network: String`
+/// (redirects, static routes, wireguard ingress). Not atomic (one raft entry per piece), but a partial failure is surfaced.
 async fn rename_network(
     _admin: RequireAdmin,
     State(state): State<AppState>,
@@ -314,6 +320,9 @@ async fn rename_network(
     }
     if config.web.network == old_name {
         config.web.network = new_name.clone();
+    }
+    if config.cluster.network == old_name {
+        config.cluster.network = new_name.clone();
     }
     rename_in_access(&mut config, &old_name, &new_name);
     config
@@ -683,6 +692,7 @@ async fn rename_in_wireguard_ingress(
 
 #[derive(Deserialize)]
 struct ValidateRequest {
+    #[serde(deserialize_with = "cl_config::deserialize_cluster_config")]
     config: ClusterConfig,
 }
 
@@ -836,9 +846,9 @@ networks:
     }
 
     const MANAGED_YAML: &str = "
-cluster: { name: t }
+cluster: { name: t, network: int }
 networks:
-  int: { type: internal, subnet: 10.10.0.0/24, domain: int.example.com }
+  int: { type: private, subnet: 10.10.0.0/24, domain: int.example.com }
   mgd: { type: private, subnet: 192.168.32.0/24, managed: true }
 nodes:
   n1:

@@ -62,7 +62,7 @@ impl<'a> NodeChannel<'a> {
     ) -> Result<Self> {
         let node = pick_node(cfg, via)?;
         let base = cl_update::peers::base_url(cfg, node)
-            .ok_or_else(|| anyhow!("node {node} has no address on the internal network"))?;
+            .ok_or_else(|| anyhow!("node {node} has no address on the cluster network"))?;
         let key = load_key(cfg, node)?;
         let http = internal_http_client(timeout)?;
         Ok(Self {

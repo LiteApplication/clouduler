@@ -447,7 +447,7 @@ export interface StackRequirements {
   /** `x-clouduler.expose` entries. A node needs the port marked open in its
    *  `open_ports` to be a candidate, but only when the network is public or
    *  wireguard kind, or an unmanaged private network where some node lists
-   *  open ports (a nat/egress/internal network's expose entry, if any, needs
+   *  open ports (a nat/egress network's expose entry, if any, needs
    *  no such check). Per-service only, same reasoning as `pinned_node`. */
   bound_ports: { network: string; protocol: PortProtocol; published: number }[];
   /** Drives mounted whole (`drive/.`) rather than as a named subvolume — a
@@ -930,11 +930,11 @@ export interface NetworkConfig {
   subnets?: string[];
   domain: string | null;
   /** Publish this network's hostnames to the DNS provider (Cloudflare).
-   *  Default true; omitted when true. Only meaningful for internal/private. */
+   *  Default true; omitted when true. Only meaningful for private. */
   publish_dns?: boolean;
   /** Present iff `type` is `container`. */
   container?: ContainerNetwork | null;
-  /** Networks this one may reach (internal, private and container networks
+  /** Networks this one may reach (private and container networks
    *  only carry it). Absent = unrestricted at the host firewall and only its
    *  own network plus public networks at the proxy; `[]` or a list turns
    *  enforcement on. A network always reaches itself and public networks are
@@ -951,7 +951,7 @@ export interface NetworkConfig {
    *  hostnames on any node and their DNS is published for the network.
    *  Absent = false. */
   proxy?: boolean;
-  /** Internal and private networks only. Key = target network (the one a
+  /** Private networks only. Key = target network (the one a
    *  route lives on); false = clients on THIS network get the route's own
    *  address from the cluster DNS instead of this network's node address.
    *  Missing key = true. */
@@ -1067,7 +1067,8 @@ export interface StaticRouteRule {
 }
 
 export interface ClusterConfig {
-  cluster: { name: string };
+  /** `network` names the private, unmanaged network carrying cluster traffic. */
+  cluster: { name: string; network: string };
   networks: Record<string, NetworkConfig>;
   drives: Record<string, DriveConfig>;
   nodes: Record<string, NodeConfig>;

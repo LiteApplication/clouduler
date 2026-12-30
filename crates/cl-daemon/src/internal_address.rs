@@ -1,6 +1,6 @@
 //! Lets a node in emergency mode come up before its internal (tailscale) address exists.
 //!
-//! The internal network is usually tailscale, whose control server (headscale) runs as a
+//! The cluster network is usually tailscale, whose control server (headscale) runs as a
 //! stack in this very cluster. After a cold boot with that stack down, tailscale cannot log
 //! in, so the internal address never appears, so the rpc listener, the overlay networks and
 //! the self-probes that headscale itself needs all fail: the cluster waits on a VPN that

@@ -56,9 +56,9 @@ Mark the stacks you always want back first with `x-clouduler.priority: -1` (see 
 
 If the daemon is not managed by systemd the command cannot stop it, and fails with the database error `Database already open. Cannot acquire lock.`
 
-## When the internal address is not up
+## When the cluster network address is not up
 
-The internal network is often tailscale, and a headscale stack can be the thing you are rescuing. After a cold boot with headscale down, tailscale cannot log in, so the node's internal address does not exist, and the rpc listener and the overlay networks that headscale needs would otherwise wait for it. While emergency mode is on, the daemon therefore holds this node's internal IPv4 address on the loopback interface (a /32, checked every 2 seconds; log: `the internal address is not up and this node is in emergency mode`). It removes it again as soon as a real interface carries the address, or when emergency mode ends. Outside emergency mode a missing internal address is left as the fault it is. IPv6 internal networks are not covered.
+The cluster network (`cluster.network`) is often tailscale, and a headscale stack can be the thing you are rescuing. After a cold boot with headscale down, tailscale cannot log in, so the node's address on it does not exist, and the rpc listener and the overlay networks that headscale needs would otherwise wait for it. While emergency mode is on, the daemon therefore holds this node's cluster network IPv4 address on the loopback interface (a /32, checked every 2 seconds; log: `the internal address is not up and this node is in emergency mode`). It removes it again as soon as a real interface carries the address, or when emergency mode ends. Outside emergency mode a missing cluster network address is left as the fault it is. IPv6 cluster networks are not covered.
 
 ## How it ends
 

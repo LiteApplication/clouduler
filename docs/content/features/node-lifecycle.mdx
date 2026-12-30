@@ -178,16 +178,18 @@ To stop a node from running the disk probe (an SD card you want to spare, for in
 
 ## Changing a node's address
 
-You can change the internal subnet and every node's internal IP, managers included, by editing `cluster.yaml` once. Nothing needs a restart. This is how the [multi-site quick start](/docs/quickstart/multi-site-headscale#5-move-the-first-node-onto-the-tailnet) moves the first node from a public address onto a tailnet address.
+You can change the cluster network's subnet and every node's IP on it, managers included, by editing `cluster.yaml` once. Nothing needs a restart. This is how the [multi-site quick start](/docs/quickstart/multi-site-headscale#5-move-the-first-node-onto-the-tailnet) moves the first node from a public address onto a tailnet address.
+
+You can also move the cluster to another network by pointing `cluster.network` at it (see [The cluster network](/docs/features/networking#the-cluster-network)). Make this change in the web UI: `clouduler config reload` refuses it. Every node needs an address on the new network, and the change is refused, with nothing modified, while any node is unreachable or if any node cannot reach another one there. Every node is checked before the config is saved, so step 1 below is done for you.
 
 How it works: the leader dials each node's new address, requires it to answer as that node, and only then commits a raft membership change that keeps the same voters at the new address. The other nodes are moved first and the leader last. If the new address is unreachable or answers as a different node, membership is left untouched. Each node serves both its old and new address for 120 seconds, so the move does not cut anyone off. The leader logs `moved a member to a new rpc address` for each node.
 
-Live after the edit, with no restart: raft membership and peer dialling, the rpc listeners, the VXLAN device (recreated for the new local IP, with its forwarding entries), internal DNS, the iptables rules, node and drive addresses, relay routes, and the drive listener and NFS exports. Mounts of [served drives](/docs/features/served-drives) over NFS unmount once while they are rebuilt, and drive syncs and relay routes can be briefly inconsistent during the move.
+Live after the edit, with no restart: raft membership and peer dialling, the rpc listeners, the VXLAN device (recreated for the new local IP, with its forwarding entries), cluster DNS, the iptables rules, node and drive addresses, relay routes, and the drive listener and NFS exports. Mounts of [served drives](/docs/features/served-drives) over NFS unmount once while they are rebuilt, and drive syncs and relay routes can be briefly inconsistent during the move.
 
 To do it:
 
 1. Bring the new network up on every node and check that the nodes reach each other on it, **follower to follower**. The leader only tests reachability from itself.
-2. Edit `cluster.yaml` once: the new `subnet` on the internal network and the new IP for every node, in the same edit. See [cluster.yaml](/docs/reference/cluster-yaml#editing-the-config).
+2. Edit `cluster.yaml` once: the new `subnet` on the cluster network (`cluster.network`) and the new IP for every node, in the same edit. See [cluster.yaml](/docs/reference/cluster-yaml#editing-the-config).
 3. Watch the leader's logs (`journalctl -u clouduler -f`) for one `moved a member to a new rpc address` line per node, then check that all nodes are healthy.
 4. If one node never moves, revert the config. The old address is still served.
 

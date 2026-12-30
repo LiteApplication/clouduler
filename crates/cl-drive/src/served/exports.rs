@@ -20,7 +20,7 @@ fn fsid_of(drive: &str) -> u32 {
     (hasher.finish() % 1_000_000) as u32 + 1
 }
 
-/// Export `root` over NFSv4 to `client_subnet` (the internal-network subnet:
+/// Export `root` over NFSv4 to `client_subnet` (the cluster network subnet:
 /// trusted, unencrypted). Idempotent.
 pub fn ensure_export(drive: &str, root: &Path, client_subnet: &str) -> Result<()> {
     let fsid = fsid_of(drive);

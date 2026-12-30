@@ -12,13 +12,9 @@ use crate::netalloc::{
 
 impl ClusterConfig {
     pub(super) fn validate_networks(&self) -> Result<()> {
-        let mut internal = Vec::new();
         let mut domains = BTreeSet::new();
 
         for (name, net) in &self.networks {
-            if net.kind == NetworkKind::Internal {
-                internal.push(name.as_str());
-            }
             check_subnet_presence(name, net)?;
             self.check_managed_or_plain(name, net)?;
             if let Some(access) = &net.access {
@@ -31,8 +27,7 @@ impl ClusterConfig {
             check_domain(name, net, &mut domains)?;
         }
 
-        self.validate_derived_allocations()?;
-        check_single_internal(&internal)
+        self.validate_derived_allocations()
     }
 
     fn check_managed_or_plain(&self, name: &str, net: &Network) -> Result<()> {
@@ -59,7 +54,7 @@ impl ClusterConfig {
             return Err(ConfigError::invalid(
                 at,
                 format!(
-                    "a {} network has no clients of its own; shortcut is only allowed on internal, private and container networks",
+                    "a {} network has no clients of its own; shortcut is only allowed on private and container networks",
                     net.kind
                 ),
             ));
@@ -118,14 +113,11 @@ impl ClusterConfig {
     /// that traffic can actually be addressed to.
     fn validate_access(&self, name: &str, kind: NetworkKind, access: &[String]) -> Result<()> {
         let at = format!("networks.{name}.access");
-        if !matches!(
-            kind,
-            NetworkKind::Internal | NetworkKind::Private | NetworkKind::Container
-        ) {
+        if !matches!(kind, NetworkKind::Private | NetworkKind::Container) {
             return Err(ConfigError::invalid(
                 at,
                 format!(
-                    "a {kind} network has no clients of its own; access is only allowed on internal, private and container networks"
+                    "a {kind} network has no clients of its own; access is only allowed on private and container networks"
                 ),
             ));
         }
@@ -145,15 +137,12 @@ impl ClusterConfig {
             }
             if !matches!(
                 t.kind,
-                NetworkKind::Internal
-                    | NetworkKind::Private
-                    | NetworkKind::Public
-                    | NetworkKind::Container
+                NetworkKind::Private | NetworkKind::Public | NetworkKind::Container
             ) {
                 return Err(ConfigError::invalid(
                     at,
                     format!(
-                        "{target} is a {} network, only internal, private, public and container networks can be reached",
+                        "{target} is a {} network, only private, public and container networks can be reached",
                         t.kind
                     ),
                 ));
@@ -445,7 +434,7 @@ fn check_publish_dns(name: &str, net: &Network) -> Result<()> {
     if net.kind == NetworkKind::Public && !net.publish_dns {
         return Err(ConfigError::invalid(
             format!("networks.{name}"),
-            "a public network is always published to dns; publish_dns can only be turned off on internal and private networks",
+            "a public network is always published to dns; publish_dns can only be turned off on private networks",
         ));
     }
     Ok(())
@@ -487,23 +476,6 @@ fn check_domain(name: &str, net: &Network, domains: &mut BTreeSet<String>) -> Re
         ));
     }
     Ok(())
-}
-
-fn check_single_internal(internal: &[&str]) -> Result<()> {
-    match internal.len() {
-        1 => Ok(()),
-        0 => Err(ConfigError::invalid(
-            "networks",
-            "exactly one internal network is required for node to node traffic",
-        )),
-        _ => Err(ConfigError::invalid(
-            "networks",
-            format!(
-                "only one internal network is allowed, found {}",
-                internal.join(", ")
-            ),
-        )),
-    }
 }
 
 /// A managed network is a private network with an IPv4 subnet of /16../29

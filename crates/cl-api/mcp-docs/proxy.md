@@ -147,12 +147,12 @@ replicas of a service are.
 ## Network gating
 
 Both listeners bind `0.0.0.0` on every node, since a route's hostname can
-resolve to any node. That means a route published on a `private` (or
-`internal`) network would otherwise be reachable from any interface a node
+resolve to any node. That means a route published on a `private`
+network would otherwise be reachable from any interface a node
 has, including a public one. To prevent that, every route built from a
-network with a subnet (`internal` or `private`) only accepts a connection
+network with a subnet (`private`) only accepts a connection
 whose real TCP peer address falls inside that subnet, or inside the subnet of
-an internal or private network whose `access` lists it
+a private network whose `access` lists it
 (`allowed_subnets` in `cl_daemon::proxy`, `gate_by_network` in
 `cl-proxy`); anything else gets `403`. A route on a `public` network has no subnet and so no restriction —
 it is meant to be reachable from anywhere.
@@ -268,7 +268,7 @@ session that produced it (`session_ttl`, fixed at login).
 **Remembering an IP address.** On the networks listed in `remember_ip`, the
 login page shows a "Remember this IP address" checkbox, and ticking it asks for
 confirmation before logging in. The checkbox only appears when the visitor's
-TCP peer address belongs to that network (the client's own network, not the route's, so the key is the network `ClusterConfig::client_network` finds): inside its subnet for an internal or
+TCP peer address belongs to that network (the client's own network, not the route's, so the key is the network `ClusterConfig::client_network` finds): inside its subnet for a
 private network, a globally routable address for a public one (never a header,
 so it cannot be spoofed). A network not listed offers nothing, and a saved
 address stops working if its network is removed from the list. The saved
@@ -289,7 +289,7 @@ The proxy strips its cookies before forwarding, so backends never see them.
 
 **Containers skip the login** by default (`allow_internal`): the check is on
 the real TCP peer, which must be in a container overlay or nat subnet, or be a
-node's internal address. Set `allow_internal: false` to require a login from
+node's address on the cluster network. Set `allow_internal: false` to require a login from
 them too. Caveat: a host process on a node counts as internal.
 
 ### CORS
@@ -389,7 +389,7 @@ since a plain A record has nothing to do with TLS.
   across nodes.
 
 A network can opt out of this with `publish_dns: false` on the network
-(internal and private networks only). Its hostnames are then never sent to
+(private networks only). Its hostnames are then never sent to
 Cloudflare, and records already published for it are deleted on the next
 pass. They are answered by the client DNS server below, or by whatever DNS
 the operator runs. Certificates for those hostnames are unaffected: DNS-01
@@ -403,7 +403,7 @@ only writes a challenge TXT record.
 proxy:
   dns_server:
     enabled: true      # default false; port 53 on node addresses is left alone otherwise
-    networks: [lan]    # empty = every internal/private network the node has an address on
+    networks: [lan]    # empty = every private network the node has an address on
     port: 53
     upstream: []       # resolvers for names the cluster does not own
 ```

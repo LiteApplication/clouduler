@@ -27,13 +27,13 @@ fn managed_needs_a_private_network_with_an_ipv4_subnet() {
         "{err}"
     );
     let err = parse(&[(
-        "  tailscale: { type: internal, subnet: 10.10.0.0/24, domain: int.example.com }",
-        "  tailscale: { type: internal, subnet: 10.10.0.0/24, domain: int.example.com, managed: true }",
+        "  tailscale: { type: private, subnet: 10.10.0.0/24, domain: int.example.com }",
+        "  tailscale: { type: private, subnet: 10.10.0.0/24, domain: int.example.com, managed: true }",
     )])
     .unwrap_err()
     .to_string();
     assert!(
-        err.contains("only a private network can be managed"),
+        err.contains("the cluster network cannot be managed"),
         "{err}"
     );
     let err = managed_err("fd00::/64", "192.168.32.2", "192.168.32.3");
@@ -124,7 +124,7 @@ fn a_managed_network_may_be_listed_without_an_address_for_access() {
             "  wan:       { type: public,   domain: example.com }",
             "  wan:       { type: public,   domain: example.com }\n  mgd:       { type: private, subnet: 192.168.32.0/24, managed: true }",
         ),
-        ("tailscale: { type: internal, subnet: 10.10.0.0/24", "tailscale: { type: internal, subnet: fd00::/64"),
+        ("tailscale: { type: private, subnet: 10.10.0.0/24", "tailscale: { type: private, subnet: fd00::/64"),
         ("      lan: 192.168.1.1\n", "      lan: 192.168.1.1\n      mgd:\n"),
         ("tailscale: 10.10.0.1", "tailscale: fd00::1"),
         ("tailscale: 10.10.0.2", "tailscale: fd00::2"),
@@ -132,7 +132,7 @@ fn a_managed_network_may_be_listed_without_an_address_for_access() {
     .unwrap_err()
     .to_string();
     assert!(
-        err.contains("no IPv4 address on the internal network"),
+        err.contains("no IPv4 address on the cluster network"),
         "{err}"
     );
 }
@@ -240,7 +240,7 @@ fn a_managed_address_needs_an_ipv4_internal_address_on_the_node() {
             "  wan:       { type: public,   domain: example.com }",
             "  wan:       { type: public,   domain: example.com }\n  mgd:       { type: private, subnet: 192.168.32.0/24, managed: true }",
         ),
-        ("tailscale: { type: internal, subnet: 10.10.0.0/24", "tailscale: { type: internal, subnet: fd00::/64"),
+        ("tailscale: { type: private, subnet: 10.10.0.0/24", "tailscale: { type: private, subnet: fd00::/64"),
         ("      lan: 192.168.1.1\n", "      lan: 192.168.1.1\n      mgd: 192.168.32.2\n"),
         ("tailscale: 10.10.0.1", "tailscale: fd00::1"),
         ("tailscale: 10.10.0.2", "tailscale: fd00::2"),
@@ -248,7 +248,7 @@ fn a_managed_address_needs_an_ipv4_internal_address_on_the_node() {
     .unwrap_err()
     .to_string();
     assert!(
-        err.contains("no IPv4 address on the internal network"),
+        err.contains("no IPv4 address on the cluster network"),
         "{err}"
     );
     assert!(err.contains("nodes."), "{err}");

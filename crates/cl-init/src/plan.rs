@@ -15,8 +15,8 @@ use cl_config::{
 };
 use ipnet::IpNet;
 
-/// Name of the internal network init creates; it only needs to be stable.
-pub const INTERNAL_NETWORK: &str = "internal";
+/// Name of the cluster network init creates; it only needs to be stable.
+pub const CLUSTER_NETWORK: &str = "cluster";
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct NodePlan {
@@ -98,7 +98,7 @@ pub fn new_cluster(plan: &ClusterPlan) -> Result<ClusterConfig> {
     }
 
     let network = Network {
-        kind: NetworkKind::Internal,
+        kind: NetworkKind::Private,
         subnet: Some(plan.subnet),
         subnets: Vec::new(),
         publish_dns: true,
@@ -114,17 +114,18 @@ pub fn new_cluster(plan: &ClusterPlan) -> Result<ClusterConfig> {
     let config = ClusterConfig {
         cluster: ClusterMeta {
             name: plan.cluster_name.clone(),
+            network: CLUSTER_NETWORK.to_string(),
         },
-        networks: [(INTERNAL_NETWORK.to_string(), network)]
+        networks: [(CLUSTER_NETWORK.to_string(), network)]
             .into_iter()
             .collect(),
         drives: plan.drives.clone(),
-        nodes: [(plan.node.name.clone(), plan.node.to_node(INTERNAL_NETWORK))]
+        nodes: [(plan.node.name.clone(), plan.node.to_node(CLUSTER_NETWORK))]
             .into_iter()
             .collect(),
         web: WebConfig {
             address: plan.web_address.clone(),
-            network: INTERNAL_NETWORK.to_string(),
+            network: CLUSTER_NETWORK.to_string(),
             port: plan.web_port,
             // A new cluster publishes the dashboard through its own proxy, so
             // it gets a real certificate as soon as ACME is configured rather
@@ -163,10 +164,10 @@ pub fn new_cluster(plan: &ClusterPlan) -> Result<ClusterConfig> {
 /// is how you fix a wrong address or change a role. Without it a name clash is
 /// an error, so init cannot quietly take over another machine's identity.
 pub fn add_node(config: &ClusterConfig, plan: &NodePlan, replace: bool) -> Result<ClusterConfig> {
-    let (internal_name, internal) = config
-        .internal_network()
-        .context("the cluster declares no internal network")?;
-    let internal_name = internal_name.clone();
+    let (network_name, network) = config
+        .cluster_network()
+        .context("the cluster declares no cluster network")?;
+    let network_name = network_name.clone();
 
     if config.nodes.contains_key(&plan.name) && !replace {
         bail!(
@@ -175,12 +176,12 @@ pub fn add_node(config: &ClusterConfig, plan: &NodePlan, replace: bool) -> Resul
         );
     }
 
-    let subnet = internal
+    let subnet = network
         .subnet
-        .context("the internal network in the fetched config declares no subnet")?;
+        .context("the cluster network in the fetched config declares no subnet")?;
     if !subnet.contains(&plan.ip) {
         bail!(
-            "{} is outside the internal subnet {subnet}, so the other nodes cannot reach this one",
+            "{} is outside the cluster network subnet {subnet}, so the other nodes cannot reach this one",
             plan.ip
         );
     }
@@ -188,7 +189,7 @@ pub fn add_node(config: &ClusterConfig, plan: &NodePlan, replace: bool) -> Resul
     if let Some((other, _)) = config
         .nodes
         .iter()
-        .find(|(name, node)| *name != &plan.name && node.ip_on(&internal_name) == Some(plan.ip))
+        .find(|(name, node)| *name != &plan.name && node.ip_on(&network_name) == Some(plan.ip))
     {
         bail!("{} is already used by node {other}", plan.ip);
     }
@@ -205,7 +206,7 @@ pub fn add_node(config: &ClusterConfig, plan: &NodePlan, replace: bool) -> Resul
     let mut config = config.clone();
     config
         .nodes
-        .insert(plan.name.clone(), plan.to_node(&internal_name));
+        .insert(plan.name.clone(), plan.to_node(&network_name));
     config
         .validate()
         .context("adding this node breaks the config")?;
@@ -273,12 +274,12 @@ mod tests {
     }
 
     #[test]
-    fn a_new_cluster_holds_one_manager_on_one_internal_network() {
+    fn a_new_cluster_holds_one_manager_on_its_cluster_network() {
         let config = new_cluster(&plan()).expect("valid");
 
         assert_eq!(config.cluster.name, "home");
         assert_eq!(config.nodes.len(), 1);
-        assert_eq!(config.internal_network().unwrap().0, INTERNAL_NETWORK);
+        assert_eq!(config.cluster_network().unwrap().0, CLUSTER_NETWORK);
         assert_eq!(
             config.internal_ip(config.node("n1").unwrap()),
             Some(ip("10.10.0.1"))

@@ -1,25 +1,28 @@
 # Reference cluster config. Every key clouduler understands is shown here.
 cluster:
   name: home
+  # The private, unmanaged network carrying cluster traffic: raft, drive sync and
+  # the container overlay. Required, and every node needs an address on it.
+  network: tailscale
 
 networks:
-  # Internal networks carry node to node traffic and the container overlay.
-  # The subnet must contain every node address on it. A domain is optional; when
-  # set, records for it resolve to addresses on this network instead of public ones.
-  # Internal implies private. Exactly one internal network is required.
+  # Private networks address nodes by IP. The subnet must contain every node
+  # address on it. A domain is optional; when set, records for it resolve to
+  # addresses on this network instead of public ones. This one is the cluster
+  # network (`cluster.network` above): it is not encrypted by clouduler.
   tailscale:
-    type: internal
+    type: private
     subnet: 10.10.0.0/24
     domain: int.example.com
 
-  # Further private networks a node may sit on. Same addressing rules as
-  # internal, but they carry no cluster traffic.
+  # Further private networks a node may sit on. Same rules, but they carry no
+  # cluster traffic and a node need not have an address on them.
   lan:
     type: private
     subnet: 192.168.1.0/24
     domain: lan.example.com
-    # Set false to keep this network's hostnames out of Cloudflare (internal
-    # and private networks only). Defaults to true.
+    # Set false to keep this network's hostnames out of Cloudflare (private
+    # networks only). Defaults to true.
     # publish_dns: false
 
   # Public networks have no subnet. Records for their domain resolve to the
@@ -44,7 +47,7 @@ networks:
   tailnet:
     type: container
     subnet: 100.64.0.0/10 # 0.0.0.0/0 is allowed
-    # Networks this one may reach (internal, private and container networks
+    # Networks this one may reach (private and container networks
     # only). Public networks and the network itself are always reachable.
     # Absent means no host firewall for this network as a source.
     access: [lan]
@@ -169,7 +172,7 @@ proxy:
   # docs/proxy.md). Off by default so port 53 on node addresses stays free.
   dns_server:
     enabled: false
-    networks: []   # empty = every internal/private network the node sits on
+    networks: []   # empty = every private network the node sits on
     port: 53
     # Resolvers for names the cluster does not own, tried in order. Empty =
     # the host's resolvers minus Tailscale MagicDNS (which split DNS can route

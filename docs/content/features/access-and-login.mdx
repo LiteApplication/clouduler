@@ -183,7 +183,7 @@ Policy on the route:
 
 - `authenticated` (bare): any signed-in visitor.
 - `authenticated: {groups: [family, admins]}`: needs at least one listed group, matched exactly against the groups claim.
-- `allow_internal` (default `true`): a request whose TCP peer is inside one of the cluster's internal subnets (containers and nodes) skips the login. Set `allow_internal: false` to force login for in-cluster callers too.
+- `allow_internal` (default `true`): a request whose TCP peer comes from inside the cluster (container overlays, nat networks, and the nodes' own addresses on the cluster network) skips the login. Set `allow_internal: false` to force login for in-cluster callers too.
 - `forward_headers` (default `false`): tell the app who the visitor is, see below.
 - `jwt_secret`: name of a cluster secret that signs a JWT for the app to verify, see below.
 
@@ -217,7 +217,7 @@ The JWT is valid for 60 seconds and is signed per request. Its claims are `iss` 
 The proxy deletes `X-Remote-User`, `X-Remote-Groups`, `X-Remote-Email` and `X-Remote-Jwt` from every request on every route, with or without `authenticated`, so a client cannot send its own. That only holds for traffic that goes through the proxy. A container that can reach the app directly on the cluster network can send any value, so keep the app off other networks, or verify the JWT. Plain headers are fine for apps only reachable through the route.
 </Quirk>
 
-<Quirk title="Internal callers carry no identity" severity="info">
+<Quirk title="In-cluster callers carry no identity" severity="info">
 A request let through by `allow_internal` has no login, so it gets none of these headers. Set `allow_internal: false` if the app must never see a request without an identity.
 </Quirk>
 
@@ -277,7 +277,7 @@ Cookies the gate uses (all HttpOnly, SameSite=Lax): `cl_proxy_portal` on the por
 
 **Remember this IP address.** Networks listed in `proxy.auth.remember_ip` offer a checkbox "Let visitors remember their IP address". A visitor whose own network (the network whose subnet holds their address, not the route's network) is listed is then trusted for `remember_ip_ttl` (default 30 days). Everyone sharing that address, such as everyone behind a NAT router, is let in too. Off by default. Ticking the box only shows a confirmation page; the address is saved by the button on that page, which submits a POST carrying a short-lived token tied to the visitor's address, so a crafted link cannot save it. The portal only hands a login to an `https` page, except for a route published without TLS.
 
-<Quirk title="Internal callers skip the login" severity="warn">
+<Quirk title="In-cluster callers skip the login" severity="warn">
 `allow_internal` defaults to true. Containers on the cluster's networks reach a protected app without logging in. Set it to false on routes where that matters.
 </Quirk>
 
@@ -372,7 +372,7 @@ Nodes do not use logins. They prove they hold the **cluster key** (`/etc/cloudul
   {"key": "proxy.auth.title", "type": "string", "default": "Sign in to continue", "reload": "live", "description": "Heading of the login page."},
   {"key": "proxy.auth.palette", "type": "enum", "default": "grape", "reload": "live", "description": "Colour set of the login page: grape, sunset, ocean or forest."},
   {"key": "proxy.auth.accent", "type": "hex colour", "default": "none", "reload": "live", "description": "Overrides the palette's main colour. The server accepts #rgb or #rrggbb.", "quirks": "The UI accepts only six digits; a three-digit accent set in the file shows as unset in the UI."},
-  {"key": "proxy.auth.remember_ip", "type": "list of network names", "default": "[]", "reload": "live", "description": "Networks whose login page offers remember this IP address. Each must be listed in proxy.auth.networks and be internal, private or public."},
+  {"key": "proxy.auth.remember_ip", "type": "list of network names", "default": "[]", "reload": "live", "description": "Networks whose login page offers remember this IP address. Each must be listed in proxy.auth.networks and be private or public."},
   {"key": "proxy.auth.cloudflare_proxy", "type": "bool", "default": "false", "reload": "live", "description": "Publish the login portal hostname with Cloudflare's proxy (orange cloud) on, on the public networks in proxy.auth.networks.", "quirks": "Needs at least one public network in proxy.auth.networks. On only if no other route or redirect on the same hostname leaves it off."},
   {"key": "proxy.auth.remember_ip_ttl", "type": "duration", "default": "30d", "reload": "live", "description": "How long a remembered IP skips login, counted from the login that saved it. Must be greater than zero."},
 ]} />

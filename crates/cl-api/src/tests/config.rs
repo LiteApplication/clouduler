@@ -9,9 +9,10 @@ fn valid_config() -> ClusterConfig {
         r#"
 cluster:
   name: test
+  network: internal
 networks:
   internal:
-    type: internal
+    type: private
     subnet: 10.10.0.0/24
     domain: home.test
 nodes:

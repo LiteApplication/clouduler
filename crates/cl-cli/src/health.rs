@@ -466,7 +466,7 @@ async fn fetch_summary(
     instance: &cl_raft::ids::InstanceId,
 ) -> Result<InstanceSummary> {
     let base = cl_update::peers::base_url(cfg, node)
-        .ok_or_else(|| anyhow!("node {node} has no address on the internal network"))?;
+        .ok_or_else(|| anyhow!("node {node} has no address on the cluster network"))?;
     let path = internal_summary_path(instance);
 
     let resp =
@@ -559,7 +559,7 @@ async fn fetch_log_tail(
     tail: u32,
 ) -> Result<()> {
     let base = cl_update::peers::base_url(cfg, node)
-        .ok_or_else(|| anyhow!("node {node} has no address on the internal network"))?;
+        .ok_or_else(|| anyhow!("node {node} has no address on the cluster network"))?;
     let path = format!("{}?follow=false&tail={tail}", internal_logs_path(instance));
 
     let resp =

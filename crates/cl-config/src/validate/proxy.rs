@@ -222,10 +222,7 @@ fn check_dns_server(cfg: &ClusterConfig) -> Result<()> {
         };
         if !matches!(
             net.kind,
-            NetworkKind::Internal
-                | NetworkKind::Private
-                | NetworkKind::Public
-                | NetworkKind::Container
+            NetworkKind::Private | NetworkKind::Public | NetworkKind::Container
         ) {
             return Err(ConfigError::invalid(
                 "proxy.dns_server.networks",
@@ -388,7 +385,7 @@ fn check_auth_remember_ip(cfg: &ClusterConfig, auth: &ProxyAuthConfig) -> Result
         }
         if !matches!(
             cfg.networks[network].kind,
-            NetworkKind::Internal | NetworkKind::Private | NetworkKind::Public
+            NetworkKind::Private | NetworkKind::Public
         ) {
             return Err(ConfigError::invalid(
                 "proxy.auth.remember_ip",

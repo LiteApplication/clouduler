@@ -109,7 +109,7 @@ pub async fn run(cfg: &ClusterConfig, via: Option<&str>, options: Options) -> Re
     let peers = peers(cfg, via)?;
     let first = peers
         .first()
-        .ok_or_else(|| anyhow!("no manager has an address on the internal network"))?;
+        .ok_or_else(|| anyhow!("no manager has an address on the cluster network"))?;
     let key = load_key(cfg, &first.name)?;
     let client = Client {
         http: internal_http_client(None)?,

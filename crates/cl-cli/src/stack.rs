@@ -428,7 +428,7 @@ pub async fn restart(cfg: &ClusterConfig, name: &str, via: Option<&str>) -> Resu
         let result: Result<()> = async {
             let base = cl_update::peers::base_url(cfg, &assignment.node).ok_or_else(|| {
                 anyhow!(
-                    "node {} has no address on the internal network",
+                    "node {} has no address on the cluster network",
                     assignment.node
                 )
             })?;

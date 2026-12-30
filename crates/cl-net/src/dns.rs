@@ -31,14 +31,14 @@ use crate::error::{NetError, Result};
 /// TTL on every record. Short so a resolver never caches a stale answer long if it ignores the zone hot-swap.
 pub const RECORD_TTL: u32 = 5;
 
-/// Zone served when the internal network declares no domain. Nothing outside
+/// Zone served when the cluster network declares no domain. Nothing outside
 /// the cluster resolves it, which is the point: it only has to be a name the
 /// containers agree on.
 pub const DEFAULT_ZONE: &str = "cluster.local";
 
-/// The internal zone domain: the internal network's own domain when it has one, so `web.blog.int.example.com` is the same name inside and outside a container.
+/// The internal zone domain: the cluster network's own domain when it has one, so `web.blog.int.example.com` is the same name inside and outside a container.
 pub fn zone_origin(cfg: &cl_config::ClusterConfig) -> String {
-    cfg.internal_network()
+    cfg.cluster_network()
         .and_then(|(_, net)| net.domain.clone())
         .unwrap_or_else(|| DEFAULT_ZONE.to_string())
 }

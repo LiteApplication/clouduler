@@ -12,17 +12,19 @@
 
 cluster:
   name: home
+  # The network carrying raft, drive sync and the container overlay.
+  network: internal
 
 networks:
-  # Exactly one internal network is required. It carries raft, drive sync and
-  # the container overlay, so every node needs an address inside this subnet.
+  # The cluster network (named above). It carries raft, drive sync and the
+  # container overlay, so every node needs an address inside this subnet.
   # The domain is optional; with it set, `cloud` below resolves to a node's
   # internal address rather than needing to be written out in full.
   # Always use a secure network for this as clouduler does not encrypt traffic on it.
   # If you need to run over the public internet, use a VPN solution like Wireguard
   # or Tailscale to create a secure private network first.
   internal:
-    type: internal
+    type: private
     subnet: 10.10.0.0/24
     domain: int.example.com
 

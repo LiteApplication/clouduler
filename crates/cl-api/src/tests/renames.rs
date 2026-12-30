@@ -127,6 +127,7 @@ async fn renaming_a_network_updates_config_stacks_and_redirects() {
     assert!(cfg.networks.contains_key("core"));
     assert!(!cfg.networks.contains_key("internal"));
     assert_eq!(cfg.web.network, "core");
+    assert_eq!(cfg.cluster.network, "core");
     drop(cfg);
 
     let state = h.state.cluster.state().await;

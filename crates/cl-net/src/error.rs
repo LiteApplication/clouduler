@@ -28,7 +28,7 @@ pub enum NetError {
     SubnetExhausted { pool: String },
 
     /// A candidate overlay subnet collides with a subnet already claimed by
-    /// the cluster config (the internal network or a private network).
+    /// the cluster config (the cluster network or a private network).
     #[error("subnet {subnet} for network {network} overlaps cluster network {conflicts}")]
     SubnetOverlap {
         network: String,

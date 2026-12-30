@@ -4,7 +4,7 @@
 use cl_config::ClusterConfig;
 
 /// `https://<internal-ip>:<web-port>` for a node, or `None` if it has no
-/// address on the internal network.
+/// address on the cluster network.
 pub fn base_url(cfg: &ClusterConfig, node_name: &str) -> Option<String> {
     let node = cfg.node(node_name)?;
     let ip = cfg.internal_ip(node)?;
@@ -20,9 +20,10 @@ mod tests {
             r#"
 cluster:
   name: home
+  network: internal
 networks:
   internal:
-    type: internal
+    type: private
     subnet: 10.10.0.0/24
     domain: int.example.com
 nodes:

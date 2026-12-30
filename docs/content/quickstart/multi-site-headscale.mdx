@@ -5,7 +5,7 @@ sidebar_position: 3
 
 # Quick start: three sites over a Headscale tailnet
 
-In [quick start 2](/docs/quickstart/lan-cluster) all your machines sat on one LAN. Real life is messier: one machine is a cheap VPS with a public IP, one is at home behind a router, and one is at a friend's house. They share no network. In this quick start you join them with a **tailnet**, a private network built from WireGuard tunnels, and make that tailnet Clouduler's internal network. The twist: the program that hands out tailnet addresses, **Headscale**, will itself run as a stack on the cluster. Count on two to three hours, and a lot of care in two places, step 5 (changing a node's address) and the section on blackouts at the end.
+In [quick start 2](/docs/quickstart/lan-cluster) all your machines sat on one LAN. Real life is messier: one machine is a cheap VPS with a public IP, one is at home behind a router, and one is at a friend's house. They share no network. In this quick start you join them with a **tailnet**, a private network built from WireGuard tunnels, and make that tailnet Clouduler's cluster network. The twist: the program that hands out tailnet addresses, **Headscale**, will itself run as a stack on the cluster. Count on two to three hours, and a lot of care in two places, step 5 (changing a node's address) and the section on blackouts at the end.
 
 This page assumes you did [quick start 1](/docs/quickstart/single-node) and [quick start 2](/docs/quickstart/lan-cluster), or at least read them. it links to them instead of repeating their install steps.
 
@@ -33,7 +33,7 @@ flowchart TB
   H -. tailnet WireGuard .- F
 ```
 
-Solid lines are the ordinary internet connections. Dotted lines are the tailnet. Every cluster port (raft, drive sync, relay, the overlay) runs over the dotted lines, so the cluster's internal network is the tailnet. Only one thing is public: the Headscale address that every machine uses to log in, served by the proxy on the VPS.
+Solid lines are the ordinary internet connections. Dotted lines are the tailnet. Every cluster port (raft, drive sync, relay, the overlay) runs over the dotted lines, so the cluster's cluster network is the tailnet. Only one thing is public: the Headscale address that every machine uses to log in, served by the proxy on the VPS.
 
 ## The chicken and the egg
 
@@ -43,7 +43,7 @@ Here is the problem to solve, because the order of the steps comes from it.
 - The tailnet addresses come from Headscale.
 - Headscale runs on the cluster.
 
-The way out is to start the cluster on whatever address the first machine already has, run Headscale on it, and then **move** the first node onto its tailnet address. That last move is possible because Clouduler can change a node's internal address, and even the internal subnet, with one edit of the config. It is the new [re-addressing](#5-move-the-first-node-onto-the-tailnet) feature.
+The way out is to start the cluster on whatever address the first machine already has, run Headscale on it, and then **move** the first node onto its tailnet address. That last move is possible because Clouduler can change a node's cluster address, and even the cluster subnet, with one edit of the config. It is the new [re-addressing](#5-move-the-first-node-onto-the-tailnet) feature.
 
 ```mermaid
 sequenceDiagram
@@ -121,7 +121,7 @@ The validator only checks that the node address is inside the subnet, so a publi
 Every flag is explained in [quick start 1, step 3](/docs/quickstart/single-node#3-initialise-the-cluster). Then, as in quick start 1, check `sudo systemctl status clouduler` is `active (running)`, copy the first API key out of the journal and **back up `/etc/clouduler/secrets.key`**.
 
 :::danger Do not expose the web UI
-The UI and API live on port 8443 of the internal network. Right now that network is a public address. Do not open 8443 in the VPS provider's firewall, and do not browse to it over the internet. The web listener binds every interface and Clouduler does not restrict it, so keeping it off the internet is the job of the provider firewall (and, once step 5 is done, the fact that the internal network is the tailnet). Until then, reach it through an SSH tunnel, which works because the listener also answers on localhost: `ssh -L 8443:localhost:8443 user@address`.
+The UI and API live on port 8443 of the cluster network. Right now that network is a public address. Do not open 8443 in the VPS provider's firewall, and do not browse to it over the internet. The web listener binds every interface and Clouduler does not restrict it, so keeping it off the internet is the job of the provider firewall (and, once step 5 is done, the fact that the cluster network is the tailnet). Until then, reach it through an SSH tunnel, which works because the listener also answers on localhost: `ssh -L 8443:localhost:8443 user@address`.
 :::
 
 ## 2. Run Headscale as a stack
@@ -318,7 +318,7 @@ Important for step 5: **every node must reach every other node on its tailnet ad
 
 ## 5. Move the first node onto the tailnet
 
-So far the cluster still uses the temporary subnet. Now switch it to the tailnet, in one edit: the subnet of the internal network and the address of `atlas` on it. They must change together because a node's address has to be inside the subnet, so each half alone would be refused.
+So far the cluster still uses the temporary subnet. Now switch it to the tailnet, in one edit: the subnet of the cluster network and the address of `atlas` on it. They must change together because a node's address has to be inside the subnet, so each half alone would be refused.
 
 First make sure of the preconditions:
 
@@ -331,8 +331,8 @@ What happens when you apply it: the leader dials the new address, requires that 
 <UiCli>
 <UiCli.Ui>
 
-1. Open **Settings**, **Network**, **Networks**. On the internal network change the **Address range** to <code><Var plain name="tailnet" fallback="100.64.0.0/10" /></code>.
-2. In **Settings > Nodes**, open the tab of <code><Var plain name="n1" fallback="atlas" /></code>, expand **Networks** and change its address on the internal network to <code><Var plain name="ts1" fallback="100.64.0.1" /></code>.
+1. Open **Settings**, **Network**, **Networks**. On the cluster network change the **Address range** to <code><Var plain name="tailnet" fallback="100.64.0.0/10" /></code>.
+2. In **Settings > Nodes**, open the tab of <code><Var plain name="n1" fallback="atlas" /></code>, expand **Networks** and change its address on the cluster network to <code><Var plain name="ts1" fallback="100.64.0.1" /></code>.
 3. Under **Changes to apply** press **Validate config**. Both edits are in the same draft.
 4. Press **Apply changes**. The edit takes effect at once, so the page may lose its connection until you open the dashboard at the new address.
 
@@ -344,16 +344,19 @@ What happens when you apply it: the leader dials the new address, requires that 
 On `atlas` edit the file (these two keys are the only changes), check it, and push it:
 
 ```yaml title="cluster.yaml (changed lines)"
+cluster:
+  network: cluster
+
 networks:
-  internal:
-    type: internal
+  cluster:
+    type: private
     subnet: 100.64.0.0/10
     domain: int.example.com
 
 nodes:
   atlas:
     network:
-      internal: 100.64.0.1
+      cluster: 100.64.0.1
 ```
 
 <Cmd>{`sudo nano /etc/clouduler/cluster.yaml
@@ -365,7 +368,7 @@ clouduler config reload`}</Cmd>
 </UiCli.Cli>
 </UiCli>
 
-The validator accepts a `/10` internal subnet, and a subnet change together with the node address changes in one edit. Changing only the subnet is refused with `outside the tailscale subnet`, so make both edits in the same draft.
+The validator accepts a `/10` cluster subnet, and a subnet change together with the node address changes in one edit. Changing only the subnet is refused with `outside the tailscale subnet`, so make both edits in the same draft.
 
 **What you should see:** in the daemon log on the leader, one line per moved node:
 
@@ -387,7 +390,7 @@ The new address was not reachable from the leader, or something else answered th
 The UI is now served at the tailnet address. If you used an `/etc/hosts` line or an SSH tunnel for <code>cloud.<Var plain name="intdomain" fallback="int.example.com" /></code>, update it to <code><Var plain name="ts1" fallback="100.64.0.1" /></code>. The join command in step 6 contains that name, so it has to resolve on the joining machine.
 :::
 
-Docker networks that already exist (the Headscale stack's) are kept as they are, including their MTU. Their subnets come from the overlay pool, not the internal subnet, so the move does not change them. {/* TODO verify: the running stack stays healthy after the move; check it live */}
+Docker networks that already exist (the Headscale stack's) are kept as they are, including their MTU. Their subnets come from the overlay pool, not the cluster subnet, so the move does not change them. {/* TODO verify: the running stack stays healthy after the move; check it live */}
 
 ## 6. Join the other nodes over the tailnet
 
@@ -420,7 +423,7 @@ For the third node, use <code>--node <Var plain name="n3" fallback="cirrus" /> -
 </UiCli.Cli>
 </UiCli>
 
-The `--ip` must be inside the internal subnet, which now is the tailnet. A join that cannot reach the cluster through the tailnet fails with `error sending request for url`, and the node disappears again. The errors and fixes of quick start 2 apply unchanged. delete the `join ...` API keys afterwards under **Settings**, **API keys and AI clients**.
+The `--ip` must be inside the cluster subnet, which now is the tailnet. A join that cannot reach the cluster through the tailnet fails with `error sending request for url`, and the node disappears again. The errors and fixes of quick start 2 apply unchanged. delete the `join ...` API keys afterwards under **Settings**, **API keys and AI clients**.
 
 Three managers give quorum for one loss. A fourth or fifth adds nothing if the tailnet is the weak link, so join further machines as workers.
 
@@ -434,7 +437,7 @@ You can now deploy apps as in the other quick starts. Headscale stays pinned to 
 
 ### MTU, before the first overlay network
 
-The overlay's MTU is the MTU of the link that holds the node's internal address, minus 50 bytes. On a tailnet node that link is `tailscale0`, which has an MTU of 1280 by default, so the overlay gets 1230. Docker overlay networks fix their MTU when they are **created**, so if you change the tailscale MTU later, existing networks keep the old value and break.
+The overlay's MTU is the MTU of the link that holds the node's cluster address, minus 50 bytes. On a tailnet node that link is `tailscale0`, which has an MTU of 1280 by default, so the overlay gets 1230. Docker overlay networks fix their MTU when they are **created**, so if you change the tailscale MTU later, existing networks keep the old value and break.
 
 <Cmd>{`ip link show tailscale0`}</Cmd>
 
@@ -442,7 +445,7 @@ Check that it shows the MTU you want on every node, and change it, if you want t
 
 ### Ports
 
-Internal ports are on the tailnet address; only the proxy is public.
+Cluster ports are on the tailnet address; only the proxy is public.
 
 | Port | Protocol | Where | Why |
 |---|---|---|---|
@@ -571,7 +574,7 @@ Do this once, on a day when nothing depends on the cluster, and then again after
 
 1. `init` made the first node the only voter of a raft cluster on its starting address. The tailnet came from a stack running on that cluster.
 2. Re-addressing committed a membership change with the same voters at a new address, after checking that the node answered as itself. That is why the order of the steps works and why a wrong address leaves the cluster alone.
-3. Later nodes joined with tailnet addresses because the internal subnet was now the tailnet.
+3. Later nodes joined with tailnet addresses because the cluster subnet was now the tailnet.
 4. In a blackout, `emergency` skips the vote for exactly one stack so the tailnet can come back, and consensus is rebuilt when another manager returns.
 
 ## Next steps

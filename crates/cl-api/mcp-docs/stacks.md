@@ -86,7 +86,7 @@ networks:
   on the stack's own subnets and never reaches the proxy. A request to the
   stack's *own* route by hostname (`https://app.home.example.org`) goes through
   the proxy but is allowed too, on the network that route is published on.
-* Names in `host:port` entries on `internal`, `private` and `public` networks are
+* Names in `host:port` entries on `private` and `public` networks are
   resolved by the node every 10 seconds; only the IPv4 addresses become grants
   (the overlay has no IPv6). A name that does not resolve, and has never resolved, grants nothing.
 * An IPv4 or IPv6 literal is accepted in both forms. With a port an IPv6
@@ -94,15 +94,15 @@ networks:
   (`2001:db8::1`, brackets optional). A bare literal such as `::1:80` that could be address plus port is rejected: write `[addr]:port` or `[addr]`. The overlay has no IPv6, so an IPv6 entry only does anything
   on an `egress`, `wireguard` or `nat` network.
 * The restriction is per stack and applies to every service in it.
-* On `internal`, `private` and `public` networks, a `host:port` entry must sit
-  on the network the stack's containers live on (the internal or private
+* On `private` and `public` networks, a `host:port` entry must sit
+  on the network the stack's containers live on (the private
   network if the stack declares one, else the public one); hostname entries may
   sit on any of the stack's networks and limit the routes published on that
   network. See "Per-stack restrictions" in `docs/networking.md` for exactly what
   the firewall does and does not grant.
 * A managed private network (`managed: true` in the cluster config) is never the
   stack's overlay: a service that lists it is attached to it in addition. If the
-  stack has no other internal, private or public network, that managed network is
+  stack has no other private or public network, that managed network is
   the container's primary network. A stack's `allowed` list applies to what its
   overlay sends into a managed subnet like any other destination (the firewall
   evaluates it before the managed network's own accept rules, so only the
@@ -132,7 +132,7 @@ Things to know before relying on it:
   restricted network. A service that also joins an `egress` network leaves
   through that network's bridge instead, so `allowed` does not apply to what
   it sends that way: a hostname the internal DNS answers with a node address
-  (for example `auth.example.org` -> the node's internal address) is then
+  (for example `auth.example.org` -> the node's address on the cluster network) is then
   reached through the node's proxy as an unrestricted caller, and the egress
   network itself does not filter destinations other than the interface it
   leaves by, so private ranges reachable from that interface stay reachable.
@@ -148,7 +148,7 @@ absent, as everywhere else.
 
 ```yaml
 networks:
-  internal: {}
+  cluster: {}
   vpn:                                # an egress, wireguard or nat network
     allowed:
       - api.github.com                # this name, any port
@@ -170,7 +170,7 @@ networks:
   not the suffix itself. Wildcards are accepted on these networks only.
 * An entry without a port allows every port and protocol to the address; with
   one (`host:port`, `host:lo-hi`, `/udp`) only that.
-* Because it hangs on the resolver, the stack must also be on an `internal`,
+* Because it hangs on the resolver, the stack must also be on a
   `private` or `public` network, whose gateway its containers use for DNS. A
   container that skips the resolver and dials an address it knows reaches it
   only if the address is a literal in the list, or was returned to another
@@ -187,7 +187,7 @@ networks:
   not an outside destination for this purpose: the cluster resolver answers it
   with the node's own proxy, not from upstream, so no grant is ever made for it
   and an entry for it here does nothing. List it on the stack's `public`
-  network instead, where the proxy checks it. A stack that has no internal or
+  network instead, where the proxy checks it. A stack that has no
   private network (only `public` plus the egress network) has no pinned route
   to the proxy, so the proxy sees it as an unrestricted caller and the list is
   not enforced against it; the entry is still the right place for it.
@@ -196,14 +196,14 @@ networks:
 
 A stack does not have to join a `public` network to call a hostname the
 cluster publishes on one (an identity provider, say). The cluster resolver
-answers every such name with the local node's proxy over the internal network,
+answers every such name with the local node's proxy over the cluster network,
 for any container, so the call never leaves through the egress bridge. That
 gives two separate controls, and a stack that only calls such routes needs no
 egress access at all:
 
 ```yaml
 networks:
-  tailscale:                          # internal: the stack's overlay
+  tailscale:                          # private: the stack's overlay
     allowed: []
   wan:                                # egress: the outside world
     allowed: []                       # nothing leaves directly
@@ -226,7 +226,7 @@ services:
 * Whatever is not a route of this cluster (the open internet) is governed by
   the egress list alone. `allowed: []` there blocks it; add hostnames,
   wildcards or `host:port` entries to open specific destinations.
-* The stack needs an internal or private network (`tailscale` above), both
+* The stack needs a private network (`tailscale` above), both
   for the resolver and so the proxy can identify the stack by its overlay
   subnet and apply the `public` list to it.
 
@@ -463,7 +463,7 @@ nothing until you set one.
 | `websockets` | `true` | Whether `Upgrade` requests are proxied. Turning it off answers them with 400, which is worth doing on a route that should never see one. |
 | `preserve_host` | `false` | Forward the client's `Host` instead of rewriting it to the backend's address. Needed by anything that builds absolute URLs or virtual hosts on the header. |
 | `cloudflare_proxy` | `false` | Publish the hostname's DNS records with Cloudflare's proxy (orange cloud) on. Only valid on a `public` network (validation fails otherwise). Applies per hostname: it is on only when *every* route behind that host and network (all paths, all services) sets it; a route without it, or a static route, redirect or login portal on the same host that leaves its own `cloudflare_proxy` off, keeps the record DNS-only. Names are compared fully qualified. |
-| `private_shortcut` | `true` | The private-network shortcut. Valid on a route on any network. With `proxy.dns_server` on, a client inside an internal or private network is by default answered with the node's address on that network, so a public route is reachable over the private network. Set `false` to close that shortcut: every client is answered with the route's own public address instead. It only changes DNS answers; a direct connection to a node's private IP still reaches the proxy. Off for a hostname as soon as any route behind it sets `false`. |
+| `private_shortcut` | `true` | The private-network shortcut. Valid on a route on any network. With `proxy.dns_server` on, a client inside a private network is by default answered with the node's address on that network, so a public route is reachable over the private network. Set `false` to close that shortcut: every client is answered with the route's own public address instead. It only changes DNS answers; a direct connection to a node's private IP still reaches the proxy. Off for a hostname as soon as any route behind it sets `false`. |
 | `response_timeout` | 30s (none when `http2`) | How long the backend has to return response headers, connection time included. Answers 504 when it runs out. `0s` removes the limit. It only covers headers: bodies and trailers stream untimed, but a backend that is slow to *start* answering will be cut off. |
 | `http2` | `false` | Talk cleartext HTTP/2 (h2c, prior knowledge) to the container instead of HTTP/1.1; required for gRPC. Per route, so several `path_prefix` routes on one host and port can mix h2c and HTTP/1.1. Bodies and trailers stream both ways unbuffered. The HTTPS listener itself always offers h2 and http/1.1. |
 

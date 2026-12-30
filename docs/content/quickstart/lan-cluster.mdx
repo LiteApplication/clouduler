@@ -200,7 +200,7 @@ The key is wrong, was deleted, or got a stray space. Generate a new command.
 <code><Var plain name="n1" fallback="atlas" /></code> is not in a quorum yet. Check `sudo systemctl status clouduler` on it, and try again.
 :::
 
-:::warning If you see `... is outside the internal subnet`
+:::warning If you see `... is outside the cluster subnet`
 The `--ip` of the joining node is not inside <code><Var plain name="subnet" fallback="192.168.1.0/24" /></code>, the subnet chosen at `init`. Use an address in that subnet.
 :::
 
@@ -268,19 +268,19 @@ You'll reuse Vaultwarden from quick start 1. Its volume `fast/vaultwarden` lives
 
 ```yaml title="vaultwarden.yaml"
 networks:
-  internal: {}
+  cluster: {}
 
 services:
   vaultwarden:
     image: vaultwarden/server:latest
     restart: unless-stopped
-    networks: [internal]
+    networks: [cluster]
     volumes:
       - fast/vaultwarden:/data
     x-clouduler:
       proxy:
         - host: vault
-          network: internal
+          network: cluster
           port: 80
 ```
 

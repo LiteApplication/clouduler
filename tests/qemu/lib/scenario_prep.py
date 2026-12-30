@@ -203,9 +203,9 @@ def main():
 
     def build_cluster(nodes_block, internal_subnet, key_file):
         return {
-            "cluster": {"name": scenario.get("name", "qemu-test")},
+            "cluster": {"name": scenario.get("name", "qemu-test"), "network": "cluster"},
             "networks": {
-                "cluster": {"type": "internal", "subnet": internal_subnet, "domain": "cl.test"},
+                "cluster": {"type": "private", "subnet": internal_subnet, "domain": "cl.test"},
                 # A route on a subnetted network only answers a TCP peer inside
                 # that subnet (docs/proxy.md, "Network gating"); the http_port
                 # forward the publishing scenario asserts against arrives over
@@ -248,7 +248,7 @@ def main():
     with open(joined_cluster_json_path, "w") as f:
         json.dump(full_cluster, f)
 
-    # The internal network is widened to 127.0.0.0/8, or every node would sit
+    # The cluster network is widened to 127.0.0.0/8, or every node would sit
     # outside its own subnet and the config would not load at all; the cli
     # also runs on the host, where /etc/clouduler is not ours to write, hence
     # the real key path instead of the guest's.

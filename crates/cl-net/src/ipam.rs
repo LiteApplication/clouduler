@@ -174,7 +174,7 @@ impl Allocations {
         self.networks.get(network)?.instances.get(instance).copied()
     }
 
-    /// Claim a subnet out of the pool, skipping candidates that overlap another stack network or a declared cluster network (so the overlay never shadows the internal or a private one). Idempotent.
+    /// Claim a subnet out of the pool, skipping candidates that overlap another stack network or a declared cluster network (so the overlay never shadows a private one). Idempotent.
     pub fn allocate_network(
         &mut self,
         network: &str,

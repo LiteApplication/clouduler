@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """Fail when the commits since a release add or modify code inside a
-`legacy_cleanup!` block or a `legacy_active!` expression (see
-crates/cl-config/src/legacy.rs).
+`legacy_cleanup!` block or a `legacy_active!` expression that the next release
+would not run (see crates/cl-config/src/legacy.rs).
 
-A cleanup only protects a cluster that ran it in the last patch of the previous
-minor. A new minor or major release must therefore not carry cleanup code that
-was not already in the release it follows.
+A cluster moves to a new minor or major from the last patch of the previous one.
+A new or changed guard is fine there when it runs through that release or later.
+One that stops earlier is dead in it, so it must have shipped in a patch first.
 
-usage: check-legacy-cleanup.py <last-tag>   (compares <last-tag> with HEAD)
+usage: check-legacy-cleanup.py <last-tag> [version]   (compares <last-tag> with
+HEAD; without a version, the minor after <last-tag> is assumed)
 """
 import re
 import subprocess
@@ -21,8 +22,16 @@ def git(*args):
     return subprocess.run(["git", *args], check=True, capture_output=True, text=True).stdout
 
 
+def major_minor(version):
+    m = re.match(r"v?(\d+)\.(\d+)", version)
+    if not m:
+        sys.exit(f"not a version: {version}")
+    return int(m.group(1)), int(m.group(2))
+
+
 def guard_ranges(text):
-    """Inclusive 1-based (start, end) line ranges of every guard invocation."""
+    """Inclusive 1-based (start, end) line ranges of every guard invocation,
+    with the `(major, minor)` it runs through (None if not a literal)."""
     ranges = []
     for m in re.finditer(r"legacy_(?:cleanup|active)!", text):
         line_start = text.rfind("\n", 0, m.start()) + 1
@@ -52,7 +61,9 @@ def guard_ranges(text):
                 if depth == 0:
                     break
             j += 1
-        ranges.append((text.count("\n", 0, m.start()) + 1, text.count("\n", 0, j) + 1))
+        lit = re.match(r'[({]\s*(?:through\s*=\s*)?"(\d+\.\d+)', text[i:])
+        through = major_minor(lit.group(1)) if lit else None
+        ranges.append((text.count("\n", 0, m.start()) + 1, text.count("\n", 0, j) + 1, through))
     return ranges
 
 
@@ -70,6 +81,11 @@ def changed_new_lines(tag, path):
 
 def main():
     tag = sys.argv[1]
+    if len(sys.argv) > 2:
+        target = major_minor(sys.argv[2])
+    else:
+        major, minor = major_minor(tag)
+        target = (major, minor + 1)
     files = git("diff", "--name-only", "--diff-filter=AMR", tag, "HEAD", "--", "crates/*.rs").split()
     hits = []
     for path in files:
@@ -79,12 +95,13 @@ def main():
         if not ranges:
             continue
         for a, b in changed_new_lines(tag, path):
-            for s, e in ranges:
-                if a <= e and b >= s:
+            for s, e, through in ranges:
+                stale = through is None or through < target
+                if stale and a <= e and b >= s:
                     hits.append(f"{path}:{max(a, s)}")
                     break
     if hits:
-        print("legacy cleanup code was added or changed since " + tag + ":", file=sys.stderr)
+        print(f"legacy cleanup code ending before {target[0]}.{target[1]} was added or changed since {tag}:", file=sys.stderr)
         for h in sorted(set(hits)):
             print("  " + h, file=sys.stderr)
         sys.exit(1)

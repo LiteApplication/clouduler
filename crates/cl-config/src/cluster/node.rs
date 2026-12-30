@@ -454,9 +454,9 @@ impl ClusterConfig {
         self.managers().count() / 2 + 1
     }
 
-    /// The node address on the internal network, used for all node to node RPC.
+    /// The node address on the cluster network, used for all node to node RPC.
     pub fn internal_ip(&self, node: &Node) -> Option<IpAddr> {
-        node.network.get(self.internal_network()?.0)?.as_ip()
+        node.network.get(self.cluster_network()?.0)?.as_ip()
     }
 
     /// Address other nodes use to reach this one.

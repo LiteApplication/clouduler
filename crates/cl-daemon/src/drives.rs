@@ -84,7 +84,7 @@ fn topology_of(cfg: &ClusterConfig, node_name: &str) -> Topology {
         drives,
         served_by,
         listen,
-        internal_subnet: cfg.internal_network().and_then(|(_, net)| net.subnet),
+        internal_subnet: cfg.cluster_network().and_then(|(_, net)| net.subnet),
         server_ips,
     }
 }
@@ -357,7 +357,7 @@ async fn build(
             )));
         let internal_ip = cfg
             .internal_ip(node)
-            .context("node has no address on the internal network")?;
+            .context("node has no address on the cluster network")?;
 
         // Anything this node backs with a real directory has to exist before
         // a container tries to bind mount it. A drive this node only mounts
@@ -483,7 +483,7 @@ impl DaemonServedHost {
     fn export_target(&self, drive: &str) -> Option<(PathBuf, String)> {
         let cfg = self.config_rx.borrow().clone();
         let root = cfg.node(&self.node)?.drives.get(drive)?.clone();
-        let subnet = cfg.internal_network()?.1.subnet?.to_string();
+        let subnet = cfg.cluster_network()?.1.subnet?.to_string();
         Some((root, subnet))
     }
 }
@@ -544,8 +544,8 @@ fn ensure_serving(cfg: &ClusterConfig, node: &Node, node_name: &str) -> Vec<(Pat
         return exported;
     }
 
-    let Some(subnet) = cfg.internal_network().and_then(|(_, net)| net.subnet) else {
-        warn!("cluster's internal network has no subnet, cannot restrict NFS exports to it");
+    let Some(subnet) = cfg.cluster_network().and_then(|(_, net)| net.subnet) else {
+        warn!("cluster network has no subnet, cannot restrict NFS exports to it");
         return exported;
     };
     let subnet = subnet.to_string();
@@ -614,7 +614,7 @@ struct ServedDriveInfo {
 
 /// Sets up per-volume NFS mounting for every served drive in the cluster, not
 /// just ones this node declared: served data is reachable from any node over the
-/// internal network. Resolves every candidate's address once, then hands off to a
+/// cluster network. Resolves every candidate's address once, then hands off to a
 /// task that mounts/unmounts volumes as this node's containers need them
 /// (`watch_volume_mounts`).
 ///
@@ -968,9 +968,9 @@ mod tests {
     fn config() -> ClusterConfig {
         ClusterConfig::parse(
             r#"
-cluster: { name: home }
+cluster: { name: home, network: internal }
 networks:
-  internal: { type: internal, subnet: 10.10.0.0/24, domain: int.example.com }
+  internal: { type: private, subnet: 10.10.0.0/24, domain: int.example.com }
 drives:
   bulk: { sync_interval: 1h }
   fast: { sync_interval: 30s }

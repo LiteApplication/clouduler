@@ -413,6 +413,15 @@ impl ClusterNode {
         });
     }
 
+    /// Whether the node `id` answers at `addr`.
+    pub async fn answers_at(&self, addr: SocketAddr, id: NodeId) -> bool {
+        let client = crate::client::Client::connect(addr.to_string(), self.keys.clone());
+        matches!(
+            timeout(CONNECT_PROBE_TIMEOUT, client.status()).await,
+            Ok(Ok(status)) if status.id == id
+        )
+    }
+
     /// The address raft membership holds for `id`, which peers dial.
     pub fn member_addr(&self, id: NodeId) -> Option<String> {
         self.raft

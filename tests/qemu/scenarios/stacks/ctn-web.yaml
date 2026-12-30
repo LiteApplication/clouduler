@@ -1,4 +1,4 @@
-# A tiny http server behind a proxy route on the internal `cluster` network.
+# A tiny http server behind a proxy route on the `cluster` network.
 # That network is subnetted, so the proxy gate refuses any peer outside it:
 # the container-network scenario uses this to prove that a request coming
 # from the router side passes the gate (the router side counts as a client of

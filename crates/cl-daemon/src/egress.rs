@@ -296,7 +296,7 @@ pub fn start(
             let internal_addr = cfg
                 .nodes
                 .get(&node_name)
-                .zip(cfg.internal_network())
+                .zip(cfg.cluster_network())
                 .and_then(|(node, (internal, _))| node.ip_on(internal));
 
             // The v6 address each wireguard tunnel carries, for its route and
@@ -612,7 +612,7 @@ fn remove_wan_chain_v6() -> std::result::Result<(), cl_net::NetError> {
 }
 
 /// Keeps an overlay container able to reach the other nodes' addresses on
-/// the internal network, where each node's reverse proxy answers. See
+/// the cluster network, where each node's reverse proxy answers. See
 /// `cl_firewall::egress::overlay_snat_plan` for why this needs a source NAT.
 async fn ensure_overlay_snat(cfg: &ClusterConfig, node_name: &str) -> Result<()> {
     let others: Vec<std::net::Ipv4Addr> = cfg

@@ -9,6 +9,7 @@ mod managed;
 mod network;
 mod node;
 mod proxy;
+mod upgrade;
 
 use super::*;
 use crate::cluster::{managed_gateway, qualify, NetworkKind, NodeAddress, DEFAULT_RPC_PORT};
@@ -16,9 +17,9 @@ use crate::error::ConfigError;
 use crate::names::is_within;
 
 const BASE: &str = r#"
-cluster: { name: home }
+cluster: { name: home, network: tailscale }
 networks:
-  tailscale: { type: internal, subnet: 10.10.0.0/24, domain: int.example.com }
+  tailscale: { type: private, subnet: 10.10.0.0/24, domain: int.example.com }
   lan:       { type: private,  subnet: 192.168.1.0/24, domain: lan.example.com }
   wan:       { type: public,   domain: example.com }
 drives:
@@ -60,7 +61,7 @@ fn parses_reference_config() {
     assert_eq!(cfg.nodes.len(), 2);
     assert_eq!(cfg.managers().count(), 1);
     assert_eq!(cfg.quorum(), 1);
-    assert_eq!(cfg.internal_network().unwrap().0, "tailscale");
+    assert_eq!(cfg.cluster_network().unwrap().0, "tailscale");
     assert_eq!(
         cfg.drives["fast"].sync_interval,
         std::time::Duration::from_secs(300)
@@ -165,7 +166,7 @@ fn ctn_err(block: &str) -> String {
 const LAN_LINE: &str =
     "  lan:       { type: private,  subnet: 192.168.1.0/24, domain: lan.example.com }";
 const TS_LINE: &str =
-    "  tailscale: { type: internal, subnet: 10.10.0.0/24, domain: int.example.com }";
+    "  tailscale: { type: private, subnet: 10.10.0.0/24, domain: int.example.com }";
 
 fn lan_access(access: &str) -> Result<ClusterConfig> {
     parse(&[(

@@ -11,7 +11,7 @@ use crate::netalloc::check_interface_name;
 /// Addresses already taken, so two nodes cannot claim the same one.
 #[derive(Default)]
 struct TakenAddresses {
-    internal: BTreeSet<IpAddr>,
+    cluster: BTreeSet<IpAddr>,
     managed: BTreeMap<String, BTreeSet<IpAddr>>,
 }
 
@@ -27,13 +27,7 @@ impl ClusterConfig {
             ));
         }
 
-        let Some((internal, _)) = self.internal_network() else {
-            return Err(ConfigError::invalid(
-                "networks",
-                "exactly one internal network is required",
-            ));
-        };
-        let internal = internal.clone();
+        let cluster = &self.cluster.network;
         let mut taken = TakenAddresses::default();
 
         for (name, node) in &self.nodes {
@@ -56,10 +50,10 @@ impl ClusterConfig {
                     format!("must be at least {MIN_PROXY_RETRY_DELAY:?}"),
                 ));
             }
-            if !node.network.contains_key(&internal) {
+            if !node.network.contains_key(cluster) {
                 return Err(ConfigError::invalid(
                     format!("{at}.network"),
-                    format!("every node must have an address on the internal network {internal}"),
+                    format!("every node must have an address on the cluster network {cluster}"),
                 ));
             }
             for (net_name, addr) in &node.network {
@@ -74,7 +68,7 @@ impl ClusterConfig {
                     at: &at,
                     node_name: name,
                     node,
-                    internal: &internal,
+                    cluster,
                     net_name,
                     net,
                 };
@@ -110,7 +104,7 @@ struct AddressCtx<'a> {
     at: &'a str,
     node_name: &'a str,
     node: &'a Node,
-    internal: &'a str,
+    cluster: &'a str,
     net_name: &'a str,
     net: &'a Network,
 }
@@ -123,7 +117,7 @@ fn check_node_address(
     let at = ctx.at;
     let net = ctx.net;
     match (net.kind, addr) {
-        (NetworkKind::Internal | NetworkKind::Private, NodeAddress::Ip(ip)) => {
+        (NetworkKind::Private, NodeAddress::Ip(ip)) => {
             check_ip_address(ctx, ip, taken)
         }
         (NetworkKind::Private, NodeAddress::Private(private)) => {
@@ -135,12 +129,11 @@ fn check_node_address(
             }
             check_ip_address(ctx, &private.ip, taken)
         }
+        (NetworkKind::Private, NodeAddress::None) if ctx.net_name == ctx.cluster => Err(
+            ConfigError::invalid(at, "the cluster network needs an IP address on every node"),
+        ),
         (NetworkKind::Private, NodeAddress::None) => check_unaddressed_private(ctx),
-        (NetworkKind::Internal, NodeAddress::None) => Err(ConfigError::invalid(
-            at,
-            "the internal network needs an IP address on every node",
-        )),
-        (NetworkKind::Internal | NetworkKind::Private, _) => Err(ConfigError::invalid(
+        (NetworkKind::Private, _) => Err(ConfigError::invalid(
             at,
             format!("a {} network takes a bare IP address", net.kind),
         )),
@@ -175,9 +168,9 @@ fn check_node_address(
     }
 }
 
-fn internal_is_ipv4(ctx: &AddressCtx<'_>) -> bool {
+fn cluster_ip_is_ipv4(ctx: &AddressCtx<'_>) -> bool {
     matches!(
-        ctx.node.network.get(ctx.internal).and_then(|a| a.as_ip()),
+        ctx.node.network.get(ctx.cluster).and_then(|a| a.as_ip()),
         Some(IpAddr::V4(_))
     )
 }
@@ -196,7 +189,7 @@ fn check_ip_address(ctx: &AddressCtx<'_>, ip: &IpAddr, taken: &mut TakenAddresse
             format!("{ip} is outside the {net_name} subnet {subnet}"),
         ));
     }
-    if net_name == ctx.internal && !taken.internal.insert(*ip) {
+    if net_name == ctx.cluster && !taken.cluster.insert(*ip) {
         return Err(ConfigError::invalid(
             at,
             format!("{ip} is used by another node"),
@@ -210,13 +203,13 @@ fn check_ip_address(ctx: &AddressCtx<'_>, ip: &IpAddr, taken: &mut TakenAddresse
             ));
         };
         // The tunnel to the other nodes and the forwarding NAT
-        // run on the internal address, which must be IPv4.
-        if !internal_is_ipv4(ctx) {
+        // run on the cluster network address, which must be IPv4.
+        if !cluster_ip_is_ipv4(ctx) {
             return Err(ConfigError::invalid(
                 at,
                 format!(
-                    "node {} has no IPv4 address on the internal network {}, which a managed network needs for the VXLAN underlay; give it one or remove its address on {net_name}",
-                    ctx.node_name, ctx.internal
+                    "node {} has no IPv4 address on the cluster network {}, which a managed network needs for the VXLAN underlay; give it one or remove its address on {net_name}",
+                    ctx.node_name, ctx.cluster
                 ),
             ));
         }
@@ -259,12 +252,12 @@ fn check_unaddressed_private(ctx: &AddressCtx<'_>) -> Result<()> {
             format!("network {net_name} has no subnet"),
         ));
     }
-    if net.is_managed() && !internal_is_ipv4(ctx) {
+    if net.is_managed() && !cluster_ip_is_ipv4(ctx) {
         return Err(ConfigError::invalid(
             at,
             format!(
-                "node {} has no IPv4 address on the internal network {}, which a managed network needs for the VXLAN underlay; give it one or remove {net_name} from the node",
-                ctx.node_name, ctx.internal
+                "node {} has no IPv4 address on the cluster network {}, which a managed network needs for the VXLAN underlay; give it one or remove {net_name} from the node",
+                ctx.node_name, ctx.cluster
             ),
         ));
     }

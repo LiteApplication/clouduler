@@ -18,6 +18,12 @@ use rustls::{DigitallySignedStruct, SignatureScheme};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
+/// The peer may still answer in the form an earlier release wrote.
+#[derive(Deserialize)]
+struct FetchedConfig(
+    #[serde(deserialize_with = "cl_config::deserialize_cluster_config")] ClusterConfig,
+);
+
 /// A new cluster serves a self signed certificate, so there is no chain to check;
 /// the certificate is verified by fingerprint instead.
 ///
@@ -193,6 +199,7 @@ impl Peer {
         response
             .json()
             .await
+            .map(|fetched: FetchedConfig| fetched.0)
             .context("the cluster config the peer returned does not parse")
     }
 

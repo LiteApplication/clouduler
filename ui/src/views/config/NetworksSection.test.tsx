@@ -16,6 +16,7 @@ function Harness({ initial }: { initial: ClusterConfig }) {
 }
 
 const base = {
+  cluster: { name: 'home', network: 'lan' },
   networks: {
     lan: { type: 'private', subnet: '192.168.1.0/24', domain: null },
     tun: { type: 'private', subnet: '10.9.0.0/24', domain: null },
@@ -76,6 +77,7 @@ describe('NetworksSection container kind', () => {
         },
       },
       nodes: base.nodes,
+      cluster: base.cluster,
     }) as unknown as ClusterConfig;
 
     const { unmount } = render(<Harness initial={container(false)} />);

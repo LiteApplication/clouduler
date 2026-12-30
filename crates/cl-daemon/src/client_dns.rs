@@ -308,7 +308,7 @@ fn views_for(
     let mut views = BTreeMap::new();
     for (client_net, net) in &cfg.networks {
         let container = match net.kind {
-            NetworkKind::Internal | NetworkKind::Private | NetworkKind::Public => None,
+            NetworkKind::Private | NetworkKind::Public => None,
             // Only a network that lets its peers reach the proxy has clients.
             NetworkKind::Container => {
                 match cfg.container_dns_networks().find(|(n, _)| *n == client_net) {

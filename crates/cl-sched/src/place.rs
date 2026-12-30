@@ -281,7 +281,7 @@ fn rejection(
         }
     }
     for drive in &desired.drives {
-        // A served drive has one authoritative copy reachable over the internal network, so only
+        // A served drive has one authoritative copy reachable over the cluster network, so only
         // a replicated drive requires a local copy.
         if !served_drives.contains(drive) && !node.implements(drive) {
             return Some(format!("{} does not implement drive {drive}", node.name));
@@ -1304,7 +1304,7 @@ mod tests {
     }
 
     /// A served drive has one authoritative copy any node can reach over the
-    /// internal network, so a node that never declared it locally is still
+    /// cluster network, so a node that never declared it locally is still
     /// eligible — unlike a replicated drive, which has no such fallback.
     #[test]
     fn a_served_drive_does_not_require_the_node_to_implement_it() {
@@ -1428,7 +1428,7 @@ mod tests {
     }
 
     /// A served drive must not pin every replica to the node that happens to
-    /// serve it - any node can reach it over the internal network, so
+    /// serve it - any node can reach it over the cluster network, so
     /// replicas spread across the cluster exactly like a driveless service.
     #[test]
     fn served_drive_replicas_spread_across_nodes_not_onto_the_server() {

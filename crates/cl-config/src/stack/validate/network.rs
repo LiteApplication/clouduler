@@ -84,7 +84,7 @@ impl StackFile {
     }
 
     /// The one declared network this stack's containers get a per-stack overlay
-    /// on, if any: internal or non managed private wins (its domain is what
+    /// on, if any: a non managed private one wins (its domain is what
     /// containers resolve on), else public. Managed networks never get a
     /// per-stack overlay (see [`StackFile::managed_attachments`]); egress,
     /// wireguard or nat need none either.
@@ -157,7 +157,7 @@ impl StackFile {
             if self.overlay_network(cluster).is_none() {
                 return Err(ConfigError::invalid(
                     at,
-                    "this stack has no overlay network (it needs an internal, private or public network) to give a subnet to",
+                    "this stack has no overlay network (it needs a private or public network) to give a subnet to",
                 ));
             }
             if subnet.prefix_len() > 29 || subnet.prefix_len() < 8 {
@@ -196,7 +196,7 @@ impl StackFile {
 
     /// `allowed` restricts what the stack reaches through a network.
     ///
-    /// * On an internal, private or public network, an entry with a port is
+    /// * On a private or public network, an entry with a port is
     ///   enforced by the firewall on the stack's own overlay, so it can only
     ///   sit on the network the containers live on. Hostname-only entries are
     ///   enforced by the proxy on the routes published on that network, and
@@ -257,7 +257,7 @@ impl StackFile {
                 return Err(ConfigError::invalid(
                     at,
                     format!(
-                        "network {name} has an allowed list, which is applied as the stack's containers look names up through the cluster resolver; the stack needs an internal, private or public network as well"
+                        "network {name} has an allowed list, which is applied as the stack's containers look names up through the cluster resolver; the stack needs a private or public network as well"
                     ),
                 ));
             }

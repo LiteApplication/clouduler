@@ -192,7 +192,7 @@ The rules:
 A volume lives on a drive, and a drive can be implemented by several nodes. Two kinds of drive behave differently.
 
 - **Replicated** drives keep a copy on every node that implements them. A node is only eligible for a service if it holds a copy of each volume at the volume's current generation. A node that never received the volume, or whose copy is behind (it missed syncs), is rejected with `holds no current copy of volume DRIVE/VOLUME`. This protects you: starting the service on a stale copy would make it the primary and sync old data over the good one. The node that holds the primary copy always qualifies, so there is always a candidate while that node is up.
-- **Served** drives have one authoritative copy that every node can reach over the internal network, so any node can run the service.
+- **Served** drives have one authoritative copy that every node can reach over the cluster network, so any node can run the service.
 
 A service that mounts a drive's whole root (`drive/.`) must be pinned to the drive's only holder. The Placement tab shows this as the row `drive: DRIVE (whole mount)` with the reason `held by NODE` or `no sole holder`. See [Drives and volumes](/docs/features/drives-and-volumes).
 

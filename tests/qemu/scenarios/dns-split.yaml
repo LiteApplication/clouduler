@@ -1,7 +1,7 @@
 # The client dns server answers by the network the asking machine is on.
 #
 # One L2 mesh carries three address ranges, standing in for three networks:
-#   cluster  10.10.0.0/24     internal, every node
+#   cluster  10.10.0.0/24     cluster network, every node
 #   lan      192.168.50.0/24  private, n1 and n2 only
 #   wan      203.0.113.0/24   public, every node (the node's public address)
 # A probe script in each guest asks the next node's dns server over each range

@@ -14,6 +14,7 @@ function Harness({ initial }: { initial: ClusterConfig }) {
 }
 
 const base = {
+  cluster: { name: 'home', network: 'lan' },
   networks: {
     lan: { type: 'private', subnet: '192.168.1.0/24', domain: null },
     tun: { type: 'private', subnet: '10.9.0.0/24', domain: null },
@@ -131,6 +132,36 @@ describe('network access graph', () => {
       networks: { lan: { ...base.networks.lan, shortcut: { tun: false } }, tun: base.networks.tun },
     } as unknown as ClusterConfig;
     expect(renameNetworkInDraft(draft, 'tun', 'vpn').networks.lan.shortcut).toEqual({ vpn: false });
+  });
+
+  it('rewrites cluster.network when the cluster network is renamed', () => {
+    const draft = { ...base, web: { network: 'lan' } } as unknown as ClusterConfig;
+    expect(renameNetworkInDraft(draft, 'lan', 'core').cluster.network).toBe('core');
+    expect(renameNetworkInDraft(draft, 'tun', 'vpn').cluster.network).toBe('lan');
+  });
+
+  it('offers only private unmanaged networks as the cluster network', () => {
+    const initial = {
+      ...base,
+      networks: {
+        ...base.networks,
+        over: { type: 'private', subnet: '10.8.0.0/24', domain: null, managed: true },
+        wan: { type: 'public', subnet: null, domain: null },
+      },
+    } as unknown as ClusterConfig;
+    render(<Harness initial={initial} />);
+    const select = document.querySelector('#cluster-network') as HTMLSelectElement;
+    expect([...select.options].map((o) => o.value)).toEqual(['lan', 'tun']);
+    fireEvent.change(select, { target: { value: 'tun' } });
+    expect(latest.cluster).toEqual({ name: 'home', network: 'tun' });
+  });
+
+  it('locks removal, type and Managed on the cluster network only', () => {
+    render(<Harness initial={base} />);
+    openNet('lan');
+    expect(screen.queryByRole('button', { name: 'Remove' })).toBeNull();
+    expect(document.querySelector('#net-lan-type')).toBeDisabled();
+    expect(screen.getByRole('switch', { name: 'Managed (VXLAN)' })).toBeDisabled();
   });
 
   it('rewrites access entries on rename', () => {

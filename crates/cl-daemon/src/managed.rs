@@ -52,10 +52,7 @@ fn allowed_sources(cfg: &ClusterConfig, target: &str) -> Vec<Ipv4Net> {
         .iter()
         .filter(|(name, net)| {
             name.as_str() != target
-                && matches!(
-                    net.kind,
-                    NetworkKind::Internal | NetworkKind::Private | NetworkKind::Container
-                )
+                && matches!(net.kind, NetworkKind::Private | NetworkKind::Container)
                 && (net.access.is_none() || cfg.reaches(name, target))
         })
         .flat_map(|(_, net)| match (net.kind, net.subnet) {

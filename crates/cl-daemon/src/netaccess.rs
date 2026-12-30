@@ -24,7 +24,7 @@ const RECONCILE_INTERVAL: Duration = Duration::from_secs(10);
 
 fn subnetted_v4(cfg: &ClusterConfig, name: &str) -> Option<Ipv4Net> {
     let net = cfg.networks.get(name)?;
-    if !matches!(net.kind, NetworkKind::Internal | NetworkKind::Private) {
+    if net.kind != NetworkKind::Private {
         return None;
     }
     match net.subnet? {
@@ -164,12 +164,12 @@ mod tests {
         for n in c.networks.values_mut() {
             n.access = None;
         }
-        let internal = c.internal_network().expect("internal network").0.clone();
+        let cluster = c.cluster_network().expect("cluster network").0.clone();
         let other = c
             .networks
             .iter()
             .find(|(n, net)| {
-                **n != internal && matches!(net.kind, NetworkKind::Private) && net.subnet.is_some()
+                **n != cluster && matches!(net.kind, NetworkKind::Private) && net.subnet.is_some()
             })
             .map(|(n, _)| n.clone())
             .expect("example has a private network");
@@ -180,7 +180,7 @@ mod tests {
         let d = input.sources[0]
             .denied
             .iter()
-            .find(|d| d.network == internal)
+            .find(|d| d.network == cluster)
             .unwrap();
         assert!(d.node_addr.is_some());
     }

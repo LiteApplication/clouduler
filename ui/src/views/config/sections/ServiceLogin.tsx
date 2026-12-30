@@ -133,7 +133,7 @@ export function ServiceLoginSection({ draft, setDraft, disabled }: SectionProps)
                   >
                     {name}
                   </CheckOption>
-                  {checked && ['internal', 'private', 'public'].includes(net.type) && (
+                  {checked && ['private', 'public'].includes(net.type) && (
                     <CheckOption
                       className="cl-check--nested"
                       checked={(a.remember_ip ?? []).includes(name)}

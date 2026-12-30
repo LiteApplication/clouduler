@@ -42,7 +42,7 @@ use ipnet::IpNet;
 use tracing::{info, warn};
 
 /// Restricts a route to clients on `network`, when that network is subnetted
-/// (internal or private): its own subnet plus the subnet of every subnetted
+/// (private): its own subnet plus the subnet of every subnetted
 /// network whose `access` lists it. A public network is reachable from
 /// anywhere, so it gets no restriction (an empty list).
 fn allowed_subnets(cfg: &ClusterConfig, network: &str) -> Vec<IpNet> {
@@ -186,7 +186,7 @@ fn local_clients(cfg: &ClusterConfig, state: &ClusterState, network: &str) -> Lo
 /// middleware's internal bypass: every container overlay subnet, every nat
 /// network's subnet, and each node's own internal address (a container on
 /// another node reaches the proxy masqueraded as its node). Deliberately not
-/// the internal/private networks' whole subnets, which other machines on the
+/// the private networks' whole subnets, which other machines on the
 /// LAN may also sit in.
 fn internal_peer_subnets(cfg: &ClusterConfig, state: &ClusterState) -> Vec<IpNet> {
     let mut subnets: Vec<IpNet> = Vec::new();
@@ -1741,7 +1741,7 @@ fn cloudflare_proxied_hosts(cfg: &ClusterConfig, state: &ClusterState) -> BTreeS
 /// `(host, network)` pairs, keyed like `desired_dns_hosts`, where a stack
 /// route sets `private_shortcut: false`: the client DNS server then answers
 /// every client with the route's own address instead of the node's address on
-/// the client's internal or private network.
+/// the client's private network.
 pub fn private_shortcut_denied_hosts(
     cfg: &ClusterConfig,
     state: &ClusterState,
@@ -2305,7 +2305,7 @@ mod tests {
         // `cfg()` (a real example cluster.yaml) has no network named
         // "default" - SPEC's stack network - so it can never resolve a
         // backend address for it. `placement::fixtures::cluster_config`
-        // declares "default" as the internal network SPEC actually needs.
+        // declares "default" as the cluster network SPEC actually needs.
         let routes = service_routes(
             &crate::placement::fixtures::cluster_config(),
             &state_with(SPEC, 2),

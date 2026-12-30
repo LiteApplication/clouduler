@@ -817,7 +817,8 @@
       "session_ttl": "12h"
     },
     "cluster": {
-      "name": "test"
+      "name": "test",
+      "network": "internal"
     },
     "data_dir": "<tmp>",
     "drives": {
@@ -847,7 +848,7 @@
     },
     "networks": {
       "internal": {
-        "type": "internal"
+        "type": "private"
       },
       "tailnet": {
         "access": [

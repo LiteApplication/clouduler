@@ -1,18 +1,41 @@
 use super::*;
 
 #[test]
-fn only_one_internal_network_is_allowed() {
-    let err = parse(&[("lan:       { type: private", "lan:       { type: internal")]).unwrap_err();
-    assert!(err.to_string().contains("only one internal network"));
+fn cluster_network_must_name_a_private_unmanaged_network() {
+    let err = |patch: (&str, &str)| parse(&[patch]).unwrap_err().to_string();
+    assert!(err(("home, network: tailscale }", "home }")).contains("cluster.network: is required"));
+    assert!(err(("home, network: tailscale }", "home, network: nope }"))
+        .contains("no network named nope"));
+    assert!(err(("home, network: tailscale }", "home, network: wan }"))
+        .contains("must name a private network"));
+    let managed = (
+        "tailscale: { type: private,",
+        "tailscale: { type: private, managed: true,",
+    );
+    assert!(err(managed).contains("cannot be managed"));
+}
 
-    let err = parse(&[("tailscale: { type: internal", "tailscale: { type: private")]).unwrap_err();
-    assert!(err.to_string().contains("exactly one internal network"));
+#[test]
+fn any_private_network_can_be_the_cluster_network() {
+    let cfg = parse(&[
+        ("home, network: tailscale }", "home, network: lan }"),
+        (
+            "      tailscale: 10.10.0.2\n",
+            "      tailscale: 10.10.0.2\n      lan: 192.168.1.2\n",
+        ),
+    ])
+    .expect("valid");
+    assert_eq!(cfg.cluster_network().unwrap().0, "lan");
+    assert_eq!(
+        cfg.internal_ip(&cfg.nodes["n1"]).unwrap().to_string(),
+        "192.168.1.1"
+    );
 }
 
 #[test]
 fn subnetted_networks_need_a_subnet() {
     let err = parse(&[("subnet: 10.10.0.0/24, ", "")]).unwrap_err();
-    assert!(err.to_string().contains("internal network needs a subnet"));
+    assert!(err.to_string().contains("private network needs a subnet"));
 }
 
 #[test]
@@ -73,7 +96,7 @@ fn shortcut_is_a_per_link_map_on_networks_with_clients() {
     .unwrap_err();
     assert!(
         err.to_string()
-            .contains("only allowed on internal, private and container"),
+            .contains("only allowed on private and container"),
         "{err}"
     );
 
@@ -382,7 +405,7 @@ fn private_address_with_open_ports_round_trips_and_gates_the_network() {
 }
 
 #[test]
-fn private_address_ip_is_checked_and_ports_are_not_for_internal_or_managed() {
+fn private_address_ip_is_checked_and_ports_are_not_for_managed() {
     let outside = parse(&[(
         "      lan: 192.168.1.1",
         "      lan: { ip: 10.9.9.9, open_ports: [{ port: 25 }] }",
@@ -391,13 +414,13 @@ fn private_address_ip_is_checked_and_ports_are_not_for_internal_or_managed() {
     .to_string();
     assert!(outside.contains("outside the lan subnet"), "{outside}");
 
-    let internal = parse(&[(
+    // The cluster network takes ports like any private network, and is gated by them.
+    let cluster = parse(&[(
         "      tailscale: 10.10.0.1",
         "      tailscale: { ip: 10.10.0.1, open_ports: [{ port: 25 }] }",
     )])
-    .unwrap_err()
-    .to_string();
-    assert!(internal.contains("takes a bare IP address"), "{internal}");
+    .expect("ports on the cluster network");
+    assert!(cluster.port_gated_networks().contains("tailscale"));
 
     let managed = parse(&[
         (

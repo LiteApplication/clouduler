@@ -409,9 +409,10 @@ mod tests {
         const QEMU_CLUSTER: &str = "\
 cluster:
   name: qemu-test
+  network: cluster
 networks:
   cluster:
-    type: internal
+    type: private
     subnet: 10.10.0.0/24
     domain: cl.test
   wan:

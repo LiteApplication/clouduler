@@ -38,7 +38,7 @@ services:
     # The name clients put in their allowed lists. Must equal it exactly
     # (case does not matter).
     hostname: mail.example.com
-    networks: [internal, public]
+    networks: [cluster, public]
     x-clouduler:
       expose:
         - { port: 587, published: 587, protocol: tcp, network: public, proxy_protocol: true }
@@ -65,7 +65,7 @@ networks:
 services:
   app:
     image: example/app:1
-    networks: [internal, wan]
+    networks: [cluster, wan]
     environment:
       SMTP_HOST: mail.example.com
       SMTP_PORT: "587"

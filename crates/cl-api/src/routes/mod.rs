@@ -4,6 +4,7 @@ pub mod auth_keys;
 pub mod certs;
 pub mod cloudflare;
 pub mod cluster;
+mod cluster_switch;
 pub mod config;
 pub mod dns;
 pub mod drives;
@@ -77,6 +78,7 @@ pub fn router() -> Router<AppState> {
         .merge(auth_keys::router())
         .merge(remembered_ips::router())
         .merge(cluster::router())
+        .merge(cluster_switch::router())
         .merge(links::router())
         .merge(logging::router())
         .merge(nodes::router())

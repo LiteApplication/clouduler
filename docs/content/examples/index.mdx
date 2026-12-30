@@ -48,12 +48,13 @@ The first seven stacks assume a cluster (the WireGuard router example lists its 
 ```yaml title="cluster.yaml (the parts these stacks need)"
 cluster:
   name: homelab
+  network: tailscale
 networks:
   public:
     type: public
     domain: example.com
   tailscale:
-    type: internal
+    type: private
     subnet: 192.168.1.0/24
     domain: home.example.com
   wan:
@@ -124,7 +125,7 @@ nodes:
 
 Notes on the snippet:
 
-- The network called `tailscale` is the cluster's one `internal` network. The name is only a label. Call yours whatever you like, then change it in the stacks. The `home.example.com` domain is what its routes resolve under, so your own devices must resolve those names to a node's address on that network.
+- The network called `tailscale` is the cluster network (`cluster.network`), the `private` network that carries node-to-node traffic. The name is only a label. Call yours whatever you like, then change it in `cluster.network`, the node addresses and the stacks. The `home.example.com` domain is what its routes resolve under, so your own devices must resolve those names to a node's address on that network.
 - `wan` is an `egress` network: it sends a service's outbound traffic out of the named host interface (`eth0` here). A stack that attaches to it can reach the internet, optionally restricted by an `allowed` list.
 - Only `atlas` lists the mail ports. A raw `expose` on a public network is only placed on a node that lists the port in `open_ports`. Copy the mail ports to any other node that may run Stalwart.
 - Every node holds all three drives, so any stack can place a volume on any node. Replicated drives keep a copy on every holder.

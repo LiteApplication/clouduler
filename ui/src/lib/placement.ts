@@ -10,7 +10,7 @@ import { effectiveDriveState } from './driveHealth';
 /** Cluster context the scheduler consults beyond the node list itself. */
 export interface PlacementContext {
   /** Names of drives whose mode is `served`: one authoritative copy any node
-   *  can reach over the internal network, so every node is eligible for them
+   *  can reach over the cluster network, so every node is eligible for them
    *  regardless of which one declared it locally. Not consulted for a drive
    *  that also appears in `requirements.whole_drive_mounts`: see `driveHolders`. */
   servedDrives: Set<string>;

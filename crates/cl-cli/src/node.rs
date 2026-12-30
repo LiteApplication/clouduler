@@ -165,7 +165,7 @@ pub async fn emergency(
         .ok_or_else(|| anyhow!("node {name} is not declared in the config"))?;
     let rpc_addr = cfg
         .rpc_addr(node)
-        .ok_or_else(|| anyhow!("node {name} has no address on the internal network"))?;
+        .ok_or_else(|| anyhow!("node {name} has no address on the cluster network"))?;
     let data_dir = data_dir_override
         .unwrap_or_else(|| node.data_dir(cfg).to_path_buf())
         .join("raft");

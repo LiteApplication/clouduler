@@ -18,7 +18,7 @@ Forgejo is a self-hosted Git forge (a Gitea fork) with a PostgreSQL database, HT
 
 ## Prerequisites
 
-**Cluster.** Networks `tailscale` (internal, domain `home.example.com`) and `wan` (egress). Drives `fast` (database) and `apps` (Forgejo data). See the [cluster prerequisites](/docs/examples#cluster-prerequisites).
+**Cluster.** Networks `tailscale` (the cluster network, domain `home.example.com`) and `wan` (egress). Drives `fast` (database) and `apps` (Forgejo data). See the [cluster prerequisites](/docs/examples#cluster-prerequisites).
 
 **DNS.** `forgejo.home.example.com`, tailnet only. Your devices must resolve it to a node's tailnet address.
 
@@ -252,7 +252,7 @@ The check runs `curl` inside the container. If the instance shows unhealthy righ
 </Quirk>
 
 <Quirk title="Port 2222 on the tailnet network" severity="info">
-`expose` on an internal network binds the port on every node that has an address on it. `published` must not clash with another port in the same stack. Collisions with other stacks are not checked.
+`expose` on the cluster network binds the port on every node that has an address on it. `published` must not clash with another port in the same stack. Collisions with other stacks are not checked.
 </Quirk>
 
 - **`depends_on` waits for running only.** Forgejo can start while PostgreSQL is still initialising and will retry.

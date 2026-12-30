@@ -58,7 +58,7 @@ pub struct InitArgs {
     #[arg(long, value_enum)]
     pub role: Option<RoleArg>,
 
-    /// This node's address on the internal network. Detected from the routing
+    /// This node's address on the cluster network. Detected from the routing
     /// table when left out.
     #[arg(long)]
     pub ip: Option<IpAddr>,
@@ -106,7 +106,7 @@ pub struct InitArgs {
     #[arg(long)]
     pub cluster_name: Option<String>,
 
-    /// Subnet of the internal network every node talks over. New cluster only.
+    /// Subnet of the cluster network every node talks over. New cluster only.
     #[arg(long)]
     pub subnet: Option<IpNet>,
 
@@ -253,7 +253,7 @@ fn create_cluster<R: BufRead, W: Write>(
         Some(subnet) => subnet,
         None => prompt
             .ask(
-                "internal network subnet, the one every node talks over",
+                "cluster network subnet, the one every node talks over",
                 Some("10.10.0.0/24"),
             )?
             .parse()
@@ -341,14 +341,14 @@ async fn join_cluster<R: BufRead, W: Write>(
     let peer = join::Peer::connect(address, token, Some(pin))?;
     let existing = peer.fetch_config().await?;
 
-    let (internal_name, internal) = existing
-        .internal_network()
-        .context("the cluster declares no internal network")?;
-    let subnet = internal
+    let (network_name, network) = existing
+        .cluster_network()
+        .context("the cluster declares no cluster network")?;
+    let subnet = network
         .subnet
-        .context("the cluster's internal network declares no subnet")?;
+        .context("the cluster network declares no subnet")?;
     prompt.say(&format!(
-        "joining cluster {} on {internal_name} {subnet}, {} node(s) so far",
+        "joining cluster {} on {network_name} {subnet}, {} node(s) so far",
         existing.cluster.name,
         existing.nodes.len()
     ))?;
@@ -954,7 +954,7 @@ fn ask_ip<R: BufRead, W: Write>(
     }
     prompt
         .ask(
-            &format!("this node's address on the internal network {subnet}"),
+            &format!("this node's address on the cluster network {subnet}"),
             detected.as_deref(),
         )?
         .parse()

@@ -10,7 +10,7 @@ import {
 } from './dnsServerNetworks';
 
 const nets = {
-  int: { type: 'internal' },
+  int: { type: 'private' },
   lan: { type: 'private' },
   pub: { type: 'public' },
   c1: { type: 'container', container: { proxy: true } },

@@ -57,7 +57,7 @@ Run these on the joining node unless noted: `sudo systemctl status clouduler` an
 | `error sending request for url` | The joining node could not resolve the name in the join command. Fix the name, or use the CLI form which takes the IP. |
 | `the cluster rejected the api key` | The key is wrong, was deleted, or has a stray space. Generate a new command from **Nodes**. |
 | `the cluster has no leader right now` | The node you joined through is not in a quorum yet. Check `sudo systemctl status clouduler` on it and retry. |
-| `... is outside the internal subnet` | The joining node's `--ip` is not inside the subnet chosen at `init`. Use an address in that subnet. |
+| `... is outside the cluster subnet` | The joining node's `--ip` is not inside the subnet chosen at `init`. Use an address in that subnet. |
 | `the cluster already has a node called ...` | Pick another name, or add `--force` if you are deliberately replacing its entry. |
 | `certificate fingerprint ... does not match the pinned ...` | The certificate changed between generating the command and running it (a real certificate was issued meanwhile). Generate a fresh command. |
 | `could not fetch the cluster key` | The node joined the roster but is half set up. Copy `/etc/clouduler/secrets.key` from a working node (`scp -p`), `chmod 640` it, then `sudo systemctl enable --now clouduler.service`. |
@@ -155,11 +155,11 @@ Details: [Networking](/docs/features/networking), [Stack spec](/docs/reference/s
 | `no route matches {host}{path}` | No route fits the request. Check the stack's `x-clouduler.proxy` entries and the hostname. |
 | 403 | The route is on a subnetted network and the client's TCP peer is outside its subnet and outside every network whose `access` lists it, including a VPN. Add the route's network to the client network's `access` ([Network access](/docs/features/networking#network-access)), or use a public network to publish externally; a public route is open to the whole internet. |
 | `REFUSED` from `proxy.dns_server` for a cluster name, or a cluster name that is reachable by IP but not by hostname | The client's network does not reach the hostname's network. Check `access` on the client's network. A network always reaches itself and public networks only. |
-| Traffic between two private or internal networks is dropped by the host | The source network has an `access` list that omits the target (the `CLDR-NET` and `CLDR-NETF` chains). Add the target to `access`, or clear the list with **Unrestricted host firewall** in the settings graph. |
+| Traffic between two private networks is dropped by the host | The source network has an `access` list that omits the target (the `CLDR-NET` and `CLDR-NETF` chains). Add the target to `access`, or clear the list with **Unrestricted host firewall** in the settings graph. |
 | 503 `this route requires login, but proxy.auth does not offer it on this network` | Add the network to `proxy.auth.networks`. |
 | 401 `login required` | The route has a login gate and you have no session. |
 | `403 "this route is only reachable from its own network"` on `/mcp` | The dashboard is on a private network and the client is outside. Use a public network for the web route. |
-| Internal containers reach a protected app without login | `allow_internal` defaults to true. Set it false on routes where that matters. |
+| Containers on the cluster's own networks reach a protected app without login | `allow_internal` defaults to true. Set it false on routes where that matters. |
 
 An exact host does not always win: if it has no route for the requested path the proxy falls through to a wildcard route. Details: [Proxy and TLS](/docs/features/proxy-and-tls).
 
@@ -187,7 +187,7 @@ Details: [Proxy and TLS](/docs/features/proxy-and-tls), [Cloudflare API token gu
 | `dns api error CODE: MESSAGE` or `N records failed to apply: ...` | The DNS provider refused a record. Read the code in the message. |
 | No records after a leader change | DNS and certificate work run only on the raft leader. Expect a short pause. |
 | Records missing after switching `proxy.dns_publish` to `owning-node` | The switch deletes records for nodes that no longer own a service. Change it while nothing is mid-failover. |
-| `vault.lan.example.com` appears in public DNS pointing at a 192.168.x.x address | `publish_dns` defaults to true on internal and private networks. Set `publish_dns: false` on them. |
+| `vault.lan.example.com` appears in public DNS pointing at a 192.168.x.x address | `publish_dns` defaults to true on private networks. Set `publish_dns: false` on them. |
 | Names or addresses wrong | A bare IP on a public network is an error (`a public network takes an ipv4, ipv6 and/or domain block`), as is a map with only `open_ports` (`set at least one of ipv4, ipv6 or domain`). |
 
 Details: [DNS publishing](/docs/features/dns-publishing).

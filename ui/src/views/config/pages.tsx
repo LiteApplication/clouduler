@@ -60,7 +60,7 @@ export const CONFIG_PAGES: ConfigPage[] = [
     slug: 'networks',
     label: 'Networks',
     icon: 'network',
-    blurb: 'The internal overlay plus private, public and VPN networks.',
+    blurb: 'The cluster network plus other private, public and VPN networks.',
     group: 'Network & Access',
     keys: ['networks'],
     Component: NetworksSection,

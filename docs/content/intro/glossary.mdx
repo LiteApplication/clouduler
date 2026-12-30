@@ -137,9 +137,9 @@ A node that has a usable copy of a volume. Only holders can run instances that m
 
 One running copy of a service, with an id like `notes.web.0`. [Read more](/docs/features/stacks).
 
-### Internal network {#internal-network}
+### Cluster network {#cluster-network}
 
-The single network that carries raft, drive sync and the container overlay between nodes. [Read more](/docs/features/networking).
+The one private network, named by `cluster.network`, that carries raft, drive sync and the container overlay between nodes. [Read more](/docs/features/networking).
 
 ## L
 
@@ -173,7 +173,7 @@ A network kind with no per-node address, for outbound access that needs no per-n
 
 ### Network kinds {#network-kinds}
 
-`internal` (exactly one, node-to-node), `private` (extra trusted subnet, optionally `managed`), `public` (no subnet, reachable from outside), `egress`, `wireguard`, `nat`, `container`. [Read more](/docs/features/networking).
+`private` (a subnet; the one named by `cluster.network` carries cluster traffic, others are extra trusted subnets; optionally `managed`), `public` (no subnet, reachable from outside), `egress`, `wireguard`, `nat`, `container`. [Read more](/docs/features/networking).
 
 ### Node {#node}
 

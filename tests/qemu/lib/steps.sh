@@ -777,6 +777,40 @@ step_set_network_access() {
   log "set network access $1"
 }
 
+# switch_cluster_network: { to: next, addresses: { n3: 192.168.50.99 }, status: 409, contains: "..." }
+# PUTs the live config with another `cluster.network`, optionally overriding node addresses
+# on it, and checks the status and, when given, the response body.
+step_switch_cluster_network() {
+  local mgr cfg to addresses want contains status
+  mgr="$(any_manager)"
+  to="$(echo "$1" | jq -r '.to')"
+  addresses="$(echo "$1" | jq -c '.addresses // {}')"
+  want="$(echo "$1" | jq -r '.status')"
+  contains="$(echo "$1" | jq -r '.contains // empty')"
+  cfg="$(api_get "$mgr" /api/config)" || die "could not read the cluster config"
+  cfg="$(jq -c --arg to "$to" --argjson a "$addresses" \
+    '{config: (reduce ($a | to_entries[]) as $e (.cluster.network = $to; .nodes[$e.key].network[$to] = $e.value))}' <<<"$cfg")"
+  status="$(curl -sk -o "$RUN_DIR/switch.out" -w '%{http_code}' -m 120 -X PUT \
+    -H "Authorization: Bearer $(api_key)" -H "Content-Type: application/json" -d "$cfg" \
+    "https://$(host_addr "$mgr" web_port)/api/config")" || true
+  [[ "$status" == "$want" ]] || die "switching to $to answered http $status, not $want: $(cat "$RUN_DIR/switch.out")"
+  [[ -z "$contains" ]] || grep -qF -- "$contains" "$RUN_DIR/switch.out" \
+    || die "switching to $to did not say '$contains': $(cat "$RUN_DIR/switch.out")"
+  log "switching the cluster network to $to answered $status"
+}
+
+# assert_any_serial: { regex: "...", timeout: 60 }
+# For a line only one node prints, whichever it is (the leader's). Colour codes are stripped,
+# or they would split every `key=value` field.
+step_assert_any_serial() {
+  local regex timeout
+  regex="$(echo "$1" | jq -r '.regex')"
+  timeout="$(echo "$1" | jq -r '.timeout // 60')"
+  wait_for "a console matches /$regex/" "$timeout" \
+    "grep -Eq -- '$regex' <(sed 's/\x1b\[[0-9;]*m//g' '$RUN_DIR'/*.serial.log)"
+  log "a node printed /$regex/"
+}
+
 dispatch_step() {
   local key val
   key="$(echo "$1" | jq -r 'keys[0]')"

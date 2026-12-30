@@ -18,7 +18,7 @@ flowchart LR
   S["boreas: standby candidate"] -. "synced copy" .- A
 ```
 
-1. You list candidate servers in `served_by`, in priority order. Every candidate exports the drive over NFSv4 with the kernel NFS server (`exportfs`), restricted to the internal subnet, read-write with `no_root_squash` (root on a mounting node is root on the exported copy), port 2049.
+1. You list candidate servers in `served_by`, in priority order. Every candidate exports the drive over NFSv4 with the kernel NFS server (`exportfs`), restricted to the cluster network's subnet, read-write with `no_root_squash` (root on a mounting node is root on the exported copy), port 2049.
 2. The **active server** is the node holding the drive's current data. Until a failover has happened that is the first candidate in the list that is reachable. After one, the cluster records which node holds the data and that node stays the active server, even when a candidate earlier in the list comes back (see [When the original server comes back](#when-the-original-server-comes-back)). Only the active server's copy is live. The other candidates keep a standby copy, synced from the active server on the drive's `sync_interval`.
 3. Nodes that are not candidates mount the active server at `<data_dir>/volume-mounts/<drive>/<volume>` (NFS 4.2 over TCP, soft mount, no file locking). Containers see the volume at the path you mounted.
 4. Every 10 seconds each node checks who the active server is. If it changes, the node unmounts and remounts against the new one. Each mount is health-checked every 30 seconds with a 3 second timeout.
@@ -67,7 +67,7 @@ Choose a copy to keep with **Keep NODE** on that banner, or `POST /api/drives/{d
 ## Requirements
 
 - Every node that mounts or serves the drive needs root and the `nfsv4` kernel module. Without them the drive stays unavailable on that node.
-- The internal network must allow NFS between nodes. See [Ports and firewall](/docs/reference/ports-and-firewall).
+- The cluster network (`cluster.network`) must allow NFS between nodes. See [Ports and firewall](/docs/reference/ports-and-firewall).
 - Candidate nodes must map the drive to a local folder like any other drive.
 
 ## Set up a served drive

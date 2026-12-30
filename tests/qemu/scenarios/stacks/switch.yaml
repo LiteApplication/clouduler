@@ -1,0 +1,28 @@
+# A server and a client pinned to two different nodes, so the client's healthcheck only
+# passes while the overlay between them works, whichever network is underneath it.
+version: "3.8"
+
+networks:
+  cluster: {}
+
+services:
+  web:
+    image: nginx:1.27-alpine
+    restart: always
+    networks: [cluster]
+    x-clouduler:
+      node: n1
+
+  client:
+    image: alpine:3.20
+    restart: always
+    networks: [cluster]
+    x-clouduler:
+      node: n2
+    command: ["sh", "-c", "while true; do sleep 5; done"]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -T 3 -O - http://web.switch/ > /dev/null"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 5s

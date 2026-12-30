@@ -267,9 +267,9 @@ pub mod fixtures {
     pub fn cluster_config() -> ClusterConfig {
         ClusterConfig::parse(
             "\
-cluster: { name: test }
+cluster: { name: test, network: default }
 networks:
-  default: { type: internal, subnet: 10.10.0.0/24, domain: int.example.com }
+  default: { type: private, subnet: 10.10.0.0/24, domain: int.example.com }
   wan: { type: egress }
 nodes:
   n1:
@@ -482,7 +482,7 @@ mod tests {
     /// `networks_by_stack` must pick the network actually carrying the
     /// overlay, not whichever sorts first out of a stack's *declared*
     /// networks - otherwise a stack whose public/egress network sorts before
-    /// its internal one gets no addresses at all.
+    /// its cluster network one gets no addresses at all.
     #[test]
     fn a_network_that_sorts_before_the_internal_one_does_not_hide_the_addresses() {
         let spec = "\
@@ -523,9 +523,9 @@ services:
     fn two_node_config() -> ClusterConfig {
         ClusterConfig::parse(
             "\
-cluster: { name: test }
+cluster: { name: test, network: default }
 networks:
-  default: { type: internal, subnet: 10.10.0.0/24, domain: int.example.com }
+  default: { type: private, subnet: 10.10.0.0/24, domain: int.example.com }
   wan: { type: egress }
 nodes:
   n1:

@@ -1,8 +1,8 @@
-# Network access lists: `access` on a private/internal network names the
+# Network access lists: `access` on a private network names the
 # networks it may reach, enforced by the host firewall (CLDR-NET / CLDR-NETF),
 # the proxy's peer gating and the client dns server.
 #
-#   cluster  10.10.0.0/24     internal, every node, no access list (unrestricted)
+#   cluster  10.10.0.0/24     cluster network, every node, no access list (unrestricted)
 #   lan      192.168.50.0/24  private, every node, access: [dmz]
 #   dmz      192.168.60.0/24  private, every node, access: []
 #

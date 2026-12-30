@@ -5,7 +5,7 @@ sidebar_position: 4
 
 # Tailscale and Headscale
 
-Clouduler does not talk to Tailscale or Headscale itself. A tailnet is just a network your nodes can use: the Tailscale client creates a `tailscale0` interface with a private `100.x.x.x` address on each machine, and you tell Clouduler to use those addresses as its internal network. This is how you run one cluster across several sites. This guide covers enrolling a machine into a tailnet, running your own control server (Headscale) as a stack on the cluster, and where to go for the full multi-site walkthrough.
+Clouduler does not talk to Tailscale or Headscale itself. A tailnet is just a network your nodes can use: the Tailscale client creates a `tailscale0` interface with a private `100.x.x.x` address on each machine, and you tell Clouduler to use those addresses as its cluster network (`cluster.network`). This is how you run one cluster across several sites. This guide covers enrolling a machine into a tailnet, running your own control server (Headscale) as a stack on the cluster, and where to go for the full multi-site walkthrough.
 
 ## What you'll end up with
 
@@ -103,10 +103,10 @@ The [Headscale example](/docs/examples/headscale) has the full stack (Headscale 
 
 ## Use the tailnet as Clouduler's network
 
-Read each node's tailnet address with `tailscale ip -4` and use it as the internal address in `cluster.yaml`; do not guess it, because Headscale hands addresses out sequentially. All three cluster ports (7373, 7374, 7375 by default) then run over `tailscale0`.
+Read each node's tailnet address with `tailscale ip -4` and use it as the address on the cluster network in `cluster.yaml`; do not guess it, because Headscale hands addresses out sequentially. All three cluster ports (7373, 7374, 7375 by default) then run over `tailscale0`.
 
 :::danger Order matters
-The internal network has to exist before the cluster forms, but a tailnet hosted by a stack on the cluster does not exist until the cluster does. A running node's internal address can be changed with a config edit (see [Changing a node's address](/docs/features/node-lifecycle#changing-a-nodes-address)), but only in the order the [multi-site quick start](/docs/quickstart/multi-site-headscale#5-move-the-first-node-onto-the-tailnet) walks through: the new network must be up on every node first.
+The cluster network has to exist before the cluster forms, but a tailnet hosted by a stack on the cluster does not exist until the cluster does. A running node's address on the cluster network can be changed with a config edit (see [Changing a node's address](/docs/features/node-lifecycle#changing-a-nodes-address)), but only in the order the [multi-site quick start](/docs/quickstart/multi-site-headscale#5-move-the-first-node-onto-the-tailnet) walks through: the new network must be up on every node first.
 :::
 
 See [Multi-site with Headscale](/docs/quickstart/multi-site-headscale) for the whole path, including what happens after a total outage. Change the tailscale MTU before the first stack deploy: Docker overlay networks pin their MTU when created, and `tailscale0` defaults to 1280.

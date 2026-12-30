@@ -9,7 +9,7 @@ Clouduler does not open ports on your host firewall. If you run `ufw`, `firewall
 
 ## The short version
 
-- **Between nodes (internal network only):** TCP 7373, 7374, 7375 and UDP 4789. Never expose these to the internet. Put the internal network on a VPN (WireGuard, Tailscale, Headscale) or an isolated VLAN.
+- **Between nodes (cluster network only):** TCP 7373, 7374, 7375 and UDP 4789. Never expose these to the internet. Put the cluster network on a VPN (WireGuard, Tailscale, Headscale) or an isolated VLAN.
 - **To your users:** TCP 80 and 443 for published apps, and 8443 for the dashboard (can be limited to admin networks).
 - **Only if you use the feature:** TCP 2049 (served drives), port 53 (cluster DNS server), a UDP port for each WireGuard tunnel, and the ports of any raw `expose` entries.
 - **Outbound:** HTTPS to Let's Encrypt, Cloudflare, GitHub (self-update) and your image registries.
@@ -18,15 +18,15 @@ Clouduler does not open ports on your host firewall. If you run `ufw`, `firewall
 
 | Port | Protocol | What uses it | Bound on | Who connects | Open to |
 |---|---|---|---|---|---|
-| 7373 (`rpc_port`) | TCP | Raft, forwarded writes, CLI traffic | The node's internal IP | Other nodes, and the CLI on a manager | Other nodes only |
-| 7374 (`rpc_port` + 1) | TCP | Drive transport: volume sync, served-drive handoff, folder import | Internal IP | Other nodes | Other nodes only |
-| 7375 (`rpc_port` + 2) | TCP | Relay: connections to containers that run on another node | Internal IP | Other nodes | Other nodes only |
-| 4789 | UDP | VXLAN overlay for stack networks and managed private networks | Internal IP | Other nodes | Other nodes only |
+| 7373 (`rpc_port`) | TCP | Raft, forwarded writes, CLI traffic | The node's cluster IP | Other nodes, and the CLI on a manager | Other nodes only |
+| 7374 (`rpc_port` + 1) | TCP | Drive transport: volume sync, served-drive handoff, folder import | Cluster IP | Other nodes | Other nodes only |
+| 7375 (`rpc_port` + 2) | TCP | Relay: connections to containers that run on another node | Cluster IP | Other nodes | Other nodes only |
+| 4789 | UDP | VXLAN overlay for stack networks and managed private networks | Cluster IP | Other nodes | Other nodes only |
 | 8443 (`web.port`) | TCP, HTTPS | Dashboard and API | All addresses | Admin browsers, `clouduler init --join`, MCP clients | Your admin networks |
 | 8444 (`web.backend_port`) | TCP, HTTP | Proxy to dashboard (bound only when the dashboard is served through the proxy) | 127.0.0.1 only | The local proxy | Nobody (loopback) |
 | 80 (`proxy.http_port`) | TCP, HTTP | Reverse proxy: redirects, ACME HTTP-01, `tls: false` routes | All addresses | Clients of published hostnames | Clients, and the internet for public apps |
 | 443 (`proxy.https_port`) | TCP, HTTPS | Reverse proxy | All addresses | Clients of published hostnames | Clients, and the internet for public apps |
-| 2049 | TCP | NFSv4, served drives only | Exported to the internal subnet | Nodes that mount a served drive | Other nodes only |
+| 2049 | TCP | NFSv4, served drives only | Exported to the cluster subnet | Nodes that mount a served drive | Other nodes only |
 | 53 (`proxy.dns_server.port`) | UDP and TCP | Cluster DNS server, only when `proxy.dns_server.enabled` | Node address on each listed network | LAN clients | Your LAN |
 | Your choice, 51820 in examples | UDP | WireGuard tunnel, `wireguard` networks only | The `wg-<network>` interface | Remote peers | The tunnel's peers |
 | Your choice | TCP or UDP | `x-clouduler.expose` published ports | `0.0.0.0` on every node, and `[::]` (IPv6 only) on a node with a public `ipv6` | Whoever you intend | See the warning below |
@@ -42,12 +42,12 @@ If another program holds 80 or 443, the proxy cannot listen, but the daemon keep
 </Quirk>
 
 <Quirk title="Raft and drive traffic is authenticated but not encrypted" severity="warn">
-Ports 7373 to 7375 require both ends to prove they hold the cluster key, but the traffic after the handshake is plain TCP. This is why the internal network must be a network you trust, or a VPN.
+Ports 7373 to 7375 require both ends to prove they hold the cluster key, but the traffic after the handshake is plain TCP. This is why the cluster network must be a network you trust, or a VPN.
 </Quirk>
 
 ## Open the ports
 
-Replace the subnets with yours. The examples assume the internal network is `10.10.0.0/24`, your LAN is `192.168.1.0/24`, and SSH stays open.
+Replace the subnets with yours. The examples assume the cluster network is `10.10.0.0/24`, your LAN is `192.168.1.0/24`, and SSH stays open.
 
 <UiCli>
 <UiCli.Ui>
@@ -72,7 +72,7 @@ table inet filter {
     iif lo accept
     tcp dport 22 accept
 
-    # Between nodes, internal network only
+    # Between nodes, cluster network only
     ip saddr 10.10.0.0/24 tcp dport { 7373, 7374, 7375 } accept
     ip saddr 10.10.0.0/24 udp dport 4789 accept
     # ip saddr 10.10.0.0/24 tcp dport 2049 accept   # served drives only
@@ -99,7 +99,7 @@ sudo systemctl enable --now nftables
 sudo ufw default deny incoming
 sudo ufw allow OpenSSH
 
-# Between nodes, internal network only
+# Between nodes, cluster network only
 sudo ufw allow from 10.10.0.0/24 to any port 7373:7375 proto tcp
 sudo ufw allow from 10.10.0.0/24 to any port 4789 proto udp
 # sudo ufw allow from 10.10.0.0/24 to any port 2049 proto tcp   # served drives only
@@ -173,7 +173,7 @@ Clouduler keeps its own iptables chains for container traffic. They are applied 
 | `CLDR-MNG-IN` | filter, first in `INPUT` | What may reach this node's address on a managed network: the host and the bridge pass, replies pass, the open ports (and 80/443 with `proxy: true`) and ping pass for sources in a network whose `access` allows the managed network, and the rest is dropped. |
 | `CLDR-NAT-<bridge>` | nat, `POSTROUTING` | Masquerades an egress or nat network's bridge out of its host interface. Also in `ip6tables`, where it translates the bridge's ULA range (NAT66); a nat network uses `CLDR-NAT-v6-<bridge>` and `CLDR-FWD-v6-<bridge>` there. |
 | `CLDR-FWD-<bridge>` | filter, `DOCKER-USER` (else `FORWARD`) | Egress kill-switch: accept bridge to interface, accept container to container on the same bridge for the container ports that services on that network `expose`, drop the rest from the bridge. Also in `ip6tables`: an egress or wireguard interface without an IPv6 route drops container IPv6 instead of letting it out another way. |
-| `CLDR-WGIN-<iface>` | filter and nat | WireGuard ingress: default deny for new packets from the tunnel, accept only the opened ports. Ports that differ from their target get a DNAT to the node's internal address. Also in `ip6tables`, with the DNAT to the node's IPv6 tunnel address. |
+| `CLDR-WGIN-<iface>` | filter and nat | WireGuard ingress: default deny for new packets from the tunnel, accept only the opened ports. Ports that differ from their target get a DNAT to the node's cluster-network address. Also in `ip6tables`, with the DNAT to the node's IPv6 tunnel address. |
 | `CLDR-ALLOW` | filter, `DOCKER-USER` first | Per-stack `allowed` enforcement for routed packets. Exists only when some stack has an `allowed` list. Jumped ahead of `CLDR-MNG`, so it also limits what a restricted stack sends into a managed subnet. |
 | `CLDR-ALLOW-NAT` | nat, `PREROUTING` first | Redirects proxy traffic from a restricted stack to another node to this node's own proxy, so the proxy can tell the stack apart by source address. |
 | `CLDR-NET` | filter, `INPUT` before `CLDR-IN` | [Network access](/docs/features/networking#network-access): drops traffic from a network with an `access` list to this node's own address on a network it may not reach. Replies, loopback and `web.port` are exempt. Removed when nothing is restricted. |

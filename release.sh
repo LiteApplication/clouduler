@@ -55,11 +55,11 @@ if [ "$CHECK_LEGACY" = 1 ]; then
             exit 0
         fi
     fi
-    if ! python3 -I scripts/check-legacy-cleanup.py "$LAST_TAG"; then
+    if ! python3 -I scripts/check-legacy-cleanup.py "$LAST_TAG" ${VERSION:+"$VERSION"}; then
         echo "Legacy cleanup code changed since $LAST_TAG; a new minor/major release would be refused." >&2
         exit 1
     fi
-    echo "No legacy cleanup code changed since $LAST_TAG."
+    echo "No legacy cleanup code blocks a new minor/major since $LAST_TAG."
     exit 0
 fi
 
@@ -157,9 +157,9 @@ if [ "$LAST_MAJOR" = "$NEW_MAJOR" ] && [ "$LAST_MINOR" = "$NEW_MINOR" ]; then PA
 
 # A cleanup of old state only protects clusters that ran it in the last patch of
 # the previous minor (see crates/cl-config/src/legacy.rs). A new minor or major
-# must not add or change code inside the guards since that release.
+# must not add or change code inside a guard that is already off in it.
 if [ "$PATCH_RELEASE" = 0 ]; then
-    if ! LEGACY_OUT="$(python3 -I scripts/check-legacy-cleanup.py "$LAST_TAG" 2>&1)"; then
+    if ! LEGACY_OUT="$(python3 -I scripts/check-legacy-cleanup.py "$LAST_TAG" "$VERSION" 2>&1)"; then
         echo "error: v${VERSION} is a new minor/major over $LAST_TAG but legacy cleanup code changed since it." >&2
         echo "$LEGACY_OUT" >&2
         echo "Release those changes in a patch of $LAST_TAG's minor first, then cut the new minor." >&2

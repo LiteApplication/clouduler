@@ -61,7 +61,7 @@ sudo clouduler init --yes --join 192.168.1.10 --token-file /run/clouduler.token 
 | `--force` | off | Overwrite an existing `cluster.yaml`. Without it: `PATH already exists. This machine looks set up already; pass --force to start over`. |
 | `--node NAME` | hostname | This node's name in the config. |
 | `--role manager\|worker` | new cluster: manager. Join: asked, default worker | |
-| `--ip IP` | detected from the routing table | This node's address on the internal network. |
+| `--ip IP` | detected from the routing table | This node's address on the cluster network. |
 | `--rpc-port PORT` | `7373` | Node-to-node RPC port. |
 | `--drive NAME=PATH` | none | Repeatable. A drive this node implements, with its local absolute path. |
 | `--drive-mode replicated\|served` | `replicated` | For drives declared for the first time (new cluster only). |
@@ -71,7 +71,7 @@ sudo clouduler init --yes --join 192.168.1.10 --token-file /run/clouduler.token 
 | `--key-file PATH` | none | Copy of the cluster key to install instead of fetching it. Joining only. |
 | `--tls-fingerprint SHA256` | none | Expected certificate fingerprint of the joined node. Without it, an interactive join prints the fingerprint and asks for confirmation before the API key is sent, then pins it; with `--yes` it is required. Get it from the UI's Add node sheet or `GET /api/tls-fingerprint`. |
 | `--cluster-name NAME` | `home` (suggested) | New cluster only. |
-| `--subnet CIDR` | `10.10.0.0/24` (suggested) | New cluster only. The internal network. |
+| `--subnet CIDR` | `10.10.0.0/24` (suggested) | New cluster only. The subnet of the cluster network, a private network named `cluster` that `init` creates. |
 | `--internal-domain DOMAIN` | blank | New cluster only. |
 | `--web-address HOST` | `cloud` with `--internal-domain`, else `cloud.example.com` | New cluster only. Set it on real installs. |
 | `--web-port PORT` | `8443` | New cluster only. |
@@ -91,7 +91,7 @@ sudo clouduler init --yes --join 192.168.1.10 --token-file /run/clouduler.token 
 ```text
 cluster homelab
   3 nodes, 3 managers, quorum 2
-  network internal (subnet) 192.168.1.0/24 example.com
+  network cluster (private) 192.168.1.0/24 example.com
   web https://cloud.example.com:8443
 ```
 

@@ -84,7 +84,7 @@ export function usePlacementContext(): PlacementContext {
                     !net.managed &&
                     Object.values(config?.nodes ?? {}).some((node) => {
                       const addr = node.network[name];
-                      return !!addr && typeof addr === 'object' && 'open_ports' in addr && addr.open_ports.length > 0;
+                      return !!addr && typeof addr === 'object' && 'open_ports' in addr && (addr.open_ports.length > 0 || !!addr.open_all);
                     })),
               )
               .map(([name]) => name),

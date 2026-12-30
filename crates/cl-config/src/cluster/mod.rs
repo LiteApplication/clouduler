@@ -82,6 +82,10 @@ pub struct ClusterConfig {
 #[serde(deny_unknown_fields)]
 pub struct ClusterMeta {
     pub name: String,
+    /// The private, not managed network that carries cluster traffic: raft,
+    /// drive sync and the container overlay. Every node has an address on it.
+    #[serde(default)]
+    pub network: String,
 }
 
 impl ClusterConfig {
@@ -123,13 +127,86 @@ impl ClusterConfig {
         Ok(cfg)
     }
 
+    /// Whether applying `next` over this config moves cluster traffic: another
+    /// network is selected and some node's address changes with it. A rename of the
+    /// cluster network keeps the addresses and does not count.
+    pub fn moves_cluster_network(&self, next: &ClusterConfig) -> bool {
+        self.cluster.network != next.cluster.network
+            && next.nodes.iter().any(|(name, node)| {
+                self.nodes
+                    .get(name)
+                    .is_some_and(|old| self.rpc_addr(old) != next.rpc_addr(node))
+            })
+    }
+
     pub fn parse(raw: &str) -> Result<Self> {
-        let cfg: ClusterConfig =
-            serde_yaml::from_str(raw).map_err(|source| ConfigError::Parse {
-                path: PathBuf::from("<config>"),
-                source,
-            })?;
+        let parse_error = |source| ConfigError::Parse {
+            path: PathBuf::from("<config>"),
+            source,
+        };
+        let doc: serde_yaml::Value = serde_yaml::from_str(raw).map_err(parse_error)?;
+        let current = upgraded(doc.clone());
+        // Only a rewritten document is decoded from the tree, so errors keep their line numbers.
+        let cfg: ClusterConfig = if current == doc {
+            serde_yaml::from_str(raw)
+        } else {
+            serde_yaml::from_value(current)
+        }
+        .map_err(parse_error)?;
         cfg.validate()?;
         Ok(cfg)
+    }
+}
+
+/// Deserializes a config that did not go through [`ClusterConfig::parse`] (an API
+/// body), upgrading the form an earlier release wrote. Does not validate.
+pub fn deserialize_cluster_config<'de, D>(
+    deserializer: D,
+) -> std::result::Result<ClusterConfig, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let doc = serde_yaml::Value::deserialize(deserializer)?;
+    serde_yaml::from_value(upgraded(doc)).map_err(serde::de::Error::custom)
+}
+
+/// Whether `raw` is in a form an earlier release wrote and this build rewrites on reading.
+pub fn needs_upgrade(raw: &str) -> bool {
+    serde_yaml::from_str::<serde_yaml::Value>(raw).is_ok_and(|doc| upgraded(doc.clone()) != doc)
+}
+
+/// The config document with what earlier releases wrote rewritten to today's form.
+fn upgraded(mut doc: serde_yaml::Value) -> serde_yaml::Value {
+    crate::legacy_cleanup!(through = "0.33", {
+        upgrade_internal_network(&mut doc);
+    });
+    doc
+}
+
+/// Up to 0.32 the cluster network had its own `type: internal`. Turns it into a
+/// private network named by `cluster.network`. With several of them none is
+/// named, so validation asks for the choice.
+fn upgrade_internal_network(doc: &mut serde_yaml::Value) {
+    use serde_yaml::Value;
+
+    let Some(networks) = doc.get_mut("networks").and_then(Value::as_mapping_mut) else {
+        return;
+    };
+    let mut upgraded = Vec::new();
+    for (name, network) in networks.iter_mut() {
+        if let Some(kind) = network.get_mut("type") {
+            if kind.as_str() == Some("internal") {
+                *kind = "private".into();
+                upgraded.push(name.clone());
+            }
+        }
+    }
+    let [name] = upgraded.as_slice() else {
+        return;
+    };
+    if let Some(cluster) = doc.get_mut("cluster").and_then(Value::as_mapping_mut) {
+        if !cluster.contains_key("network") {
+            cluster.insert("network".into(), name.clone());
+        }
     }
 }

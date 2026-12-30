@@ -46,11 +46,11 @@ const clusterConfig: ClusterConfig = {
   backup: null,
   dns: null,
   mcp: { enabled: true },
-  cluster: { name: 'test' },
+  cluster: { name: 'test', network: 'internal' },
   data_dir: '/var/lib/clouduler',
   drives: { fast: { sync_interval: '5m', mode: 'replicated', served_by: [] } },
   failover: { fence_timeout: '15s', node_timeout: '30s', probe_interval: '5s', stop_grace: '30s', shutdown_push_timeout: '15m', move_crash_looping: false },
-  networks: { internal: { type: 'internal', subnet: '10.10.0.0/24', domain: null } },
+  networks: { internal: { type: 'private', subnet: '10.10.0.0/24', domain: null } },
   nodes: {
     n1: {
       id: '3b0f6c4a-3d3f-4a8e-9b8b-2c1e6a2a9f01',

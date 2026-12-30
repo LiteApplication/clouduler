@@ -137,7 +137,7 @@ What each flag is for:
 | Flag | Why |
 |---|---|
 | `--yes` | Take the default for every question instead of asking. |
-| `--subnet` | The **internal** network. Every node's address must be inside it, and cluster traffic runs over it, so use a LAN you trust. |
+| `--subnet` | The subnet of the **cluster** network: a private network named `cluster` that `init` creates and sets as `cluster.network`. Every node's address must be inside it, and cluster traffic runs over it, so use a LAN you trust. |
 | `--internal-domain` | The domain under which the web UI and LAN-only apps get names. It is not published to public DNS. |
 | `--web-address cloud` | The UI hostname. With the domain above it becomes <code>cloud.<Var plain name="domain" fallback="lan.example.com" /></code>. |
 | `--ip`, `--node` | This machine's address and name. Both are detected if omitted, but being explicit avoids surprises. |
@@ -248,25 +248,25 @@ This is the stack. Read it once; the next page, [Stacks](/docs/features/stacks),
 
 ```yaml title="vaultwarden.yaml"
 networks:
-  internal: {}
+  cluster: {}
 
 services:
   vaultwarden:
     image: vaultwarden/server:latest
     restart: unless-stopped
-    networks: [internal]
+    networks: [cluster]
     volumes:
       - fast/vaultwarden:/data
     x-clouduler:
       proxy:
         - host: vault
-          network: internal
+          network: cluster
           port: 80
 ```
 
-- `networks: internal` attaches the container to the LAN-only network that `init` created.
+- `networks: cluster` attaches the container to the LAN-only network that `init` created.
 - `fast/vaultwarden:/data` means "the volume `vaultwarden` on drive `fast`, mounted at `/data`". That is the folder you created in step 1.
-- The `proxy` route says "publish container port 80 as `vault` on the internal network". The name gets the network's domain appended, so it becomes <code>vault.<Var plain name="domain" fallback="lan.example.com" /></code>.
+- The `proxy` route says "publish container port 80 as `vault` on the cluster network". The name gets the network's domain appended, so it becomes <code>vault.<Var plain name="domain" fallback="lan.example.com" /></code>.
 
 <UiCli>
 <UiCli.Ui>
@@ -336,7 +336,7 @@ If you leave **ACME directory URL** empty, Clouduler uses Let's Encrypt producti
 
 Settings apply at once. A wrong networking value can lock you out of the dashboard, so keep a copy of the previous values. See [Live config](/docs/features/live-config).
 
-Then point the stack at the new network. In the Deploy page for `vaultwarden` (or in the file) change `internal` to `wan` in both places:
+Then point the stack at the new network. In the Deploy page for `vaultwarden` (or in the file) change `cluster` to `wan` in both places:
 
 ```yaml title="vaultwarden.yaml (changed lines)"
 networks:
@@ -394,7 +394,7 @@ Clouduler then looks for a newer release every day and shows it on the **Updates
 
 - One binary, one command (`init`), and a node is a cluster.
 - A **stack** is a YAML file. You deploy it from the UI or `clouduler stack deploy`.
-- A **network** decides who can reach an app and under which domain: `internal` for the LAN, a public network for the internet.
+- A **network** decides who can reach an app and under which domain: `cluster` for the LAN, a public network for the internet.
 - A **drive** is where volumes live, and Clouduler is the thing that decides where and how they are copied.
 - The cluster key and the first API key are the two things you must keep.
 

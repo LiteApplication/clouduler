@@ -19,7 +19,8 @@ function nullable<T>(v: T | null | undefined): T | null {
 function normalizeAddress(addr: NodeAddress): NodeAddress {
   if (addr === null || typeof addr === 'string') return addr;
   if ('ip' in addr) {
-    return { ip: addr.ip, open_ports: addr.open_ports ?? [] };
+    // `open_all` only when set, as the server does: turning it off drops the key.
+    return { ip: addr.ip, open_ports: addr.open_ports ?? [], ...(addr.open_all ? { open_all: true } : {}) };
   }
   if ('interface' in addr) {
     return { interface: addr.interface, open_ports: addr.open_ports ?? [], open_all: !!addr.open_all };

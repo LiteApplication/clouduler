@@ -1,13 +1,13 @@
 import { AdvancedSettings } from '../../../components/AdvancedSettings';
 import { useState } from 'react';
-import type { ClusterConfig, InterfaceAddress, NetworkConfig, NodeAddress, NodeConfig, PublicAddress } from '../../../api/types';
+import type { ClusterConfig, InterfaceAddress, NetworkConfig, NodeAddress, NodeConfig, OpenPort, PublicAddress } from '../../../api/types';
 import { Disclosure, Tag } from '../../../ds';
 import { Icon } from '../../../components/Icon';
 import { CheckboxField, DurationField, IpField, KeyValueList, PortField, SelectField, TextField } from '../../../components/FormFields';
 import { isManaged, managedNodeAddressError, nodeAddressOn } from '../../../lib/managedNetwork';
 import { OpenPortsEditor, EgressInterfaceField, WireguardAddressField } from './NetworkFields';
 
-const NET_KIND_LABEL: Record<string, string> = { internal: 'internal', public: 'public', egress: 'egress', wireguard: 'wireguard', private: 'private' };
+const NET_KIND_LABEL: Record<string, string> = { public: 'public', egress: 'egress', wireguard: 'wireguard', private: 'private' };
 
 function netKind(net: NetworkConfig): string {
   return isManaged(net) ? 'managed' : (NET_KIND_LABEL[net.type] ?? net.type);
@@ -55,6 +55,7 @@ export function NodeCard({
 }) {
   const drivePairs: [string, string][] = Object.entries(node.drives);
   const fullDraft = (cluster ?? { networks, nodes: { [name]: node } }) as ClusterConfig;
+  const clusterNetwork = cluster?.cluster?.network;
 
   const setAddress = (netName: string, addr: NodeAddress | null) => {
     const nextNetwork = { ...node.network };
@@ -63,8 +64,8 @@ export function NodeCard({
     onChange({ network: nextNetwork });
   };
 
-  // Internal is mandatory for every node, so it's always shown. Every other
-  // kind is opt-in per node: only render its editor once explicitly added,
+  // The cluster network is mandatory for every node, so it's always shown.
+  // Every other network is opt-in per node: only render its editor once explicitly added,
   // and offer the rest through "Add network" below.
   const networkEntries = Object.entries(networks);
   // A wireguard network has no value to write into the draft until its
@@ -74,7 +75,7 @@ export function NodeCard({
   const [pendingWireguard, setPendingWireguard] = useState<string[]>([]);
   const joinableNetworks = networkEntries.filter(
     ([netName, net]) =>
-      net.type !== 'internal' &&
+      netName !== clusterNetwork &&
       net.type !== 'nat' &&
       net.type !== 'container' &&
       !(netName in node.network) &&
@@ -100,11 +101,11 @@ export function NodeCard({
     onChange({ network: { ...node.network, [netName]: value } });
   };
 
-  // Networks this node has an editor for: internal always, wireguard once
+  // Networks this node has an editor for: the cluster one always, wireguard once
   // added or pending, every other addressable kind only when listed.
   const shownNetworks = networkEntries.filter(([netName, net]) => {
     if (net.type === 'nat' || net.type === 'container') return false;
-    if (net.type === 'internal') return true;
+    if (netName === clusterNetwork) return true;
     return netName in node.network || (net.type === 'wireguard' && pendingWireguard.includes(netName));
   });
   const [openNets, setOpenNets] = useState<string[]>([]);
@@ -114,7 +115,7 @@ export function NodeCard({
       if (net.type === 'nat' || net.type === 'container') {
         // Not addressable per node: nothing to render here at all.
         return null;
-      } else if (net.type === 'internal') {
+      } else if (netName === clusterNetwork) {
         // always shown, falls through below
       } else if (net.type === 'wireguard') {
         if (!(netName in node.network) && !pendingWireguard.includes(netName)) return null;
@@ -233,11 +234,17 @@ export function NodeCard({
         );
       }
       const ip = typeof addr === 'string' ? addr : addr && 'ip' in addr ? addr.ip : '';
-      const privatePorts = addr && typeof addr === 'object' && 'ip' in addr ? addr.open_ports : [];
+      const block = addr && typeof addr === 'object' && 'ip' in addr ? addr : null;
+      const privatePorts = block?.open_ports ?? [];
+      const openAll = !!block?.open_all;
+      // A bare IP string unless ports are listed or every port is open.
+      const privateAddr = (ip: string, ports: OpenPort[], all: boolean): NodeAddress =>
+        all ? { ip, open_ports: ports, open_all: true } : ports.length > 0 ? { ip, open_ports: ports } : ip;
+      const isCluster = netName === clusterNetwork;
       // A private network can be listed with no address: the node routes into
       // it for access but hosts no containers there (serialized as null).
       const managedNet = isManaged(net);
-      const accessOnly = net.type === 'private' && !managedNet && addr === null;
+      const accessOnly = net.type === 'private' && !managedNet && !isCluster && addr === null;
       const autoAddr = managedNet && addr === null ? nodeAddressOn(fullDraft, name, netName) : null;
       return (
         <div key={netName} className="flex-row" style={{ gap: 8, alignItems: 'flex-end' }}>
@@ -252,7 +259,7 @@ export function NodeCard({
                 disabled={disabled}
               />
             )}
-            {net.type === 'private' && !managedNet && (
+            {net.type === 'private' && !managedNet && !isCluster && (
               <CheckboxField
                 id={`node-${name}-${netName}-access-only`}
                 label="Access only (no address)"
@@ -267,21 +274,26 @@ export function NodeCard({
               label={`Address on ${netName}`}
               configKey={`nodes.${name}.network.${netName}`}
               value={ip}
-              onChange={(v) =>
-                setAddress(netName, !v ? (managedNet ? '' : null) : privatePorts.length > 0 ? { ip: v, open_ports: privatePorts } : v)
-              }
+              onChange={(v) => {
+                const next = privateAddr(v, privatePorts, openAll);
+                // Clearing a bare address takes the network off the node,
+                // except where the entry has to stay.
+                setAddress(netName, next === '' && !managedNet && !isCluster ? null : next);
+              }}
               disabled={disabled}
             />}
             {net.type === 'private' && !managedNet && !accessOnly && (
               <OpenPortsEditor
                 idPrefix={`node-${name}-${netName}`}
                 ports={privatePorts}
-                onChange={(open_ports) => setAddress(netName, open_ports.length > 0 && ip ? { ip, open_ports } : ip)}
+                onChange={(open_ports) => setAddress(netName, privateAddr(ip, open_ports, openAll))}
+                openAll={openAll}
+                onOpenAllChange={(all) => setAddress(netName, privateAddr(ip, privatePorts, all))}
                 disabled={disabled || !ip}
               />
             )}
           </div>
-          {!disabled && net.type !== 'internal' && (
+          {!disabled && !isCluster && (
             <button
               className="ghost"
               onClick={() => setAddress(netName, null)}
@@ -355,10 +367,11 @@ export function NodeCard({
             title={
               <>
                 <strong>{netName}</strong> <Tag>{netKind(net)}</Tag>
+                {netName === clusterNetwork && <Tag>cluster</Tag>}
                 {addrErr && <Tag tone="danger">invalid address</Tag>}
               </>
             }
-            summary={[sum.address, sum.ports].filter(Boolean).join(' · ') || (net.type === 'internal' ? 'address required' : 'not configured')}
+            summary={[sum.address, sum.ports].filter(Boolean).join(' · ') || (netName === clusterNetwork ? 'address required' : 'not configured')}
             open={pendingWg || openNets.includes(netName)}
             onOpenChange={(o) => setOpenNets((prev) => (o ? [...prev, netName] : prev.filter((n) => n !== netName)))}
           >

@@ -1274,10 +1274,10 @@ impl Scheduler {
                 continue;
             }
 
-            // Internal-network node addresses where the proxy answers; only member services get them
+            // Cluster network node addresses where the proxy answers; only member services get them
             // kept off the egress default route.
             let on_internal = live
-                .internal_network()
+                .cluster_network()
                 .is_some_and(|(internal, _)| service.networks.contains(internal));
             if on_internal {
                 placement.proxy_addresses = live
@@ -1765,7 +1765,7 @@ pub fn overlay_name(stack: &str, network: &str) -> String {
     format!("{stack}_{network}")
 }
 
-/// The one declared network a stack gets a VXLAN overlay for: an internal or private network
+/// The one declared network a stack gets a VXLAN overlay for: a private network
 /// if declared (its domain is what containers resolve on), else a public network (needed
 /// cross-node for the proxy; isolated per stack). A stack with only egress or wireguard
 /// networks needs none and must not wait for an address on one.
@@ -2347,9 +2347,9 @@ services:
 "#;
 
     const CLUSTER: &str = r#"
-cluster: { name: home }
+cluster: { name: home, network: tailscale }
 networks:
-  tailscale: { type: internal, subnet: 10.10.0.0/24, domain: int.example.com }
+  tailscale: { type: private, subnet: 10.10.0.0/24, domain: int.example.com }
   wan:       { type: egress }
   public:    { type: public, domain: example.com }
 nodes:
@@ -2389,7 +2389,7 @@ web: { address: cloud, network: tailscale }
         assert_eq!(overlay_network_name(&public_only, &cfg), Some("public"));
     }
 
-    /// A stack declaring both keeps the internal/private network (its domain is what containers
+    /// A stack declaring both keeps the private network (its domain is what containers
     /// resolve on); a public network is only a fallback.
     #[test]
     fn an_internal_network_is_preferred_over_a_public_one() {
@@ -2692,9 +2692,9 @@ services:
     #[test]
     fn a_served_volumes_primary_is_the_active_server_not_the_assignment() {
         const SERVED_CLUSTER: &str = r#"
-cluster: { name: home }
+cluster: { name: home, network: tailscale }
 networks:
-  tailscale: { type: internal, subnet: 10.10.0.0/24, domain: int.example.com }
+  tailscale: { type: private, subnet: 10.10.0.0/24, domain: int.example.com }
 drives:
   fast: { mode: served, served_by: [n2, n3] }
 nodes:

@@ -49,7 +49,7 @@ An **API key** also works on `/mcp` and always counts as an admin grant (there i
 
 Pick the address your dashboard uses, not an IP, and make sure it has a real certificate. A node serves a self-signed certificate until ACME issues one, and clients that verify TLS will refuse it.
 
-If the dashboard route lives on a private or internal network, the proxy answers `403 "this route is only reachable from its own network"` to peers outside that subnet. Use a public network for the web route, or connect from inside the network. See [Proxy and TLS](/docs/features/proxy-and-tls).
+If the dashboard route lives on a private network, the proxy answers `403 "this route is only reachable from its own network"` to peers outside that subnet. Use a public network for the web route, or connect from inside the network. See [Proxy and TLS](/docs/features/proxy-and-tls).
 
 <UiCli>
 <UiCli.Ui>

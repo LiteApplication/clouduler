@@ -31,7 +31,7 @@ ui the day the pipeline is retired.
 
 Until ACME has issued a real certificate the cluster serves a self signed one,
 and `curl -k` skips the check entirely. That is fine on a private runner on the
-internal network and not fine over the internet. Once a real certificate is
+cluster network and not fine over the internet. Once a real certificate is
 issued, drop the `-k` and let the chain be verified: `CLOUDULER_INSECURE=0`
 in the scripts here.
 

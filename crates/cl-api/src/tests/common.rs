@@ -106,11 +106,12 @@ pub(crate) async fn harness() -> Harness {
     let cluster_config = ClusterConfig {
         cluster: ClusterMeta {
             name: "test".into(),
+            network: "internal".into(),
         },
         networks: BTreeMap::from([(
             "internal".to_string(),
             Network {
-                kind: NetworkKind::Internal,
+                kind: NetworkKind::Private,
                 subnet: None,
                 subnets: Vec::new(),
                 domain: None,

@@ -18,11 +18,11 @@ Immich is a self-hosted photo and video library. This stack runs PostgreSQL with
 
 ## Prerequisites
 
-**Cluster.** Networks `tailscale` (internal, domain `home.example.com`), `public` (domain `example.com`) and `wan` (egress). Drives `fast` (database and model cache) and `bulk` (the photo library). See the [cluster prerequisites](/docs/examples#cluster-prerequisites).
+**Cluster.** Networks `tailscale` (the cluster network, domain `home.example.com`), `public` (domain `example.com`) and `wan` (egress). Drives `fast` (database and model cache) and `bulk` (the photo library). See the [cluster prerequisites](/docs/examples#cluster-prerequisites).
 
 **DNS.**
 
-- `immich.home.example.com`: the app. It sits under the internal domain, so your own devices must resolve it to a node's tailnet address. It is not published to a public zone.
+- `immich.home.example.com`: the app. It sits under the cluster network's domain, so your own devices must resolve it to a node's tailnet address. It is not published to a public zone.
 - `immich-share.example.com`: public share links, on the `public` network.
 
 **Secrets.**

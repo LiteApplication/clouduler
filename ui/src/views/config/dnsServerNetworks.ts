@@ -7,13 +7,13 @@ type Networks = Record<string, NetworkConfig>;
 
 /** Kinds that can listen for DNS at all. */
 export function canServeDns(net: NetworkConfig): boolean {
-  return net.type === 'internal' || net.type === 'private' || net.type === 'public' || net.type === 'container';
+  return net.type === 'private' || net.type === 'public' || net.type === 'container';
 }
 
-/** Served when the list is empty: internal, private, and container networks with `proxy: true`. */
+/** Served when the list is empty: private networks, and container networks with `proxy: true`. */
 export function defaultDnsNetworks(networks: Networks): string[] {
   return Object.entries(networks)
-    .filter(([, n]) => n.type === 'internal' || n.type === 'private' || (n.type === 'container' && n.container?.proxy === true))
+    .filter(([, n]) => n.type === 'private' || (n.type === 'container' && n.container?.proxy === true))
     .map(([name]) => name)
     .sort();
 }

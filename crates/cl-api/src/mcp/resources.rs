@@ -19,7 +19,7 @@ pub const DOCS: &[Doc] = &[
     Doc {
         uri: "clouduler://docs/networking",
         name: "docs/networking.md",
-        description: "Internal, private and public networks, and how services reach each other and the outside.",
+        description: "Private and public networks, the cluster network, and how services reach each other and the outside.",
         mime: "text/markdown",
         text: include_str!("../../mcp-docs/networking.md"),
     },

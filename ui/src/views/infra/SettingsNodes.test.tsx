@@ -27,7 +27,8 @@ const node = (ip: string) => ({
 });
 
 const draft = {
-  networks: { internal: { type: 'internal', subnet: '10.10.0.0/24', domain: null }, wan: { type: 'public' } },
+  cluster: { name: 'home', network: 'internal' },
+  networks: { internal: { type: 'private', subnet: '10.10.0.0/24', domain: null }, wan: { type: 'public' } },
   drives: { fast: { sync_interval: '5m', mode: 'replicated', served_by: [] } },
   nodes: { n1: node('10.10.0.1'), n2: node('10.10.0.2') },
 } as unknown as ClusterConfig;
@@ -87,6 +88,21 @@ describe('SettingsNodes', () => {
     expect((setDraft.mock.calls[0][0] as ClusterConfig).nodes.n1.proxy_retry_duration).toBe('40s');
     fireEvent.change(screen.getByLabelText('Pause between proxy retries'), { target: { value: '1s' } });
     expect((setDraft.mock.calls[1][0] as ClusterConfig).nodes.n1.proxy_retry_delay).toBe('1s');
+  });
+
+  it('requires an address on the cluster network and keeps it on the node', () => {
+    renderAt('/settings/nodes/n1');
+    fireEvent.click(screen.getByRole('button', { name: /^internal/ }));
+    expect(screen.getByLabelText('Address on internal')).toHaveValue('10.10.0.1');
+    expect(screen.queryByRole('switch', { name: 'Access only (no address)' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'remove internal from n1' })).not.toBeInTheDocument();
+  });
+
+  it('opens every port on a private address without losing the IP', () => {
+    const setDraft = renderAt('/settings/nodes/n1');
+    fireEvent.click(screen.getByRole('button', { name: /^internal/ }));
+    fireEvent.click(screen.getByRole('switch', { name: 'All ports open' }));
+    expect((setDraft.mock.calls[0][0] as ClusterConfig).nodes.n1.network.internal).toEqual({ ip: '10.10.0.1', open_ports: [], open_all: true });
   });
 
   it('writes edits into the draft', () => {

@@ -13,7 +13,7 @@ let latest: ClusterConfig;
 function Harness() {
   const [draft, setDraft] = useState({
     networks: {
-      internal: { type: 'internal', subnet: null, domain: 'home.example' },
+      internal: { type: 'private', subnet: null, domain: 'home.example' },
       bare: { type: 'private', subnet: null, domain: null },
     },
     proxy: { enabled: true },

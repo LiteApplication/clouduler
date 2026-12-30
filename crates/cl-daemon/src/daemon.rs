@@ -126,7 +126,7 @@ pub async fn run(
 
     let rpc_addr = cfg
         .rpc_addr(node)
-        .context("node has no address on the internal network")?;
+        .context("node has no address on the cluster network")?;
 
     info!(
         cluster = %cfg.cluster.name,
@@ -1648,6 +1648,13 @@ async fn watch_leadership(
                 warn!(error = %e, "could not publish the cluster config");
             }
 
+            // Up to 0.32 the cluster network had its own `type: internal`.
+            cl_config::legacy_cleanup!(through = "0.33", {
+                if let Err(e) = store_upgraded_config(&cluster).await {
+                    warn!(error = %e, "could not store the upgraded cluster config");
+                }
+            });
+
             let current = live_config(&*cluster.snapshot().await, &cfg);
             if let Err(e) = seed_roster(&current, &cluster).await {
                 warn!(error = %e, "could not publish the node roster");
@@ -1809,6 +1816,41 @@ async fn seed_config(config_path: &Path, cluster: &ClusterNode) -> Result<()> {
         None => info!("published the cluster config"),
     }
     Ok(())
+}
+
+/// Rewrite a replicated config still in an earlier release's form, which the next minor no
+/// longer reads. Waits until every node runs this release: an older one cannot read the new
+/// form.
+async fn store_upgraded_config(cluster: &ClusterNode) -> Result<()> {
+    let state = cluster.snapshot().await;
+    let Some(entry) = &state.cluster_config else {
+        return Ok(());
+    };
+    if !cl_config::needs_upgrade(&entry.yaml) {
+        return Ok(());
+    }
+    let cfg = ClusterConfig::parse(&entry.yaml)?;
+    let version = cl_config::version();
+    let all_current = cfg
+        .nodes
+        .keys()
+        .all(|name| state.nodes.get(name).is_some_and(|n| n.version == version));
+    if !all_current {
+        return Ok(());
+    }
+    let response = cluster
+        .submit(Request::PutClusterConfig {
+            yaml: serde_yaml::to_string(&cfg)?,
+            expect_generation: entry.generation,
+        })
+        .await?;
+    match response.error {
+        Some(error) => anyhow::bail!("{error}"),
+        None => {
+            info!("stored the cluster config in its upgraded form");
+            Ok(())
+        }
+    }
 }
 
 /// Publish every configured node into the replicated roster, and attach the

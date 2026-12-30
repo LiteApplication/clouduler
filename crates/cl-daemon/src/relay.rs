@@ -146,9 +146,9 @@ mod tests {
     fn cfg(subnet: &str, ip: &str) -> ClusterConfig {
         ClusterConfig::parse(&format!(
             r#"
-cluster: {{ name: home }}
+cluster: {{ name: home, network: internal }}
 networks:
-  internal: {{ type: internal, subnet: {subnet}, domain: int.example.com }}
+  internal: {{ type: private, subnet: {subnet}, domain: int.example.com }}
 nodes:
   n1:
     id: 3b0f6c4a-3d3f-4a8e-9b8b-2c1e6a2a9f01

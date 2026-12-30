@@ -87,7 +87,7 @@ pub fn start(
                     warn!(
                         instance = %job.instance,
                         target = %job.target_node,
-                        "cannot migrate: the target has no address on the internal network",
+                        "cannot migrate: the target has no address on the cluster network",
                     );
                     transfer_gate.leave(&job.instance);
                     running.lock().await.remove(&job.instance);
