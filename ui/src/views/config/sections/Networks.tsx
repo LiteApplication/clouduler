@@ -4,7 +4,7 @@ import type { ClusterConfig, NetworkConfig, NetworkKind } from '../../../api/typ
 import { canServeDns, isLastServed, isServingDns, removeDnsNetwork, renameDnsNetwork, toggleDnsNetwork } from '../dnsServerNetworks';
 import { BottomSheet } from '../../../ds';
 import { NetworkGraph } from '../NetworkGraph';
-import { canHaveAccess, canHaveShortcut, shortcutOn, validTargets, withShortcut } from '../networkAccess';
+import { canHaveAccess, canHaveShortcut, shortcutApplies, shortcutOn, validTargets, withShortcut } from '../networkAccess';
 import { Icon } from '../../../components/Icon';
 import { CheckboxField, CidrField, CidrListField, SelectField, TextField } from '../../../components/FormFields';
 import { managedNetworkError } from '../../../lib/managedNetwork';
@@ -152,16 +152,21 @@ export function NetworksSection({ draft, setDraft, disabled, original }: Section
                 )}
               </div>
             )}
-            {canHaveShortcut(sheetNet.type) && (
+            {canHaveShortcut(sheetNet) && (
               <div className="net-access">
                 <h4>DNS shortcut per target</h4>
                 {validTargets(draft.networks, sheetName)
-                  .filter((t) => draft.networks[t].type !== 'container')
+                  .filter((t) => draft.networks[t].type !== 'container' && shortcutApplies(draft.networks, sheetName, t))
                   .map((t) => (
                     <CheckboxField
                       key={t}
                       id={`net-${sheetName}-shortcut-${t}`}
                       label={`Shortcut to ${t}`}
+                      help={
+                        sheetNet.type === 'container'
+                          ? `On: the cluster DNS answers the router side with a node address for routes on ${t}, so it reaches the proxy directly. Off: with the route's own address.`
+                          : undefined
+                      }
                       value={shortcutOn(draft.networks, sheetName, t)}
                       onChange={(v) => setShortcut(sheetName, t, v)}
                       configKey={`networks.${sheetName}.shortcut`}

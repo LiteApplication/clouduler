@@ -475,8 +475,11 @@ fn answers_for(
             // is sent to the node's address on a network the router may
             // reach; the proxy gate lets it in by the segment address its
             // connection is DNATed to. Without such an address, the segment
-            // address itself.
-            if let (Some(_), true) = (container, entry.private_shortcut) {
+            // address itself. A route on the container network itself is only
+            // reachable this way, so the per link setting does not apply to it.
+            let via_node = entry.private_shortcut
+                && (entry.network == client_net || entry.shortcut_for(cfg, client_net));
+            if container.is_some() && via_node {
                 let own = cfg.access_of(client_net).iter().find_map(|net| {
                     // A node's address on a managed network is only reachable
                     // through that node, so it is never handed out.
@@ -1136,6 +1139,51 @@ mod tests {
                     ViewAnswer::Aaaa("2001:db8::5".parse().unwrap())
                 ][..]
             )
+        );
+    }
+
+    /// `shortcut: { wan: false }` on a container network gives its peers the
+    /// route's own address for routes on `wan`, and nothing else changes.
+    #[test]
+    fn a_per_link_shortcut_setting_applies_to_a_container_network() {
+        let (mut cfg, alloc) = tailnet();
+        let rows = hosts(&[
+            ("blog", "wan", &["n1"]),
+            ("nas", "lan", &["n1"]),
+            ("app.ts.example.com", "tailnet", &["n1"]),
+        ]);
+        let before = views_for(&cfg, &alloc, &rows, &BTreeSet::new(), None);
+        let shortcut = &mut cfg.networks.get_mut("tailnet").unwrap().shortcut;
+        shortcut.insert("wan".into(), false);
+        shortcut.insert("tailnet".into(), false);
+        let views = views_for(&cfg, &alloc, &rows, &BTreeSet::new(), None);
+        let public = [
+            a([203, 0, 113, 5]),
+            ViewAnswer::Aaaa("2001:db8::5".parse().unwrap()),
+        ];
+        assert_eq!(
+            answer(&views, "tailnet", "blog.example.com"),
+            Some(&public[..])
+        );
+        for name in ["nas.lan.example.com", "app.ts.example.com"] {
+            assert_eq!(
+                answer(&views, "tailnet", name),
+                answer(&before, "tailnet", name)
+            );
+        }
+        // Another client network's answer is its own setting.
+        assert_eq!(
+            answer(&views, "lan", "blog.example.com"),
+            answer(&before, "lan", "blog.example.com")
+        );
+
+        // With no network to take a node address from, the shortcut is the
+        // segment address: turning it off replaces that too.
+        cfg.networks.get_mut("tailnet").unwrap().access = Some(vec![]);
+        let views = views_for(&cfg, &alloc, &rows, &BTreeSet::new(), None);
+        assert_eq!(
+            answer(&views, "tailnet", "blog.example.com"),
+            Some(&public[..])
         );
     }
 

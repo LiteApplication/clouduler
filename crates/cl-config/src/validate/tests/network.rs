@@ -46,7 +46,7 @@ fn wireguard_network_takes_a_bare_interface_name() {
 }
 
 #[test]
-fn shortcut_is_a_per_link_map_on_subnetted_networks() {
+fn shortcut_is_a_per_link_map_on_networks_with_clients() {
     let cfg = parse(&[(
         "lan:       { type: private,  subnet: 192.168.1.0/24, domain: lan.example.com }",
         "lan:       { type: private,  subnet: 192.168.1.0/24, domain: lan.example.com, shortcut: { wan: false } }",
@@ -73,9 +73,19 @@ fn shortcut_is_a_per_link_map_on_subnetted_networks() {
     .unwrap_err();
     assert!(
         err.to_string()
-            .contains("only allowed on internal and private"),
+            .contains("only allowed on internal, private and container"),
         "{err}"
     );
+
+    // A container network's router side is a client too, with or without
+    // `proxy` (without it the setting has no effect).
+    for proxy in [true, false] {
+        let ctn = format!(
+            "{WAN_ANCHOR}\n  ctn: {{ type: container, subnet: 100.64.0.0/10, shortcut: {{ wan: false }}, container: {{ stack: a, service: b, proxy: {proxy} }} }}"
+        );
+        let cfg = parse(&[(WAN_ANCHOR, &ctn)]).expect("valid");
+        assert_eq!(cfg.networks["ctn"].shortcut.get("wan"), Some(&false));
+    }
 }
 
 /// Two distinct names whose derived value (octet or table id) collides,

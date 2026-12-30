@@ -45,16 +45,27 @@ export function implicitPublicEdges(networks: Networks): [string, string][] {
   return out;
 }
 
-/** Only these kinds carry a per-target `shortcut` map (client DNS side). */
-export function canHaveShortcut(kind: NetworkKind): boolean {
-  return kind === 'internal' || kind === 'private';
+/** Whether `net` has client DNS clients, and so a per-target `shortcut` map. A
+ *  container network only has them when its router may reach the proxy. */
+export function canHaveShortcut(net: NetworkConfig): boolean {
+  if (net.type === 'container') return net.container?.proxy === true;
+  return net.type === 'internal' || net.type === 'private';
+}
+
+/** Whether the setting can change what clients on `from` are answered for
+ *  routes on `to`. A container network's clients never get the shortcut towards
+ *  a managed network, and it cannot be turned off towards a container one. */
+export function shortcutApplies(networks: Networks, from: string, to: string): boolean {
+  const net = networks[from];
+  if (!net || !canHaveShortcut(net)) return false;
+  const target = networks[to];
+  return net.type !== 'container' || (target?.type !== 'container' && target?.managed !== true);
 }
 
 /** Whether clients on `from` get the shortcut answer towards routes on `to` (default true). */
 export function shortcutOn(networks: Networks, from: string, to: string): boolean {
-  const net = networks[from];
-  if (!net || !canHaveShortcut(net.type)) return true;
-  return net.shortcut?.[to] !== false;
+  if (!shortcutApplies(networks, from, to)) return true;
+  return networks[from].shortcut?.[to] !== false;
 }
 
 /** The `shortcut` map after setting one link; `undefined` when it ends up empty. */

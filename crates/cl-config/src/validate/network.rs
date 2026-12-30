@@ -55,11 +55,11 @@ impl ClusterConfig {
             return Ok(());
         }
         let at = format!("networks.{name}.shortcut");
-        if !net.kind.is_subnetted() {
+        if !net.kind.is_subnetted() && net.kind != NetworkKind::Container {
             return Err(ConfigError::invalid(
                 at,
                 format!(
-                    "a {} network has no clients of its own; shortcut is only allowed on internal and private networks",
+                    "a {} network has no clients of its own; shortcut is only allowed on internal, private and container networks",
                     net.kind
                 ),
             ));

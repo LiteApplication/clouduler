@@ -99,6 +99,8 @@ pub struct Network {
     /// the client DNS server (`proxy.dns_server`) answers clients here with the
     /// node's address on this network (the shortcut) instead of the route's own.
     /// A missing key means `true`.
+    // Container networks take it too. That is left out of the doc comment above,
+    // which is exported to the UI bindings and may only change in a minor release.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub shortcut: BTreeMap<String, bool>,
 }

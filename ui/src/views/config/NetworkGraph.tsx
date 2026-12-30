@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent as RPointerEvent } from 'react';
 import type { NetworkConfig } from '../../api/types';
 import { useConfirm } from '../../ds';
-import { canHaveAccess, explicitEdges, isAccessTarget, canHaveShortcut, shortcutOn } from './networkAccess';
+import { canHaveAccess, explicitEdges, isAccessTarget, shortcutApplies, shortcutOn } from './networkAccess';
 import { createLayout, settle, step, syncNodes, reheat, clampToBounds, type LayoutState, type Size } from './networkGraphLayout';
 import './networkGraph.css';
 
@@ -300,10 +300,12 @@ export function NetworkGraph({ networks, editable, onOpen, onAddEdge, onRemoveEd
           const g = geometry(a, b, mutual ? 30 : 14);
           if (!g) return null;
           const off = !shortcutOn(networks, a, b);
-          const tip = canHaveShortcut(networks[a].type)
+          const tip = shortcutApplies(networks, a, b)
             ? off
               ? `Shortcut off: clients on ${a} get the address of ${b} itself`
-              : `Shortcut on: clients on ${a} get this node's address on ${a}`
+              : networks[a].type === 'container'
+                ? `Shortcut on: clients on ${a} get a node address on a network ${a} can reach`
+                : `Shortcut on: clients on ${a} get this node's address on ${a}`
             : null;
           return (
             <g key={`e-${a}-${b}`} className="cl-ng__edgeg">

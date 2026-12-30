@@ -65,6 +65,31 @@ describe('NetworksSection container kind', () => {
     expect(latest.networks.tun.subnet).toBe('100.64.0.0/10');
   });
 
+  it('offers the DNS shortcut on a container network whose router reaches the proxy', () => {
+    const container = (proxy: boolean) => ({
+      networks: {
+        ...base.networks,
+        vpn: { type: 'private', subnet: '10.8.0.0/24', domain: null, managed: true },
+        ctn: {
+          type: 'container', subnet: '100.64.0.0/10', domain: null,
+          container: { stack: 'netbird', service: 'router', hosts: [], open_ports: [], proxy },
+        },
+      },
+      nodes: base.nodes,
+    }) as unknown as ClusterConfig;
+
+    const { unmount } = render(<Harness initial={container(false)} />);
+    openNet('ctn');
+    expect(screen.queryByRole('switch', { name: 'Shortcut to lan' })).toBeNull();
+    unmount();
+
+    render(<Harness initial={container(true)} />);
+    openNet('ctn');
+    expect(screen.queryByRole('switch', { name: 'Shortcut to vpn' })).toBeNull();
+    fireEvent.click(screen.getByRole('switch', { name: 'Shortcut to lan' }));
+    expect(latest.networks.ctn.shortcut).toEqual({ lan: false });
+  });
+
   it('parses service names from a stack spec', () => {
     expect(serviceNamesOf('services:\n  a: {}\n  b: {}\n')).toEqual(['a', 'b']);
     expect(serviceNamesOf('::: bad')).toBeNull();

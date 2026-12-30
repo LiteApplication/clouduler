@@ -109,6 +109,21 @@ describe('network access graph', () => {
     expect('shortcut' in latest.networks.lan).toBe(false);
   });
 
+  it('styles a container network edge by its shortcut setting', () => {
+    const initial = {
+      ...base,
+      networks: {
+        ...base.networks,
+        ctn: {
+          type: 'container', subnet: '100.64.0.0/10', domain: null, access: ['tun'], shortcut: { tun: false },
+          container: { stack: 's', service: 'r', hosts: [], open_ports: [], proxy: true },
+        },
+      },
+    } as unknown as ClusterConfig;
+    render(<Harness initial={initial} />);
+    expect(screen.getByTestId('edge-ctn-tun').parentElement!.querySelector('[data-shortcut="off"]')).toBeTruthy();
+  });
+
   it('rewrites shortcut keys on rename', () => {
     const draft = {
       ...base,
